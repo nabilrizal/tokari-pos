@@ -65,3 +65,10 @@ CREATE TABLE audit_log (
   user_id TEXT, action TEXT NOT NULL, detail TEXT,
   prev_hash TEXT, hash TEXT NOT NULL
 ) STRICT;
+
+-- Lookups by parent. Without these, finding one row reads the whole table.
+CREATE INDEX product_unit_product ON product_unit (product_id);
+CREATE INDEX product_barcode_unit ON product_barcode (product_unit_id);
+CREATE INDEX sale_item_sale ON sale_item (sale_id);
+CREATE INDEX payment_sale ON payment (sale_id);
+CREATE INDEX print_job_sale ON print_job (sale_id);
