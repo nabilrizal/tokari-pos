@@ -1,6 +1,6 @@
 # Catatan perubahan
 
-## 0.1.0 (belum dirilis)
+## 0.1.0 - 2026-12-27
 
 Versi pertama, pre-release.
 

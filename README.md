@@ -2,32 +2,56 @@
 
 *Open-source checkout for every shop.*
 
-Aplikasi kasir Windows yang tetap bisa jualan tanpa internet. Satu installer
-berisi semuanya: aplikasi, database, dan pembuat struk.
+[![CI](https://github.com/nabilrizal/tokari-pos/actions/workflows/ci.yml/badge.svg)](https://github.com/nabilrizal/tokari-pos/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/nabilrizal/tokari-pos?include_prereleases)](https://github.com/nabilrizal/tokari-pos/releases)
+[![License: AGPL v3](https://img.shields.io/badge/license-AGPL--3.0--only-blue)](LICENSE)
 
-> **Status: pre-release, belum untuk toko sungguhan.**
+Aplikasi kasir native untuk Windows yang tetap bisa jualan tanpa internet.
+Satu installer berisi semuanya: aplikasi, database, dan pembuat struk. Tidak
+perlu server, browser, atau runtime tambahan.
 
-## Yang sudah ada di 0.1.0
+> **Status: pre-release.** Belum pernah dipakai di toko sungguhan dan belum
+> diuji dengan printer atau scanner fisik. Jangan dipakai untuk uang asli
+> tanpa mencobanya dulu.
+
+![Layar jual](docs/screenshots/jual.png)
+
+| Bayar | Selesai |
+|---|---|
+| ![Layar bayar](docs/screenshots/bayar.png) | ![Kembalian dan pratinjau struk](docs/screenshots/selesai.png) |
+
+![Kelola produk](docs/screenshots/produk.png)
+
+## Unduh dan pasang
+
+1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
+   unduh `tokari-pos-0.1.0-setup.exe`.
+2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
+   administrator.
+3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
+   memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
+
+   ```powershell
+   Get-FileHash .\tokari-pos-0.1.0-setup.exe
+   ```
+
+4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
+   Kode itu hanya tampil sekali.
+
+Butuh Windows 10 atau 11 64-bit.
+
+## Fitur 0.1.0
 
 - Pengaturan awal toko, login PIN, dan kode pemulihan
 - Produk sederhana: nama, harga, barcode
-- Jual tunai lewat scan atau pencarian
-- Struk ke printer ESC/POS (printer Windows atau LAN) dan ke PDF
-- Pratinjau dan cetak ulang struk
-- Log audit
+- Jual tunai lewat scan atau pencarian, seluruhnya bisa lewat keyboard
+- Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
+- Struk PDF, pratinjau, dan cetak ulang bertanda SALINAN
+- Log audit berantai (SHA-256)
+- Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: stok, multi-satuan, kasbon, shift, retur, laporan, dan katalog
-barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
-
-## Belum diuji
-
-- Printer struk fisik, termasuk pengiriman lewat spooler Windows yang berhasil.
-  Jalur LAN baru diuji dengan printer tiruan.
-- Laci uang (belum didukung)
-- Scanner barcode fisik
-- PC dengan RAM 4 GB
-- Cabut listrik saat menyimpan. Yang sudah diuji: proses dimatikan paksa.
-- Pemasangan dan pencopotan installer, termasuk di Windows bersih
+Belum ada: stok, multi-satuan, kasbon, shift, retur, laporan, backup otomatis,
+dan katalog barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 
 ## Tombol
 
@@ -36,25 +60,57 @@ barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 | Enter | Tambah barang, bayar, atau nota baru |
 | F2 | Cari barang |
 | F3 | Ubah jumlah |
-| F9 | Cetak ulang nota terakhir |
+| F9 | Cetak ulang (yang gagal tercetak didahulukan) |
 | F12 | Bayar |
 | Ctrl+Z | Batalkan penambahan terakhir |
 | Del | Hapus baris terpilih |
 | Esc | Tutup dialog, atau kosongkan nota |
 | Ctrl+S | Simpan struk sebagai PDF |
-| Ctrl+P | Produk |
+| Ctrl+P | Produk (Ctrl+N: produk baru) |
 | Ctrl+, | Pengaturan |
 | Ctrl+L | Keluar ke layar login |
 
 Di kolom uang dan harga, angka yang tampak seperti barcode ditolak. Bila
 angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 
-## Data
+## Data Anda
 
-Data toko ada di `%LOCALAPPDATA%\TokariPOS\tokari.db`. Uninstall tidak
-menghapusnya. Struk PDF disimpan di `Documents\Tokari\struk`, dan catatan galat
-di `%LOCALAPPDATA%\TokariPOS\log`. Belum ada backup
-otomatis: salin file itu sendiri saat aplikasi ditutup.
+| Isi | Lokasi |
+|---|---|
+| Database toko | `%LOCALAPPDATA%\TokariPOS\tokari.db` |
+| Catatan galat | `%LOCALAPPDATA%\TokariPOS\log\` |
+| Struk PDF | `Documents\Tokari\struk\` |
+
+Tidak ada data yang dikirim ke mana pun. Uninstall tidak menghapus database.
+Belum ada backup otomatis: tutup aplikasi, lalu salin `tokari.db` sendiri.
+
+## Bug dan keterbatasan
+
+Daftar masalah yang sudah diketahui ada di
+[Issues](https://github.com/nabilrizal/tokari-pos/issues). Yang **belum diuji**:
+
+- Printer struk fisik, termasuk pengiriman lewat spooler Windows yang berhasil
+  (jalur LAN baru diuji dengan printer tiruan)
+- Scanner barcode fisik dan layar sentuh
+- Pemasangan dan pencopotan installer di Windows bersih
+- PC dengan RAM 4 GB
+- Cabut listrik saat menyimpan (yang sudah diuji: proses dimatikan paksa)
+
+Laci uang belum didukung.
+
+## Teknologi
+
+Rust, [Slint](https://slint.dev) untuk tampilan native, SQLite (mode WAL),
+Argon2id untuk PIN, `krilla` untuk PDF, dan Inno Setup untuk installer.
+
+| Crate | Tugas |
+|---|---|
+| `tokari-domain` | Uang, barcode, dan keranjang |
+| `tokari-data` | SQLite, migrasi, dan audit |
+| `tokari-print` | Susun struk, ESC/POS, PDF |
+| `tokari-devices` | Printer Windows dan LAN |
+| `tokari-core` | Alur: login, produk, jual, cetak |
+| `tokari-desktop` | Layar dan aplikasi |
 
 ## Menjalankan dari kode sumber
 
@@ -66,7 +122,7 @@ cargo run -p tokari-desktop
 ```
 
 Untuk mencoba tanpa menyentuh data asli, arahkan `TOKARI_DATA_DIR` ke folder
-lain. Uji beban dijalankan terpisah:
+lain. Uji beban 100.000 barang dijalankan terpisah:
 
 ```powershell
 cargo test --release -p tokari-data --test load -- --ignored
@@ -81,11 +137,18 @@ ISCC.exe installer\tokari.iss
 
 ## Dokumen
 
-- [Brief](docs/brief/README.md)
+- [Brief produk](docs/brief/README.md)
 - [Rancangan 0.1.0](docs/superpowers/specs/2026-12-27-tokari-0.1.0-design.md)
+- [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
+- [Keputusan teknis](docs/decisions/)
 - [Catatan perubahan](CHANGELOG.md)
+- [Cara berkontribusi](CONTRIBUTING.md) dan [keamanan](SECURITY.md)
+
+Dikembangkan dengan bantuan Claude Code; rancangan dan rencananya ikut disimpan
+di repositori.
 
 ## Lisensi
 
-AGPL-3.0-only. Tampilan dibuat dengan [Slint](https://slint.dev) lewat jalur
-GPL-3.0. Huruf pada struk PDF: JetBrains Mono (SIL Open Font License 1.1).
+[AGPL-3.0-only](LICENSE). Tampilan dibuat dengan Slint lewat jalur GPL-3.0.
+Huruf pada struk PDF: JetBrains Mono
+([SIL Open Font License 1.1](crates/tokari-print/fonts/OFL.txt)).

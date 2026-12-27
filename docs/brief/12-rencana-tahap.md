@@ -53,7 +53,7 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 
 **Termasuk**
 
-- [ ] Repositori publik, CI, dan uji otomatis
+- [x] Repositori publik, CI, dan uji otomatis
 - [x] SQLite, migrasi, dan log galat ke file
 - [x] Login PIN dan log audit
 - [x] Tambah produk sederhana: barcode, nama, harga
