@@ -95,6 +95,10 @@ export component MainWindow inherits Window {
     callback test-print();
     pure callback change-for(string, string) -> string;
     pure callback is-printable(string) -> bool;
+    pure callback is-listed([string], string) -> bool;
+    /// The saved Windows printer is no longer installed.
+    out property <bool> printer-missing: self.printer-kind == 1 && self.printer-name != ""
+        && !self.is-listed(self.printers, self.printer-name);
 
     function confirming() -> bool {
         return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error";
@@ -115,6 +119,8 @@ export component MainWindow inherits Window {
     // The recovery button is not focused: it takes Tab or a click.
     changed screen => {
         if (self.screen == "recovery") { keys.focus(); }
+        // Half-typed text must not prefix the next cashier's first scan.
+        if (self.screen == "login") { self.scan-text = ""; }
     }
 
     changed dialog => {
@@ -163,7 +169,7 @@ export component MainWindow inherits Window {
 
         if (self.dialog == "done") {
             if (event.text == Key.F9) { self.act("reprint", []); return accept; }
-            if (event.modifiers.control && event.text == "s") { self.act("save-pdf", []); return accept; }
+            if (event.modifiers.control && event.text.to-lowercase() == "s") { self.act("save-pdf", []); return accept; }
             if (event.text == Key.Return && self.scan-focused && self.scan-text == "") {
                 if (self.armed) { self.act("close-done", []); }
                 return accept;
@@ -182,14 +188,14 @@ export component MainWindow inherits Window {
         if (event.text == Key.F9) { self.act("reprint", []); return accept; }
         if (event.text == Key.F12) { self.act("open-pay", []); return accept; }
         if (event.modifiers.control) {
-            if (event.text == "z") { self.act("undo", []); return accept; }
-            if (event.text == "s") { self.act("save-pdf", []); return accept; }
-            if (event.text == "l") { self.act("logout", []); return accept; }
-            if (event.text == "p") { self.act("open-products", []); return accept; }
+            if (event.text.to-lowercase() == "z") { self.act("undo", []); return accept; }
+            if (event.text.to-lowercase() == "s") { self.act("save-pdf", []); return accept; }
+            if (event.text.to-lowercase() == "l") { self.act("logout", []); return accept; }
+            if (event.text.to-lowercase() == "p") { self.act("open-products", []); return accept; }
             if (event.text == ",") { self.act("open-settings", []); return accept; }
         }
-        if (event.text == Key.UpArrow) { self.act("select", ["" + max(0, self.selected - 1)]); return accept; }
-        if (event.text == Key.DownArrow) { self.act("select", ["" + (self.selected + 1)]); return accept; }
+        if (event.text == Key.UpArrow) { self.act("move", ["-1"]); return accept; }
+        if (event.text == Key.DownArrow) { self.act("move", ["1"]); return accept; }
         if (event.text == Key.Delete && self.scan-text == "") { self.act("remove", []); return accept; }
         return reject;
     }
@@ -199,7 +205,7 @@ export component MainWindow inherits Window {
         focus-on-click: false;
         // Shortcuts are caught before the focused text field sees them.
         capture-key-pressed(event) => {
-            if (root.screen == "products" && root.dialog == "" && event.modifiers.control && event.text == "n") {
+            if (root.screen == "products" && root.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "n") {
                 root.new-request += 1;
                 return accept;
             }
@@ -209,6 +215,7 @@ export component MainWindow inherits Window {
 
         if root.screen == "setup": SetupScreen {
             printers: root.printers;
+            printer-missing: root.printer-missing;
             error: root.error;
             store-name <=> root.store-name;
             address <=> root.address;
@@ -270,6 +277,7 @@ export component MainWindow inherits Window {
         }
         if root.screen == "settings": SettingsScreen {
             printers: root.printers;
+            printer-missing: root.printer-missing;
             error: root.error;
             notice: root.notice;
             version: root.version;

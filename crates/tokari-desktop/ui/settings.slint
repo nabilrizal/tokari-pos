@@ -6,6 +6,7 @@ import { PrinterForm } from "printer_form.slint";
 
 export component SettingsScreen inherits Rectangle {
     in property <[string]> printers;
+    in property <bool> printer-missing;
     in property <string> error;
     in property <string> notice;
     in property <string> version;
@@ -46,6 +47,7 @@ export component SettingsScreen inherits Rectangle {
                 LineEdit { text <=> root.terminal; accessible-label: @tr("Kode kasir"); }
                 PrinterForm {
                     printers: root.printers;
+                    missing: root.printer-missing;
                     kind <=> root.printer-kind;
                     printer-name <=> root.printer-name;
                     host <=> root.printer-host;

@@ -116,14 +116,13 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
     load(db.read(), &id)
 }
 
+/// A range on `number` lets the index skip every other day and terminal.
+const LAST_SEQUENCE: &str = "SELECT max(CAST(substr(number, length(?1) + 1) AS INTEGER)) FROM sale
+     WHERE number >= ?1 AND number < ?1 || ':'";
+
 fn next_number(conn: &Connection, terminal: &str, date: NaiveDate) -> Result<String, DataError> {
     let prefix = format!("{terminal}-{}-", date.format("%y%m%d"));
-    let last: Option<i64> = conn.query_row(
-        "SELECT max(CAST(substr(number, length(?1) + 1) AS INTEGER)) FROM sale
-         WHERE substr(number, 1, length(?1)) = ?1",
-        [&prefix],
-        |r| r.get(0),
-    )?;
+    let last: Option<i64> = conn.query_row(LAST_SEQUENCE, [&prefix], |r| r.get(0))?;
     Ok(format!("{prefix}{:04}", last.unwrap_or(0) + 1))
 }
 
@@ -241,4 +240,24 @@ pub fn pending_jobs(conn: &Connection) -> Result<u32, DataError> {
         |r| r.get(0),
     )?;
     Ok(n as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finding_the_last_number_does_not_read_every_sale() {
+        let db = Db::open_in_memory().unwrap();
+        let mut plan = db
+            .read()
+            .prepare(&format!("EXPLAIN QUERY PLAN {LAST_SEQUENCE}"))
+            .unwrap();
+        let steps: Vec<String> = plan
+            .query_map(["K01-261227-"], |r| r.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(steps.iter().any(|s| s.contains("number>?")), "{steps:?}");
+    }
 }

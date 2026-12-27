@@ -25,6 +25,7 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         "search" => Intent::Search(arg(0)?),
         "pick" => Intent::Pick(index(0)?),
         "select" => Intent::SelectLine(index(0)?),
+        "move" => Intent::MoveSelection(arg(0)?.parse().ok()?),
         "open-qty" => Intent::OpenQty,
         // Anything that is not a number is refused as quantity 0.
         "qty-set" => Intent::SetQty(arg(0)?.trim().parse().unwrap_or(0)),

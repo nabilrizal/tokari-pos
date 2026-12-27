@@ -1,5 +1,16 @@
 # Catatan perubahan
 
+## Belum dirilis
+
+- Produk baru tidak tersimpan dua kali karena Enter ganda
+- Printer Windows tersimpan yang sudah dilepas diberi peringatan, tidak diganti diam-diam
+- Panah yang ditekan cepat dihitung semua
+- Sisa ketikan di kotak scan dibuang saat keluar
+- Pintasan Ctrl bekerja saat Caps Lock menyala
+- Menutup aplikasi menunggu struk yang sedang dikirim
+- Penomoran nota tidak lagi melambat seiring jumlah nota
+- Bila proses latar crash, kasir melihat pesan dan lokasi catatannya
+
 ## 0.1.1 - 2026-12-27
 
 - Tambah cepat: harga yang ditolak diblok, sehingga scan berikutnya menggantinya

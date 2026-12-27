@@ -40,6 +40,8 @@ struct Ui {
     rx: Receiver<Msg>,
     window: Rc<MinimalSoftwareWindow>,
     clock: Rc<Cell<Duration>>,
+    /// The printers Windows would report.
+    printers: Vec<String>,
 }
 
 impl Ui {
@@ -66,6 +68,7 @@ impl Ui {
             rx,
             window,
             clock,
+            printers: Vec::new(),
         };
         this.settle();
         this
@@ -131,7 +134,7 @@ impl Ui {
                 effects.extend(self.app.handle(intent));
             }
         }
-        worker::apply(&self.ui, worker::frame(&self.app, &[]));
+        worker::apply(&self.ui, worker::frame(&self.app, &self.printers));
         self.settle();
         effects
     }
@@ -425,4 +428,69 @@ fn no_change_is_shown_for_a_refused_amount() {
     ui.command(Key::F12);
     ui.typed("5000");
     assert_eq!(ui.ui.get_pay_preview(), "Kembali Rp 1.500");
+}
+
+#[test]
+fn a_saved_printer_that_is_gone_is_not_swapped_for_another() {
+    let mut ui = Ui::selling(PrinterConfig::Windows {
+        name: "Struk Lama".into(),
+        paper: tokari_print::Paper::Mm58,
+    });
+    ui.printers = vec!["Microsoft Print to PDF".into()];
+    ui.ctrl(",");
+    assert!(ui.ui.get_printer_missing());
+    assert_eq!(ui.ui.get_printer_name(), "Struk Lama");
+    ui.ui.set_printer_name("Microsoft Print to PDF".into());
+    ui.settle();
+    assert!(!ui.ui.get_printer_missing());
+}
+
+#[test]
+fn quick_arrow_presses_all_count() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    for i in 0..5 {
+        ui.add_product(&format!("Barang {i}"), "1000", &format!("77{i}"));
+    }
+    ui.pump();
+    for i in 0..5 {
+        ui.scan(&format!("77{i}"));
+    }
+    for _ in 0..3 {
+        ui.key(Key::UpArrow);
+    }
+    ui.pump();
+    assert_eq!(ui.ui.get_selected(), 1);
+}
+
+#[test]
+fn half_typed_text_does_not_survive_logout() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.typed("89");
+    ui.ctrl("l");
+    ui.typed("123456");
+    ui.enter();
+    assert_eq!(ui.ui.get_screen(), "sale");
+    ui.scan(AQUA);
+    assert_eq!(ui.rows(), [("Aqua".into(), "1".into())]);
+}
+
+#[test]
+fn shortcuts_work_with_caps_lock_on() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.ctrl("Z");
+    assert!(ui.rows().is_empty());
+    ui.ctrl("P");
+    assert_eq!(ui.ui.get_screen(), "products");
+}
+
+#[test]
+fn a_crash_is_told_to_the_cashier() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.command(Key::F2);
+    worker::show_crash(&ui.ui, std::path::Path::new("C:\\data\\log"));
+    ui.settle();
+    assert_eq!(ui.ui.get_screen(), "fatal");
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert!(ui.ui.get_failure().contains("C:\\data\\log"));
 }

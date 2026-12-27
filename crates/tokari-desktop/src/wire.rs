@@ -92,4 +92,8 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
 
     ui.on_change_for(|total, amount| change_for(&total, &amount).into());
     ui.on_is_printable(|text| is_printable(&text));
+    ui.on_is_listed(|names, name| {
+        use slint::Model;
+        names.iter().any(|n| n == name)
+    });
 }

@@ -482,3 +482,58 @@ fn a_print_warning_can_be_dismissed() {
     app.handle(Intent::DismissPrintWarning);
     assert!(app.view().print_warning.is_empty());
 }
+
+#[test]
+fn the_same_new_product_sent_twice_in_a_row_is_saved_once() {
+    let mut app = app();
+    app.handle(Intent::OpenProducts);
+    let roti = || Intent::SaveProduct {
+        id: None,
+        name: "Roti".into(),
+        price: "5000".into(),
+        barcode: "".into(),
+    };
+    app.handle(roti());
+    app.handle(roti());
+    assert_eq!(app.view().products.len(), 2); // Indomie and one Roti
+    // On purpose, after anything else: allowed.
+    app.handle(Intent::Search("".into()));
+    app.handle(roti());
+    assert_eq!(app.view().products.len(), 3);
+}
+
+#[test]
+fn moving_the_selection_counts_every_press() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    for i in 0..5 {
+        scan(&mut app, "555");
+        if i == 0 {
+            app.handle(Intent::QuickAdd {
+                name: "Aqua".into(),
+                price: "4000".into(),
+            });
+        }
+    }
+    for name in ["Teh", "Kopi"] {
+        scan(&mut app, "777");
+        app.handle(Intent::Escape);
+        app.handle(Intent::OpenProducts);
+        app.handle(Intent::SaveProduct {
+            id: None,
+            name: name.into(),
+            price: "1000".into(),
+            barcode: name.into(),
+        });
+        app.handle(Intent::Back);
+        scan(&mut app, name);
+    }
+    assert_eq!(app.view().selected, Some(3));
+    app.handle(Intent::MoveSelection(-1));
+    app.handle(Intent::MoveSelection(-1));
+    assert_eq!(app.view().selected, Some(1));
+    app.handle(Intent::MoveSelection(-9));
+    assert_eq!(app.view().selected, Some(0));
+    app.handle(Intent::MoveSelection(9));
+    assert_eq!(app.view().selected, Some(3));
+}

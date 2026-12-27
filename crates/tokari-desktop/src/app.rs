@@ -64,6 +64,8 @@ pub enum Intent {
     Search(String),
     Pick(usize),
     SelectLine(usize),
+    /// Lines up or down from the selected one, so fast presses all count.
+    MoveSelection(isize),
     OpenQty,
     SetQty(u32),
     RemoveSelected,
@@ -182,6 +184,8 @@ pub struct App {
     product_query: String,
     products: Vec<ProductRow>,
     unconfirmed: Option<Unconfirmed>,
+    /// The new product just saved, until anything else happens.
+    just_added: Option<(String, String, String)>,
     saved: u32,
 }
 
@@ -268,6 +272,7 @@ impl App {
             product_query: String::new(),
             products: Vec::new(),
             unconfirmed: None,
+            just_added: None,
             saved: 0,
         })
     }
@@ -428,6 +433,10 @@ impl App {
             Intent::SelectLine(index) if idle => {
                 self.selected = index.min(self.cart.lines().len().saturating_sub(1));
             }
+            Intent::MoveSelection(step) if idle => {
+                let last = self.cart.lines().len().saturating_sub(1);
+                self.selected = self.selected.saturating_add_signed(step).min(last);
+            }
             Intent::OpenQty if idle && !self.cart.lines().is_empty() => self.dialog = Dialog::Qty,
             Intent::SetQty(units) if self.dialog == Dialog::Qty => self.set_qty(s, units)?,
             Intent::RemoveSelected if idle => {
@@ -522,6 +531,29 @@ impl App {
     }
 
     fn products_screen(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        // A second Enter arrives before the form has emptied; saving again
+        // would make a twin.
+        let just_added = self.just_added.take();
+        if let Intent::SaveProduct {
+            id: None,
+            name,
+            price,
+            barcode,
+        } = &intent
+        {
+            let sent = (name.clone(), price.clone(), barcode.clone());
+            if just_added == Some(sent.clone()) {
+                self.just_added = just_added;
+                return Ok(Vec::new());
+            }
+            let before = self.saved;
+            let effects =
+                self.save_product(s, None, sent.0.clone(), price, barcode.clone(), None)?;
+            if self.saved != before {
+                self.just_added = Some(sent);
+            }
+            return Ok(effects);
+        }
         match intent {
             Intent::ConfirmZeroPrice if self.dialog == Dialog::ConfirmZeroPrice => {
                 return self.confirm_zero_price(s);

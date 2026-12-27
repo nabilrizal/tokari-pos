@@ -1,6 +1,7 @@
 //! One thread owns the application state, another talks to the printer, so the
 //! window never waits for the database or a slow device.
 
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
@@ -38,14 +39,30 @@ pub fn printers() -> Vec<String> {
     tokari_devices::windows_printers().unwrap_or_default()
 }
 
-/// Ends the program if the thread dies, instead of leaving a window that
-/// silently ignores the cashier.
-struct QuitOnPanic;
+/// Replaces the window's contents with what happened and where to look.
+pub fn show_crash(ui: &MainWindow, logs: &Path) {
+    ui.set_failure(
+        format!(
+            "Tokari berhenti karena galat. Tutup aplikasi lalu buka lagi.\n\n\
+             Transaksi yang sudah selesai tetap tersimpan.\n\nCatatan galat: {}",
+            logs.display()
+        )
+        .into(),
+    );
+    ui.set_dialog("".into());
+    ui.set_screen("fatal".into());
+}
 
-impl Drop for QuitOnPanic {
+/// Tells the cashier when the thread dies, instead of leaving a window that
+/// silently ignores them.
+struct ReportPanic(Weak<MainWindow>);
+
+impl Drop for ReportPanic {
     fn drop(&mut self) {
         if thread::panicking() {
-            let _ = slint::quit_event_loop();
+            let _ = self
+                .0
+                .upgrade_in_event_loop(|ui| show_crash(&ui, &platform::log_dir()));
         }
     }
 }
@@ -58,7 +75,7 @@ pub fn spawn(
     ui: Weak<MainWindow>,
 ) -> JoinHandle<()> {
     let (print_tx, print_rx) = channel::<PrintJob>();
-    thread::spawn(move || {
+    let printing = thread::spawn(move || {
         for job in print_rx {
             let result = job.send();
             let done = Msg::Printed { job, result };
@@ -69,10 +86,10 @@ pub fn spawn(
     });
 
     thread::spawn(move || {
-        let _guard = QuitOnPanic;
-        for msg in rx {
+        let _guard = ReportPanic(ui.clone());
+        while let Ok(msg) = rx.recv() {
             match msg {
-                Msg::Quit => return,
+                Msg::Quit => break,
                 Msg::Printed { job, result } => app.print_finished(&job, result),
                 Msg::Intent(intent) => {
                     if matches!(intent, Intent::OpenSettings) {
@@ -94,13 +111,19 @@ pub fn spawn(
             }
             let next = frame(&app, &printer_list);
             let ui = ui.clone();
-            let shown = slint::invoke_from_event_loop(move || {
+            // Fails once the window has closed; the queue is still worked off.
+            let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui.upgrade() {
                     apply(&ui, next);
                 }
             });
-            if shown.is_err() {
-                return;
+        }
+        // Closing: let receipts already queued finish, and record how they went.
+        drop(print_tx);
+        let _ = printing.join();
+        for msg in rx.try_iter() {
+            if let Msg::Printed { job, result } = msg {
+                app.print_finished(&job, result);
             }
         }
     })
