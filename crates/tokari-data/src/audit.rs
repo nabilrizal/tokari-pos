@@ -87,9 +87,9 @@ fn chain_hash(
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Action names, oldest first.
-pub fn actions(conn: &Connection) -> Result<Vec<String>, DataError> {
-    let mut stmt = conn.prepare("SELECT action FROM audit_log ORDER BY seq")?;
-    let rows = stmt.query_map([], |r| r.get(0))?;
+/// `(action, detail)` pairs, oldest first.
+pub fn entries(conn: &Connection) -> Result<Vec<(String, Option<String>)>, DataError> {
+    let mut stmt = conn.prepare("SELECT action, detail FROM audit_log ORDER BY seq")?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }

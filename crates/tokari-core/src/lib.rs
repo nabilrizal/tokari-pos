@@ -1,6 +1,8 @@
 //! Application flows: setup, login, products, checkout, and printing.
 
 mod auth;
+mod catalog;
+mod checkout;
 mod clock;
 mod config;
 
@@ -8,6 +10,8 @@ use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
 
 pub use auth::{Session, SetupInput};
+pub use catalog::*;
+pub use checkout::Checkout;
 pub use clock::*;
 pub use config::*;
 
@@ -47,8 +51,13 @@ impl Core {
         Core { db, clock }
     }
 
+    /// Audit entries as `(action, detail)`, oldest first.
+    pub fn audit_entries(&self) -> Result<Vec<(String, Option<String>)>, CoreError> {
+        Ok(tokari_data::audit::entries(self.db.read())?)
+    }
+
     /// Audit action names, oldest first.
     pub fn audit_actions(&self) -> Result<Vec<String>, CoreError> {
-        Ok(tokari_data::audit::actions(self.db.read())?)
+        Ok(self.audit_entries()?.into_iter().map(|(a, _)| a).collect())
     }
 }
