@@ -29,9 +29,11 @@ fn sold(printer: PrinterConfig) -> (Core, Session, String) {
     (core, s, id)
 }
 
+/// Nothing listens on port 1, and it is never handed out as a free port. A port
+/// obtained and released instead can go to a test running alongside, which then
+/// accepts the connection.
 fn closed_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
+    1
 }
 
 fn joined(core: &Core, id: &str, copy: bool) -> String {

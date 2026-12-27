@@ -1,6 +1,5 @@
 //! What the background thread does without being asked.
 
-use std::net::TcpListener;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -15,11 +14,8 @@ use tokari_desktop::worker::{self, Msg};
 #[test]
 fn closing_waits_for_the_receipt_and_records_the_result() {
     // Windows takes a couple of seconds to refuse a closed port, which keeps
-    // the print still running when Quit arrives.
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    // the print still running when Quit arrives. Nothing listens on port 1.
+    let port = 1;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tokari.db");
     let core = Core::new(Db::open(&path).unwrap(), Box::new(SystemClock));

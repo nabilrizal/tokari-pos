@@ -4,6 +4,11 @@ use std::time::{Duration, Instant};
 
 use tokari_devices::{send_lan, send_windows, windows_printers};
 
+// Nothing listens on port 1, and it is never handed out as a free port. A port
+// obtained and released instead can go to a test running alongside, which then
+// accepts the connection.
+const CLOSED_PORT: u16 = 1;
+
 #[test]
 fn lan_delivers_exact_bytes() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -20,10 +25,7 @@ fn lan_delivers_exact_bytes() {
 
 #[test]
 fn lan_unreachable_returns_within_timeout() {
-    let port = {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = CLOSED_PORT;
     let start = Instant::now();
     assert!(send_lan("127.0.0.1", port, b"x", Duration::from_secs(3)).is_err());
     assert!(start.elapsed() < Duration::from_secs(4));
