@@ -1,0 +1,12 @@
+[package]
+name = "tokari-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[[bin]]
+name = "tokari"
+path = "src/main.rs"
