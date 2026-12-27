@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use slint::ComponentHandle;
-use tokari_data::backup;
+use tokari_core::StoreProfile;
+use tokari_data::{DataError, backup};
 
 use crate::ui::MainWindow;
 
@@ -62,11 +63,43 @@ pub fn offer(
     });
 }
 
+fn local_time(stored: &str) -> Option<String> {
+    let at = chrono::DateTime::parse_from_rfc3339(stored).ok()?;
+    Some(
+        at.with_timezone(&chrono::Local)
+            .format("%d/%m/%Y %H:%M")
+            .to_string(),
+    )
+}
+
+/// The same facts the Settings screen gives, as far as the file alone has them.
 fn summary(info: &backup::Info) -> String {
-    format!("Backup berisi {} nota.", info.sales)
+    let store = info
+        .store
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<StoreProfile>(s).ok())
+        .map(|s| s.name)
+        .unwrap_or_default();
+    let made = info
+        .made_at
+        .as_deref()
+        .and_then(local_time)
+        .map(|t| format!(", dibuat {t}"))
+        .unwrap_or_default();
+    let last = info
+        .last_sale
+        .as_deref()
+        .and_then(local_time)
+        .map(|t| format!(", terakhir {t}"))
+        .unwrap_or_default();
+    format!("Backup {store}{made}: {} nota{last}.", info.sales)
 }
 
 fn restore(live: &Path, file: &Path, aside: &Path) -> Result<(), String> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    backup::replace_damaged(live, file, aside, &stamp).map_err(|e| format!("{e:?}"))
+    backup::replace_damaged(live, file, aside, &stamp).map_err(|e| match e {
+        DataError::DiskFull => "penyimpanan penuh".into(),
+        DataError::File(cause) => cause,
+        _ => "berkas tidak bisa disalin. Pastikan tidak ada program lain yang membukanya.".into(),
+    })
 }

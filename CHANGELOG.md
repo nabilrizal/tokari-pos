@@ -16,6 +16,8 @@ Perbaikan backup dari peninjauan 0.2.0.
 - Konfirmasi restore menyebut jumlah nota yang akan hilang
 - Peringatan bila folder ada di disk yang sama, walau beda partisi
 - Tombol buka folder backup
+- "Backup selesai" tidak lagi muncul bila salinan gagal di disk penuh
+- Klik dua kali pada tombol tutup tidak menyembunyikan peringatan backup
 
 ## 0.2.0 - 2026-12-27
 

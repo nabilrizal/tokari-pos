@@ -517,13 +517,24 @@ fn a_failed_backup_is_shown_on_the_sale_screen() {
 fn closing_keeps_the_window_until_the_backup_is_done() {
     let mut ui = Ui::selling(PrinterConfig::None);
     let (tx, rx) = channel();
-    worker::wire_close(&ui.ui, tx);
+    worker::wire_close(&ui.ui, tx, Duration::from_secs(60));
     ui.send(WindowEvent::CloseRequested);
     ui.settle();
     assert!(ui.ui.get_closing());
     assert!(ui.ui.window().is_visible());
     assert!(matches!(rx.try_recv(), Ok(Msg::Quit)));
-    // Insisting closes the window anyway.
+    // A second click straight away does not take the warning off the screen.
+    ui.send(WindowEvent::CloseRequested);
+    ui.settle();
+    assert!(ui.ui.window().is_visible());
+}
+
+#[test]
+fn insisting_after_a_while_closes_a_stuck_window() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    let (tx, _rx) = channel();
+    worker::wire_close(&ui.ui, tx, Duration::ZERO);
+    ui.send(WindowEvent::CloseRequested);
     ui.send(WindowEvent::CloseRequested);
     ui.settle();
     assert!(!ui.ui.window().is_visible());
@@ -558,6 +569,10 @@ fn a_database_that_will_not_open_can_be_restored_from_the_error_screen() {
     shop.ui.invoke_pick_restore_file();
     shop.settle();
     assert_eq!(shop.ui.get_dialog(), "restore");
+    let summary = shop.ui.get_restore_summary();
+    for part in ["Toko Maju", "dibuat", "0 nota"] {
+        assert!(summary.contains(part), "{part} missing in {summary}");
+    }
     shop.key(Key::Return);
     assert_eq!(shop.ui.get_dialog(), "restore", "not on a stray Enter");
     shop.advance(600);

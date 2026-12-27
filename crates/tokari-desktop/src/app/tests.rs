@@ -738,3 +738,33 @@ fn a_new_pc_can_restore_from_the_setup_screen() {
     assert_eq!(new.view().users.len(), 1);
     assert!(new.view().notice.contains("folder backup"));
 }
+
+#[test]
+fn a_backup_that_could_not_be_recorded_is_not_called_done() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tokari.db");
+    let mut app = app_on(Db::open(&path).unwrap(), PrinterConfig::None);
+    // Stands in for a disk too full for even the bookkeeping.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER full1 BEFORE INSERT ON setting WHEN NEW.key LIKE 'backup%'
+             BEGIN SELECT RAISE(ABORT, 'full'); END;
+             CREATE TRIGGER full2 BEFORE UPDATE ON setting WHEN NEW.key LIKE 'backup%'
+             BEGIN SELECT RAISE(ABORT, 'full'); END;",
+        )
+        .unwrap();
+    let not_a_folder = dir.path().join("local");
+    std::fs::write(&not_a_folder, "a file").unwrap();
+    app.set_backup_dir(not_a_folder);
+    app.handle(Intent::OpenSettings);
+    app.handle(Intent::BackupNow);
+    let view = app.view();
+    assert!(view.notice.is_empty(), "{}", view.notice);
+    assert!(
+        view.backup_warning.contains("gagal"),
+        "{}",
+        view.backup_warning
+    );
+    assert!(app.backup_on_close().is_some());
+}

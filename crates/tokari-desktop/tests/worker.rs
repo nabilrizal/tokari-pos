@@ -141,3 +141,46 @@ fn timed_backups_run_while_messages_keep_coming_and_closing_reports() {
     assert_eq!(closed_rx.recv().unwrap(), None);
     assert_eq!(backups(&local), 3);
 }
+
+#[test]
+fn a_backup_put_off_by_an_open_note_runs_as_soon_as_it_is_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let local = dir.path().join("local");
+    let clock = HandClock(Arc::new(Mutex::new(Utc::now())));
+    let mut app = shop(clock.clone(), dir.path());
+    app.handle(Intent::RecoveryNoted);
+    let user_id = app.view().users[0].0.clone();
+    app.handle(Intent::Login {
+        user_id,
+        pin: "123456".into(),
+    });
+    let (tx, rx) = channel();
+    let thread = worker::spawn(
+        app,
+        Vec::new(),
+        tx.clone(),
+        rx,
+        Default::default(),
+        worker::Options {
+            check_every: Duration::from_secs(1),
+            on_closed: Box::new(|_| {}),
+        },
+    );
+    let send = |intent| tx.send(Msg::Intent(intent)).unwrap();
+    send(Intent::Scan("12345".into()));
+    send(Intent::QuickAdd {
+        name: "Teh".into(),
+        price: "3000".into(),
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(backups(&local), 1, "one at start");
+    *clock.0.lock().unwrap() += chrono::Duration::hours(5);
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(backups(&local), 1, "put off while the note is open");
+    send(Intent::OpenPay);
+    send(Intent::Pay("".into()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(backups(&local), 2);
+    tx.send(Msg::Quit).unwrap();
+    thread.join().unwrap();
+}

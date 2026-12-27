@@ -196,7 +196,23 @@ pub fn replace_damaged(
     inspect(backup)?;
     fs::create_dir_all(aside).map_err(io_error)?;
     let fresh = with_suffix(live, ".restoring");
-    fs::copy(backup, &fresh).map_err(io_error)?;
+    let _ = fs::remove_file(&fresh);
+    // Copied through SQLite, not as a file: a source with a -wal beside it
+    // would otherwise arrive without its latest data.
+    let built = (|| {
+        open_read_only(backup)?.backup(MAIN_DB, &fresh, None::<fn(rusqlite::backup::Progress)>)?;
+        Connection::open(&fresh)?.query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(()))?;
+        inspect(&fresh)?;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&fresh)
+            .and_then(|f| f.sync_all())
+            .map_err(io_error)
+    })();
+    if built.is_err() {
+        let _ = fs::remove_file(&fresh);
+        return built;
+    }
     let damaged = aside.join(format!("rusak-{stamp}.db"));
     let mut moved = Vec::new();
     let result = (|| {

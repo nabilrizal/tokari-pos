@@ -52,7 +52,13 @@ fn open_app() -> Result<App, Failure> {
         ),
         DataError::DiskFull => failed("Penyimpanan penuh.".into(), false),
         DataError::Corrupt => failed("File data rusak.".into(), true),
-        other => failed(format!("{other:?}"), true),
+        other => failed(
+            format!(
+                "Coba tutup lalu buka lagi dulu. Bila tetap gagal, pulihkan dari backup.\n\n\
+                 Rincian: {other:?}"
+            ),
+            true,
+        ),
     })?;
     let core = Core::new(db, Box::new(SystemClock));
     let mut app =
@@ -87,7 +93,7 @@ fn main() -> Result<(), slint::PlatformError> {
     connect(&ui, &tx);
     let printers = worker::printers();
     worker::apply(&ui, worker::frame(&app, &printers));
-    worker::wire_close(&ui, tx.clone());
+    worker::wire_close(&ui, tx.clone(), Duration::from_secs(15));
     let options = worker::Options {
         check_every: Duration::from_secs(600),
         on_closed: Box::new(|warning| {

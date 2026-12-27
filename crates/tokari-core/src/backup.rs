@@ -62,9 +62,10 @@ pub struct RestorePreview {
     pub sales: i64,
     pub last_sale: Option<DateTime<Utc>>,
     pub made_at: Option<DateTime<Utc>>,
-    pub current_sales: i64,
+    /// `None` when the current data cannot be read.
+    pub current_sales: Option<i64>,
     /// Sales saved now that the file does not have.
-    pub lost: usize,
+    pub lost: Option<usize>,
 }
 
 fn describe(e: DataError) -> String {
@@ -276,15 +277,16 @@ impl Core {
             sales: info.sales,
             last_sale: info.last_sale.as_deref().and_then(parse_time),
             made_at: info.made_at.as_deref().and_then(parse_time),
+            // Damage in the current data is no reason to refuse the backup.
             current_sales: if fresh {
-                0
+                Some(0)
             } else {
-                sales::count(self.db.read())?
+                sales::count(self.db.read()).ok()
             },
             lost: if fresh {
-                0
+                Some(0)
             } else {
-                backup::sales_missing_from(&self.db, file)?
+                backup::sales_missing_from(&self.db, file).ok()
             },
         })
     }
@@ -311,13 +313,10 @@ impl Core {
         }
         if !fresh {
             let stamp = self.stamp();
-            match backup::create(&self.db, local, &format!("sebelum-pulih-{stamp}")) {
-                Ok(_) => {}
-                // Damaged data is the reason to restore, so it must not stop one.
-                Err(DataError::Corrupt) => {
-                    backup::copy_unchecked(&self.db, local, &format!("rusak-{stamp}"))?;
-                }
-                Err(e) => return Err(e.into()),
+            // Damaged data is the reason to restore, so failing the check must
+            // not stop one; keeping no copy at all must.
+            if backup::create(&self.db, local, &format!("sebelum-pulih-{stamp}")).is_err() {
+                backup::copy_unchecked(&self.db, local, &format!("rusak-{stamp}"))?;
             }
         }
         backup::restore(&mut self.db, file)?;

@@ -52,18 +52,11 @@ fn show(app: &App, printers: &[String], ui: &Weak<MainWindow>) {
     });
 }
 
-/// Runs the timed work and sets when to look again. `false` when it had to be
+/// Runs the timed work and sets when to look again. `true` when it had to be
 /// put off.
 fn check(app: &mut App, next: &mut Instant, every: Duration) -> bool {
-    let done = app.tick();
-    // Put off by an open note: look again soon.
-    *next = Instant::now()
-        + if done {
-            every
-        } else {
-            every.min(Duration::from_secs(30))
-        };
-    done
+    *next = Instant::now() + every;
+    !app.tick()
 }
 
 /// Replaces the window's contents with what happened and where to look.
@@ -105,18 +98,26 @@ pub struct Options {
 
 /// Keeps the window open while the closing backup runs, so nobody pulls the
 /// flash drive or shuts the PC down in the middle of it.
-pub fn wire_close(ui: &MainWindow, tx: Sender<Msg>) {
+/// After `patience`, asking again closes a window whose backup seems stuck.
+pub fn wire_close(ui: &MainWindow, tx: Sender<Msg>, patience: Duration) {
     let weak = ui.as_weak();
-    let asked = Cell::new(false);
+    let asked: Cell<Option<Instant>> = Cell::new(None);
     ui.window().on_close_requested(move || {
         let Some(ui) = weak.upgrade() else {
             return CloseRequestResponse::HideWindow;
         };
-        // A second request, or a worker that has gone, closes at once.
-        if asked.replace(true) || tx.send(Msg::Quit).is_err() {
+        // A double click must not take the warning off the screen.
+        if asked.get().is_some_and(|first| first.elapsed() >= patience) {
             return CloseRequestResponse::HideWindow;
         }
-        ui.set_closing(true);
+        // Fails once the worker has gone, and then there is nothing to wait for.
+        if tx.send(Msg::Quit).is_err() {
+            return CloseRequestResponse::HideWindow;
+        }
+        if asked.get().is_none() {
+            asked.set(Some(Instant::now()));
+            ui.set_closing(true);
+        }
         CloseRequestResponse::KeepWindowShown
     });
 }
@@ -146,6 +147,8 @@ pub fn spawn(
         // not put them off: the check is by time, not by idleness.
         app.tick();
         let mut next_check = Instant::now() + options.check_every;
+        // A timed backup is due but a note is open.
+        let mut waiting = false;
         loop {
             let msg = match rx.recv_timeout(next_check.saturating_duration_since(Instant::now())) {
                 Ok(msg) => Some(msg),
@@ -153,7 +156,8 @@ pub fn spawn(
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             let Some(msg) = msg else {
-                if check(&mut app, &mut next_check, options.check_every) {
+                waiting = check(&mut app, &mut next_check, options.check_every);
+                if !waiting {
                     show(&app, &printer_list, &ui);
                 }
                 continue;
@@ -179,10 +183,15 @@ pub fn spawn(
                     }
                 }
             }
-            if Instant::now() >= next_check {
-                check(&mut app, &mut next_check, options.check_every);
-            }
+            // Shown before backing up, so the change after a payment is not
+            // kept waiting by a slow flash drive.
             show(&app, &printer_list, &ui);
+            if waiting || Instant::now() >= next_check {
+                waiting = check(&mut app, &mut next_check, options.check_every);
+                if !waiting {
+                    show(&app, &printer_list, &ui);
+                }
+            }
         }
         // Closing: let receipts already queued finish, and record how they went.
         drop(print_tx);

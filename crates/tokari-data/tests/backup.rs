@@ -309,3 +309,21 @@ fn a_damaged_database_file_can_be_replaced_and_is_kept() {
         b"garbage, not a database"
     );
 }
+
+#[test]
+fn replacing_a_damaged_file_keeps_what_is_still_in_the_wal() {
+    let dir = tempfile::tempdir().unwrap();
+    // Left open, so its sales are still in the -wal file beside it.
+    let other = shop(&dir.path().join("other.db"), 2);
+    let live = dir.path().join("tokari.db");
+    std::fs::write(&live, b"garbage").unwrap();
+    backup::replace_damaged(
+        &live,
+        &dir.path().join("other.db"),
+        &dir.path().join("aside"),
+        "1",
+    )
+    .unwrap();
+    drop(other);
+    assert_eq!(count(&Db::open(&live).unwrap()), 2);
+}

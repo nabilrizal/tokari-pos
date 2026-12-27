@@ -301,7 +301,7 @@ fn the_preview_says_what_would_be_lost() {
     let preview = core.preview_restore(&saved).unwrap();
     assert_eq!(
         (preview.sales, preview.current_sales, preview.lost),
-        (1, 3, 2)
+        (1, Some(3), Some(2))
     );
     assert_eq!(
         preview.made_at.map(|t| core.local_time(t)),
@@ -316,4 +316,33 @@ fn the_database_in_use_is_refused_before_asking() {
     let db = p.local.with_file_name("tokari.db");
     let (core, _, _) = shop_at(&db);
     assert!(core.preview_restore(&db).is_err());
+}
+
+#[test]
+fn unreadable_current_sales_do_not_condemn_the_backup() {
+    let p = places();
+    let db = p.local.with_file_name("tokari.db");
+    let (mut core, _, _) = shop_at(&db);
+    let saved = core.backup_now(&p.local).unwrap().local.unwrap();
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch("PRAGMA foreign_keys = OFF; ALTER TABLE sale RENAME TO gone;")
+        .unwrap();
+    let preview = core.preview_restore(&saved).unwrap();
+    assert_eq!((preview.current_sales, preview.lost), (None, None));
+}
+
+#[test]
+fn a_restore_goes_ahead_when_the_current_data_cannot_be_checked() {
+    let p = places();
+    let db = p.local.with_file_name("tokari.db");
+    let (mut core, _, s) = shop_at(&db);
+    let saved = core.backup_now(&p.local).unwrap().local.unwrap();
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch("PRAGMA foreign_keys = OFF; ALTER TABLE sale RENAME TO gone;")
+        .unwrap();
+    core.restore(Some(&s), &saved, &p.local).unwrap();
+    assert_eq!(core.last_sale_id().unwrap(), None);
+    assert!(files(&p.local).iter().any(|n| n.starts_with("rusak-")));
 }

@@ -15,7 +15,7 @@ use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONHAND, MB_ICONWARNING, MB_SETFOREGROUND, MessageBoxW,
+    MB_ICONHAND, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
 };
 
 fn data_dir_from(override_dir: Option<OsString>) -> PathBuf {
@@ -101,7 +101,8 @@ pub fn message_box(text: &str) {
             std::ptr::null_mut(),
             text.as_ptr(),
             title.as_ptr(),
-            MB_ICONWARNING | MB_SETFOREGROUND,
+            // Above the closing window, which it has no owner to stay over.
+            MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
         )
     };
 }

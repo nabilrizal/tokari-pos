@@ -211,6 +211,9 @@ pub struct App {
     backup_dir: Option<PathBuf>,
     /// A backup that could not even be attempted.
     backup_failure: String,
+    /// Why the last local and folder copies failed, from the attempt itself:
+    /// on a full disk the stored status may not have been written.
+    last_copies: (Option<String>, Option<String>),
     restoring: Option<PathBuf>,
     /// The new product just saved, until anything else happens.
     just_added: Option<(String, String, String)>,
@@ -303,6 +306,7 @@ impl App {
             unconfirmed: None,
             backup_dir: None,
             backup_failure: String::new(),
+            last_copies: (None, None),
             restoring: None,
             just_added: None,
             saved: 0,
@@ -358,11 +362,13 @@ impl App {
         let Some(dir) = self.backup_dir.clone() else {
             return;
         };
-        // What went wrong with each copy is recorded by the core.
-        self.backup_failure = match self.core.backup_now(&dir) {
-            Ok(_) => String::new(),
-            Err(e) => format!("Backup gagal. {}", message(&e)),
-        };
+        match self.core.backup_now(&dir) {
+            Ok(report) => {
+                self.backup_failure.clear();
+                self.last_copies = (report.local.err(), report.external.and_then(Result::err));
+            }
+            Err(e) => self.backup_failure = format!("Backup gagal. {}", message(&e)),
+        }
     }
 
     /// Built from what is stored, so it is still there after a restart.
@@ -377,11 +383,11 @@ impl App {
         if !self.backup_failure.is_empty() {
             parts.push(self.backup_failure.clone());
         }
-        if let Some(cause) = status.local_error {
+        if let Some(cause) = status.local_error.or_else(|| self.last_copies.0.clone()) {
             parts.push(format!("Backup di PC gagal ({cause})."));
         }
         if status.folder.is_some() {
-            if let Some(cause) = status.external_error {
+            if let Some(cause) = status.external_error.or_else(|| self.last_copies.1.clone()) {
                 parts.push(format!(
                     "Salinan ke folder backup gagal ({cause}). Pasang flashdisknya, \
                      lalu buka Pengaturan dan tekan Backup sekarang."
@@ -424,12 +430,16 @@ impl App {
             .unwrap_or_default();
         let mut summary = format!("Backup {store}{made}: {} nota{last}.", preview.sales);
         if !matches!(self.screen, Screen::Setup) {
-            summary.push_str(&format!(" Sekarang: {} nota.", preview.current_sales));
-            if preview.lost > 0 {
-                summary.push_str(&format!(
-                    " {} nota akan hilang karena tidak ada di backup.",
-                    preview.lost
-                ));
+            match (preview.current_sales, preview.lost) {
+                (Some(current), Some(lost)) => {
+                    summary.push_str(&format!(" Sekarang: {current} nota."));
+                    if lost > 0 {
+                        summary.push_str(&format!(
+                            " {lost} nota akan hilang karena tidak ada di backup."
+                        ));
+                    }
+                }
+                _ => summary.push_str(" Data sekarang tidak bisa dibaca seluruhnya."),
             }
             summary.push_str(" Data sekarang dicadangkan dulu.");
         }
@@ -450,6 +460,7 @@ impl App {
         self.cart.clear();
         self.unprinted.clear();
         self.backup_failure.clear();
+        self.last_copies = (None, None);
         self.screen = Screen::Login;
         self.notice = "Data dipulihkan. Silakan masuk.".into();
         if fresh {
