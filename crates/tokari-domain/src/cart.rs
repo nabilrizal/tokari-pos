@@ -1,0 +1,214 @@
+use crate::{DomainError, MAX_PRICE, MAX_QTY_UNITS, Money, Qty, line_subtotal};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SellableUnit {
+    pub unit_id: String,
+    pub name: String,
+    pub unit_name: String,
+    pub factor_milli: i64,
+    pub price: Money,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CartLine {
+    pub unit: SellableUnit,
+    pub qty: Qty,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Cart {
+    lines: Vec<CartLine>,
+    /// Unit ids in the order they were added, for undo.
+    added: Vec<String>,
+}
+
+impl Cart {
+    /// Adds one of `unit` and returns the index of its line.
+    pub fn add(&mut self, unit: SellableUnit) -> Result<usize, DomainError> {
+        if !(0..=MAX_PRICE).contains(&unit.price.0) {
+            return Err(DomainError::PriceOutOfRange);
+        }
+        let id = unit.unit_id.clone();
+        let index = match self.position(&id) {
+            Some(i) => {
+                let qty = Qty(self.lines[i].qty.0 + 1000);
+                if qty > Qty::units(MAX_QTY_UNITS) {
+                    return Err(DomainError::QtyOutOfRange);
+                }
+                self.lines[i].qty = qty;
+                i
+            }
+            None => {
+                self.lines.push(CartLine {
+                    unit,
+                    qty: Qty::units(1),
+                });
+                self.lines.len() - 1
+            }
+        };
+        self.added.push(id);
+        Ok(index)
+    }
+
+    pub fn undo_last_add(&mut self) {
+        let Some(i) = self.added.pop().and_then(|id| self.position(&id)) else {
+            return;
+        };
+        self.lines[i].qty.0 -= 1000;
+        if self.lines[i].qty.0 <= 0 {
+            self.lines.remove(i);
+        }
+    }
+
+    pub fn remove(&mut self, index: usize) -> Option<CartLine> {
+        if index >= self.lines.len() {
+            return None;
+        }
+        let line = self.lines.remove(index);
+        self.forget(&line.unit.unit_id);
+        Some(line)
+    }
+
+    pub fn set_qty(&mut self, index: usize, units: u32) -> Result<(), DomainError> {
+        if !(1..=MAX_QTY_UNITS).contains(&units) {
+            return Err(DomainError::QtyOutOfRange);
+        }
+        let line = self.lines.get_mut(index).ok_or(DomainError::NoSuchLine)?;
+        line.qty = Qty::units(units);
+        let id = line.unit.unit_id.clone();
+        self.forget(&id);
+        Ok(())
+    }
+
+    pub fn clear(&mut self) {
+        self.lines.clear();
+        self.added.clear();
+    }
+
+    pub fn lines(&self) -> &[CartLine] {
+        &self.lines
+    }
+
+    pub fn total(&self) -> Result<Money, DomainError> {
+        self.lines.iter().try_fold(Money(0), |sum, line| {
+            let sub = line_subtotal(line.unit.price, line.qty)?;
+            sum.0
+                .checked_add(sub.0)
+                .map(Money)
+                .ok_or(DomainError::Overflow)
+        })
+    }
+
+    pub fn qty_units(&self) -> i64 {
+        self.lines.iter().map(|l| l.qty.0).sum::<i64>() / 1000
+    }
+
+    fn position(&self, unit_id: &str) -> Option<usize> {
+        self.lines.iter().position(|l| l.unit.unit_id == unit_id)
+    }
+
+    fn forget(&mut self, unit_id: &str) {
+        self.added.retain(|id| id != unit_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    fn unit(id: &str, price: i64) -> SellableUnit {
+        SellableUnit {
+            unit_id: id.into(),
+            name: id.into(),
+            unit_name: "pcs".into(),
+            factor_milli: 1000,
+            price: Money(price),
+        }
+    }
+
+    fn quantities(cart: &Cart) -> Vec<(String, i64)> {
+        cart.lines()
+            .iter()
+            .map(|l| (l.unit.unit_id.clone(), l.qty.0 / 1000))
+            .collect()
+    }
+
+    #[test]
+    fn add_same_unit_merges() {
+        let mut cart = Cart::default();
+        assert_eq!(cart.add(unit("a", 3500)), Ok(0));
+        assert_eq!(cart.add(unit("a", 3500)), Ok(0));
+        assert_eq!(quantities(&cart), [("a".to_string(), 2)]);
+        assert_eq!(cart.total(), Ok(Money(7000)));
+        assert_eq!(cart.qty_units(), 2);
+    }
+
+    #[test]
+    fn undo_reverses_last_add_only() {
+        let mut cart = Cart::default();
+        for id in ["a", "b", "a"] {
+            cart.add(unit(id, 1000)).unwrap();
+        }
+        cart.undo_last_add();
+        assert_eq!(
+            quantities(&cart),
+            [("a".to_string(), 1), ("b".to_string(), 1)]
+        );
+        cart.undo_last_add();
+        assert_eq!(quantities(&cart), [("a".to_string(), 1)]);
+    }
+
+    #[test]
+    fn undo_after_remove_skips_the_removed_unit() {
+        let mut cart = Cart::default();
+        cart.add(unit("a", 1000)).unwrap();
+        cart.add(unit("b", 1000)).unwrap();
+        assert_eq!(cart.remove(1).unwrap().unit.unit_id, "b");
+        cart.undo_last_add();
+        assert!(cart.lines().is_empty());
+    }
+
+    #[test]
+    fn remove_out_of_range_does_nothing() {
+        assert!(Cart::default().remove(0).is_none());
+    }
+
+    #[test]
+    fn set_qty_rejects_0_and_10000() {
+        let mut cart = Cart::default();
+        cart.add(unit("a", 1000)).unwrap();
+        assert_eq!(cart.set_qty(0, 0), Err(DomainError::QtyOutOfRange));
+        assert_eq!(cart.set_qty(0, 10_000), Err(DomainError::QtyOutOfRange));
+        assert_eq!(cart.set_qty(0, 9_999), Ok(()));
+        assert_eq!(cart.set_qty(5, 1), Err(DomainError::NoSuchLine));
+    }
+
+    #[test]
+    fn add_beyond_9999_fails_and_keeps_qty() {
+        let mut cart = Cart::default();
+        cart.add(unit("a", 1000)).unwrap();
+        cart.set_qty(0, 9_999).unwrap();
+        assert_eq!(cart.add(unit("a", 1000)), Err(DomainError::QtyOutOfRange));
+        assert_eq!(cart.qty_units(), 9_999);
+    }
+
+    #[test]
+    fn price_outside_range_is_rejected() {
+        let mut cart = Cart::default();
+        assert_eq!(cart.add(unit("a", -1)), Err(DomainError::PriceOutOfRange));
+        assert_eq!(
+            cart.add(unit("a", MAX_PRICE + 1)),
+            Err(DomainError::PriceOutOfRange)
+        );
+        assert!(cart.lines().is_empty());
+    }
+
+    #[test]
+    fn clear_empties_lines_and_history() {
+        let mut cart = Cart::default();
+        cart.add(unit("a", 1000)).unwrap();
+        cart.clear();
+        cart.undo_last_add();
+        assert!(cart.lines().is_empty());
+    }
+}
