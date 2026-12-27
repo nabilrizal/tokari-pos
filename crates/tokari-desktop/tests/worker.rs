@@ -2,7 +2,7 @@
 
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 
@@ -80,8 +80,33 @@ impl Clock for HandClock {
     }
 }
 
+/// Finished backup files. One still being written has another name, and its
+/// journal beside it, so counting every file depends on how fast the disk is.
 fn backups(dir: &std::path::Path) -> usize {
-    std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0)
+    listing(dir)
+        .iter()
+        .filter(|n| n.starts_with("tokari-backup-") && n.ends_with(".db"))
+        .count()
+}
+
+fn listing(dir: &std::path::Path) -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect()
+}
+
+/// Waits for `count` backups, calling `meanwhile` as it does. A slow machine
+/// gets all the time it needs.
+fn wait_for(dir: &std::path::Path, count: usize, mut meanwhile: impl FnMut()) {
+    let start = Instant::now();
+    while backups(dir) < count && start.elapsed() < Duration::from_secs(30) {
+        meanwhile();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(backups(dir), count, "{:?}", listing(dir));
 }
 
 /// A shop that has been set up, and the folder its backups go to.
@@ -121,17 +146,16 @@ fn timed_backups_run_while_messages_keep_coming_and_closing_reports() {
             on_closed: Box::new(move |warning| closed_tx.send(warning).unwrap()),
         },
     );
-    let busy = |for_ms: u64| {
-        for _ in 0..for_ms / 10 {
-            tx.send(Msg::Intent(Intent::Escape)).unwrap();
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    };
-    busy(200);
-    assert_eq!(backups(&local), 1, "one at start");
+    let busy = || tx.send(Msg::Intent(Intent::Escape)).unwrap();
+    wait_for(&local, 1, busy); // one at start
     *clock.0.lock().unwrap() += chrono::Duration::hours(5);
-    busy(500);
-    assert_eq!(backups(&local), 2, "never idle, still backed up");
+    // Never idle, still backed up.
+    wait_for(&local, 2, busy);
+    for _ in 0..30 {
+        busy();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(backups(&local), 2, "not again: {:?}", listing(&local));
     tx.send(Msg::Quit).unwrap();
     thread.join().unwrap();
     assert_eq!(closed_rx.recv().unwrap(), None);
@@ -158,7 +182,7 @@ fn a_backup_put_off_by_an_open_note_runs_as_soon_as_it_is_finished() {
         rx,
         Default::default(),
         worker::Options {
-            check_every: Duration::from_secs(1),
+            check_every: Duration::from_secs(4),
             on_closed: Box::new(|_| {}),
         },
     );
@@ -168,15 +192,20 @@ fn a_backup_put_off_by_an_open_note_runs_as_soon_as_it_is_finished() {
         name: "Teh".into(),
         price: "3000".into(),
     });
-    std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(backups(&local), 1, "one at start");
+    wait_for(&local, 1, || {}); // one at start
+    let started = Instant::now();
     *clock.0.lock().unwrap() += chrono::Duration::hours(5);
-    std::thread::sleep(Duration::from_millis(1100));
+    std::thread::sleep(Duration::from_millis(4500));
     assert_eq!(backups(&local), 1, "put off while the note is open");
     send(Intent::OpenPay);
     send(Intent::Pay("".into()));
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(backups(&local), 2);
+    wait_for(&local, 2, || {});
+    // The next timed look would not come before eight seconds.
+    assert!(
+        started.elapsed() < Duration::from_millis(7500),
+        "waited for the timer: {:?}",
+        started.elapsed()
+    );
     tx.send(Msg::Quit).unwrap();
     thread.join().unwrap();
 }
