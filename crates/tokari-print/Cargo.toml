@@ -8,3 +8,8 @@ license.workspace = true
 [dependencies]
 tokari-domain.workspace = true
 serde = { version = "1", features = ["derive"] }
+krilla = { version = "0.8", default-features = false, features = ["simple-text"] }
+
+[dev-dependencies]
+pdf-extract = "0.10"
+lopdf = "0.38"
