@@ -52,6 +52,8 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         "archive" => Intent::ArchiveProduct(arg(0)?),
         "open-settings" => Intent::OpenSettings,
         "back" => Intent::Back,
+        "edit" => Intent::PickProduct(index(0)?),
+        "dismiss-print" => Intent::DismissPrintWarning,
         _ => return None,
     })
 }

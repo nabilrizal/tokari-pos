@@ -16,6 +16,8 @@ const LAN_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct PrintJob {
     /// Empty for a test print, which is not recorded.
     pub job_id: String,
+    /// Empty for a test print.
+    pub sale_id: String,
     pub target: PrinterConfig,
     pub bytes: Vec<u8>,
 }
@@ -105,6 +107,7 @@ impl Core {
         })?;
         Ok(Some(PrintJob {
             job_id,
+            sale_id: sale_id.to_string(),
             target,
             bytes,
         }))
@@ -147,6 +150,7 @@ impl Core {
         ];
         Ok(PrintJob {
             job_id: String::new(),
+            sale_id: String::new(),
             target: printer.clone(),
             bytes: escpos(&lines),
         })

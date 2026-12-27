@@ -22,6 +22,16 @@ fn change_for(total: &str, amount: &str) -> String {
     }
 }
 
+/// One visible character. Slint sends function and arrow keys as private-use
+/// code points and Enter, Tab and the like as control characters.
+fn is_printable(text: &str) -> bool {
+    let mut chars = text.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (Some(c), None) if !c.is_control() && c != ' ' && !('\u{e000}'..='\u{f8ff}').contains(&c)
+    )
+}
+
 fn printer_of(ui: &MainWindow) -> tokari_core::PrinterConfig {
     ui_intent::printer_config(
         ui.get_printer_kind(),
@@ -81,4 +91,5 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
     });
 
     ui.on_change_for(|total, amount| change_for(&total, &amount).into());
+    ui.on_is_printable(|text| is_printable(&text));
 }

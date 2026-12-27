@@ -93,7 +93,8 @@ export component RecoveryScreen inherits Rectangle {
                 font-size: Theme.body;
             }
             Text { text: root.code; font-family: "Consolas"; font-size: 34px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
-            Btn { text: @tr("Sudah saya catat"); primary: true; clicked => { root.noted(); } init => { self.focus(); } }
+            Btn { text: @tr("Sudah saya catat"); primary: true; clicked => { root.noted(); } }
+            Label { text: @tr("Setelah dicatat, klik tombolnya, atau tekan Tab lalu Enter."); }
         }
     }
 }

@@ -23,6 +23,10 @@ pub fn data_dir() -> PathBuf {
     data_dir_from(std::env::var_os("TOKARI_DATA_DIR"))
 }
 
+pub fn log_dir() -> PathBuf {
+    data_dir().join("log")
+}
+
 /// Where saved receipts go. Stays inside an overridden data folder.
 pub fn documents_dir() -> PathBuf {
     if std::env::var_os("TOKARI_DATA_DIR").is_some_and(|d| !d.is_empty()) {
@@ -30,7 +34,8 @@ pub fn documents_dir() -> PathBuf {
     }
     dirs::document_dir()
         .unwrap_or_else(data_dir)
-        .join("Tokari POS")
+        .join("Tokari")
+        .join("struk")
 }
 
 /// Holds the name until dropped.
@@ -90,6 +95,19 @@ mod tests {
         );
         assert!(data_dir_from(None).ends_with("TokariPOS"));
         assert!(data_dir_from(Some("".into())).ends_with("TokariPOS"));
+    }
+
+    #[test]
+    fn files_go_where_the_spec_says() {
+        assert!(log_dir().ends_with("log"));
+        if std::env::var_os("TOKARI_DATA_DIR").is_none() {
+            let receipts = documents_dir();
+            assert!(
+                receipts.ends_with("Tokari\\struk"),
+                "{}",
+                receipts.display()
+            );
+        }
     }
 
     #[test]

@@ -12,11 +12,17 @@ export component SaleScreen inherits Rectangle {
     in property <string> user-name;
     in property <int> selected;
     in property <bool> want-focus;
+    in property <int> refocus;
+    in property <string> print-warning;
     in-out property <string> scan-text;
     out property <bool> scan-focused: entry.has-focus;
     callback act(string, [string]);
     callback focus-moved(bool);
 
+    changed refocus => {
+        entry.focus();
+        entry.set-selection-offsets(10000, 10000);
+    }
     changed want-focus => { if (self.want-focus) { entry.focus(); } }
     changed scan-focused => { root.focus-moved(self.scan-focused); }
 
@@ -48,6 +54,11 @@ export component SaleScreen inherits Rectangle {
         }
 
         if root.notice != "": Notice { text: root.notice; }
+        if root.print-warning != "": HorizontalLayout {
+            spacing: 8px;
+            Notice { text: root.print-warning; horizontal-stretch: 1; }
+            Btn { text: @tr("Abaikan"); clicked => { root.act("dismiss-print", []); entry.focus(); } }
+        }
 
         Rectangle {
             background: Theme.paper;
@@ -82,13 +93,19 @@ export component SaleScreen inherits Rectangle {
                     vertical-stretch: 1;
                     // Keeps the selected line on screen in a long note.
                     property <int> follow: root.selected;
-                    changed follow => {
+                    // The list grows after the selection moves, so both are watched.
+                    property <length> extent: self.content-height;
+                    property <length> room: self.visible-height;
+                    function show-selected() {
                         if (self.follow * 44px + self.content-y < 0px) {
                             self.content-y = -self.follow * 44px;
                         } else if ((self.follow + 1) * 44px + self.content-y > self.visible-height) {
                             self.content-y = self.visible-height - (self.follow + 1) * 44px;
                         }
                     }
+                    changed follow => { self.show-selected(); }
+                    changed extent => { self.show-selected(); }
+                    changed room => { self.show-selected(); }
                     for row[index] in root.lines: Rectangle {
                         height: 44px;
                         background: index == root.selected ? Theme.selected : transparent;

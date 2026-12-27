@@ -19,7 +19,11 @@ export component SearchDialog inherits Modal {
         font-size: Theme.body;
         accessible-label: @tr("Cari barang");
         edited(text) => { root.highlight = 0; root.edited(text); }
-        accepted => { root.pick(root.highlight); }
+        accepted => {
+            root.pick(root.highlight);
+            // Kept open means nothing matched: the next scan replaces the text.
+            self.select-all();
+        }
         init => { self.text = root.query; self.focus(); }
     }
     if root.results.length == 0: Cell { text: @tr("Barang tidak ditemukan."); color: Theme.muted; height: 44px; }

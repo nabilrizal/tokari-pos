@@ -10,7 +10,13 @@ export component ProductsScreen inherits Rectangle {
     in property <int> saved;
     in property <bool> want-focus;
     in property <int> new-request;
+    in property <string> edit-id;
+    in property <int> edits;
     in-out property <int> picked;
+    in-out property <string> query;
+    in-out property <string> form-name;
+    in-out property <string> form-price;
+    in-out property <string> form-barcode;
     property <string> id;
     property <bool> confirm-archive;
     callback act(string, [string]);
@@ -24,23 +30,32 @@ export component ProductsScreen inherits Rectangle {
         name.focus();
     }
 
+    // The worker picks the row, after any search still waiting there.
     function load(index: int) {
-        if (index >= 0 && index < self.products.length) {
-            self.picked = index;
-            self.id = self.products[index].id;
-            self.confirm-archive = false;
-            name.text = self.products[index].name;
-            price.text = self.products[index].price;
-            barcode.text = self.products[index].barcode;
-            name.focus();
-        }
+        self.picked = index;
+        self.act("edit", ["" + index]);
     }
 
     function save() { self.act("save-product", [self.id, name.text, price.text, barcode.text]); }
 
     changed saved => {
         self.new-product();
+        self.query = "";
+        self.act("search", [""]);
         search.focus();
+    }
+    changed edits => {
+        self.id = self.edit-id;
+        self.confirm-archive = false;
+        name.focus();
+        name.select-all();
+    }
+    // The form starts empty each time the screen opens.
+    init => {
+        self.query = "";
+        self.form-name = "";
+        self.form-price = "";
+        self.form-barcode = "";
     }
     changed new-request => { self.new-product(); }
     changed want-focus => { if (self.want-focus) { name.focus(); } }
@@ -63,6 +78,7 @@ export component ProductsScreen inherits Rectangle {
                 spacing: 8px;
                 horizontal-stretch: 1;
                 search := LineEdit {
+                    text <=> root.query;
                     placeholder-text: @tr("Cari nama atau barcode, panah lalu Enter untuk mengubah");
                     accessible-label: @tr("Cari produk");
                     edited(text) => { root.picked = 0; root.act("search", [text]); }
@@ -98,11 +114,11 @@ export component ProductsScreen inherits Rectangle {
                     alignment: start;
                     Text { text: root.id == "" ? @tr("Produk baru") : @tr("Ubah produk"); font-size: Theme.body; color: Theme.ink; font-weight: 700; }
                     Label { text: @tr("Nama"); }
-                    name := LineEdit { accessible-label: @tr("Nama"); accepted => { price.focus(); } }
+                    name := LineEdit { text <=> root.form-name; accessible-label: @tr("Nama"); accepted => { price.focus(); price.select-all(); } changed has-focus => { if (self.has-focus) { self.select-all(); } } }
                     Label { text: @tr("Harga jual"); }
-                    price := LineEdit { accessible-label: @tr("Harga jual"); accepted => { barcode.focus(); } }
+                    price := LineEdit { text <=> root.form-price; accessible-label: @tr("Harga jual"); accepted => { barcode.focus(); barcode.select-all(); } changed has-focus => { if (self.has-focus) { self.select-all(); } } }
                     Label { text: @tr("Barcode, boleh kosong"); }
-                    barcode := LineEdit { accessible-label: @tr("Barcode"); accepted => { root.save(); } }
+                    barcode := LineEdit { text <=> root.form-barcode; accessible-label: @tr("Barcode"); accepted => { root.save(); } changed has-focus => { if (self.has-focus) { self.select-all(); } } }
                     if root.error != "": ErrorText { text: root.error; }
                     Btn { text: @tr("Simpan"); primary: true; clicked => { root.save(); } }
                     Btn { text: @tr("Ctrl+N Produk baru"); clicked => { root.new-product(); } }

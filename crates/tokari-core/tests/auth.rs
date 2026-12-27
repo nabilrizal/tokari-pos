@@ -188,3 +188,18 @@ fn incomplete_printer_settings_are_rejected() {
         );
     }
 }
+
+#[test]
+fn a_lock_cannot_outlast_30_seconds_after_the_clock_is_corrected() {
+    let (mut core, clock, user, _) = ready();
+    clock.advance(3 * 365 * 86_400);
+    fail_times(&mut core, &user, 4);
+    let _ = core.login(&user, "000000");
+    clock.advance(-3 * 365 * 86_400);
+    assert!(matches!(
+        core.login(&user, "123456"),
+        Err(CoreError::Locked { seconds: 30 })
+    ));
+    clock.advance(31);
+    core.login(&user, "123456").unwrap();
+}

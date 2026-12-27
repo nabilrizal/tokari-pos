@@ -159,3 +159,26 @@ fn tendered_below_total_saves_nothing() {
     assert!(core.checkout(&s, &cart_of(&unit), Money(3000)).is_err());
     assert!(!audit_actions(&core).contains(&"sale.completed".to_string()));
 }
+
+#[test]
+fn search_puts_the_exact_barcode_first() {
+    let (mut core, _, s, _) = shop();
+    core.add_product(&s, "Aqua", Money(4000), "8991010")
+        .unwrap();
+    core.add_product(&s, "Zaitun", Money(9000), "1010").unwrap();
+    assert_eq!(core.search("1010").unwrap()[0].name, "Zaitun");
+    assert_eq!(core.search("1010").unwrap().len(), 2);
+}
+
+#[test]
+fn name_containing_a_scanned_barcode_rejected() {
+    let (mut core, _, s, _) = shop();
+    for name in ["Sabun 8996001600269", "0089686010947Teh Botol"] {
+        assert!(matches!(
+            core.add_product(&s, name, Money(1), ""),
+            Err(CoreError::InvalidInput(_))
+        ));
+    }
+    core.add_product(&s, "Baterai 2500mAh isi 4", Money(1), "")
+        .unwrap();
+}

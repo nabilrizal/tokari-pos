@@ -162,7 +162,7 @@ fn pay_with_barcode_as_amount_shows_error_and_saves_nothing() {
     scan(&mut app, INDOMIE);
     pay(&mut app, "0089686386219");
     assert_eq!(app.view().dialog, Dialog::Pay);
-    assert!(app.view().error.contains("terlalu besar"));
+    assert!(app.view().error.contains("barcode"));
     assert_eq!(sales(&app), 0);
 }
 
@@ -289,9 +289,9 @@ fn print_failure_sets_notice_mentioning_f9() {
     else {
         panic!("no print job");
     };
-    app.print_finished(&job.job_id, Err("mati".into()));
-    assert!(app.view().notice.contains("F9"));
-    assert!(app.view().notice.contains("tersimpan"));
+    app.print_finished(&job, Err("mati".into()));
+    assert!(app.view().print_warning.contains("F9"));
+    assert!(app.view().print_warning.contains("tersimpan"));
     let effects = app.handle(Intent::Reprint);
     assert!(matches!(effects[..], [Effect::Print(_)]));
 }
@@ -349,4 +349,136 @@ fn saving_pdf_tells_where_it_went() {
     pay(&mut app, "5000");
     app.handle(Intent::SavePdf);
     assert!(app.view().notice.contains(".pdf"), "{}", app.view().notice);
+}
+
+#[test]
+fn a_short_barcode_is_not_accepted_as_money() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    for code in ["01234565", "96385074", INDOMIE] {
+        app.handle(Intent::OpenPay);
+        app.handle(Intent::Pay(code.into()));
+        assert_eq!(app.view().dialog, Dialog::Pay, "{code}");
+        assert!(app.view().error.contains("barcode"), "{}", app.view().error);
+        app.handle(Intent::Escape);
+    }
+    assert_eq!(sales(&app), 0);
+}
+
+#[test]
+fn a_barcode_is_not_accepted_as_a_price() {
+    let mut app = app();
+    for code in ["96385074", INDOMIE] {
+        scan(&mut app, "12345");
+        app.handle(Intent::QuickAdd {
+            name: "Teh".into(),
+            price: code.into(),
+        });
+        assert!(
+            matches!(app.view().dialog, Dialog::QuickAdd { .. }),
+            "{code}"
+        );
+        assert!(app.view().rows.is_empty());
+        app.handle(Intent::Escape);
+    }
+}
+
+#[test]
+fn empty_enter_does_not_close_the_done_screen() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    pay(&mut app, "5000");
+    scan(&mut app, "");
+    assert!(matches!(app.view().dialog, Dialog::Done { .. }));
+}
+
+#[test]
+fn delete_still_works_after_undo() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    scan(&mut app, "555");
+    app.handle(Intent::QuickAdd {
+        name: "Aqua".into(),
+        price: "4000".into(),
+    });
+    app.handle(Intent::Undo);
+    app.handle(Intent::RemoveSelected);
+    assert!(app.view().rows.is_empty());
+}
+
+#[test]
+fn picking_a_product_to_edit_uses_the_latest_search() {
+    let mut app = app();
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::SaveProduct {
+        id: None,
+        name: "Aqua".into(),
+        price: "4000".into(),
+        barcode: "555".into(),
+    });
+    app.handle(Intent::Search("555".into()));
+    app.handle(Intent::PickProduct(0));
+    let view = app.view();
+    assert_eq!(view.editing.as_ref().map(|p| p.name.as_str()), Some("Aqua"));
+    assert_eq!(view.edits, 1);
+}
+
+/// Printing for a shop with a printer: the job made by a payment.
+fn job_of(effects: Vec<Effect>) -> PrintJob {
+    effects
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Print(job) => Some(job),
+            _ => None,
+        })
+        .expect("a print job")
+}
+
+fn lan_app() -> App {
+    let printer = PrinterConfig::Lan {
+        host: "127.0.0.1".into(),
+        port: 9,
+        paper: Paper::Mm58,
+    };
+    app_on(Db::open_in_memory().unwrap(), printer)
+}
+
+#[test]
+fn a_successful_print_leaves_other_messages_alone() {
+    let mut app = lan_app();
+    scan(&mut app, INDOMIE);
+    let job = job_of(pay(&mut app, "5000"));
+    app.handle(Intent::SavePdf);
+    app.print_finished(&job, Ok(()));
+    assert!(app.view().notice.contains(".pdf"), "{}", app.view().notice);
+}
+
+#[test]
+fn a_print_failure_stays_until_that_receipt_is_printed() {
+    let mut app = lan_app();
+    scan(&mut app, INDOMIE);
+    let first = job_of(pay(&mut app, "5000"));
+    scan(&mut app, INDOMIE);
+    let _second = job_of(pay(&mut app, "5000"));
+    app.print_finished(&first, Err("mati".into()));
+    scan(&mut app, INDOMIE);
+    assert!(app.view().print_warning.contains("F9"));
+    app.handle(Intent::RemoveSelected);
+    let again = job_of(app.handle(Intent::Reprint));
+    assert_eq!(
+        again.sale_id, first.sale_id,
+        "F9 prints the one that failed"
+    );
+    app.print_finished(&again, Ok(()));
+    assert!(app.view().print_warning.is_empty());
+}
+
+#[test]
+fn a_print_warning_can_be_dismissed() {
+    let mut app = lan_app();
+    scan(&mut app, INDOMIE);
+    let job = job_of(pay(&mut app, "5000"));
+    app.print_finished(&job, Err("mati".into()));
+    app.handle(Intent::DismissPrintWarning);
+    assert!(app.view().print_warning.is_empty());
 }

@@ -15,7 +15,7 @@ use crate::ui::{LineRow, MainWindow, ProductItem, ReceiptLine};
 pub enum Msg {
     Intent(Intent),
     Printed {
-        job_id: String,
+        job: PrintJob,
         result: Result<(), String>,
     },
     Quit,
@@ -61,10 +61,7 @@ pub fn spawn(
     thread::spawn(move || {
         for job in print_rx {
             let result = job.send();
-            let done = Msg::Printed {
-                job_id: job.job_id,
-                result,
-            };
+            let done = Msg::Printed { job, result };
             if tx.send(done).is_err() {
                 return;
             }
@@ -76,7 +73,7 @@ pub fn spawn(
         for msg in rx {
             match msg {
                 Msg::Quit => return,
-                Msg::Printed { job_id, result } => app.print_finished(&job_id, result),
+                Msg::Printed { job, result } => app.print_finished(&job, result),
                 Msg::Intent(intent) => {
                     if matches!(intent, Intent::OpenSettings) {
                         printer_list = printers();
@@ -216,10 +213,21 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     ui.set_total(view.total.as_str().into());
     ui.set_selected(view.selected.map_or(-1, |i| i as i32));
     ui.set_notice(view.notice.as_str().into());
+    ui.set_print_warning(view.print_warning.as_str().into());
     ui.set_search_query(view.search_query.as_str().into());
     ui.set_search(products(&view.search));
     ui.set_products(products(&view.products));
     ui.set_saved(view.saved as i32);
+    // Only when a product is newly opened, so typing is not overwritten.
+    if let Some(product) = &view.editing
+        && view.edits as i32 != ui.get_edits()
+    {
+        ui.set_form_name(product.name.as_str().into());
+        ui.set_form_price(product.price.as_str().into());
+        ui.set_form_barcode(product.barcode.as_str().into());
+        ui.set_edit_id(product.id.as_str().into());
+        ui.set_edits(view.edits as i32);
+    }
     // Screen and dialog last, so what they show is already in place.
     ui.set_screen(screen.into());
     ui.set_dialog(dialog.into());

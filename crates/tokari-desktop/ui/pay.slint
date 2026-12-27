@@ -21,7 +21,10 @@ export component PayDialog inherits Modal {
         placeholder-text: @tr("Uang diterima, kosongkan bila uang pas");
         font-size: Theme.large;
         accessible-label: @tr("Uang diterima");
-        accepted => { root.pay(); }
+        accepted => {
+            root.pay();
+            self.select-all();
+        }
         init => { self.focus(); }
     }
     HorizontalLayout {

@@ -64,18 +64,31 @@ export component MainWindow inherits Window {
     in-out property <string> quick-price;
     in-out property <int> highlight;
     in-out property <int> picked;
+    in property <string> print-warning;
+    in property <string> edit-id;
+    in property <int> edits;
+    in-out property <string> product-query;
+    in-out property <string> form-name;
+    in-out property <string> form-price;
+    in-out property <string> form-barcode;
     property <int> new-request;
 
     property <bool> scan-focused;
     /// A character arrived while a yes/no question was open, so it came from a
     /// scanner or a stray key and the next Enter must not count as "yes".
     property <bool> typed;
+    /// Enter counts only after a result has been on screen long enough to be
+    /// seen, so the second half of a double press does not dismiss it.
+    property <bool> armed;
+    /// Raised to send focus back to the scan box.
+    property <int> refocus;
 
     callback act(string, [string]);
     callback submit-setup();
     callback save-settings();
     callback test-print();
     pure callback change-for(string, string) -> string;
+    pure callback is-printable(string) -> bool;
 
     function confirming() -> bool {
         return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error";
@@ -87,8 +100,20 @@ export component MainWindow inherits Window {
         else { self.act("escape", []); }
     }
 
+    Timer {
+        interval: 500ms;
+        running: !root.armed && (root.dialog == "done" || root.confirming());
+        triggered => { root.armed = true; }
+    }
+
+    // The recovery button is not focused: it takes Tab or a click.
+    changed screen => {
+        if (self.screen == "recovery") { keys.focus(); }
+    }
+
     changed dialog => {
         self.typed = false;
+        self.armed = false;
         // These dialogs have no input field, so the window itself takes the keys.
         if (self.confirming()) { keys.focus(); }
         if (self.dialog == "") {
@@ -108,10 +133,19 @@ export component MainWindow inherits Window {
             return reject;
         }
         if (event.text == Key.Escape) { self.act("escape", []); return accept; }
+        // A scanner types wherever focus is. If it left the scan box, say after
+        // Tab, the characters are still for that box.
+        if (self.screen == "sale" && (self.dialog == "" || self.dialog == "done") && !self.scan-focused) {
+            if (!event.modifiers.control && !event.modifiers.alt && self.is-printable(event.text)) {
+                self.scan-text += event.text;
+                self.refocus += 1;
+                return accept;
+            }
+        }
         if (self.confirming()) {
             if (event.text != Key.Return) { self.typed = true; }
             else if (self.typed) { self.typed = false; }
-            else { self.confirm(); }
+            else if (self.armed) { self.confirm(); }
             return accept;
         }
         if (self.screen == "products") {
@@ -125,7 +159,7 @@ export component MainWindow inherits Window {
             if (event.text == Key.F9) { self.act("reprint", []); return accept; }
             if (event.modifiers.control && event.text == "s") { self.act("save-pdf", []); return accept; }
             if (event.text == Key.Return && self.scan-focused && self.scan-text == "") {
-                self.act("close-done", []);
+                if (self.armed) { self.act("close-done", []); }
                 return accept;
             }
             return reject;
@@ -155,6 +189,8 @@ export component MainWindow inherits Window {
     }
 
     keys := FocusScope {
+        // A click on an empty area must not take focus from the scan box.
+        focus-on-click: false;
         // Shortcuts are caught before the focused text field sees them.
         capture-key-pressed(event) => {
             if (root.screen == "products" && root.dialog == "" && event.modifiers.control && event.text == "n") {
@@ -204,6 +240,8 @@ export component MainWindow inherits Window {
             user-name: root.user-name;
             notice: root.dialog == "done" ? "" : root.notice;
             want-focus: root.dialog == "" || root.dialog == "done";
+            refocus: root.refocus;
+            print-warning: root.print-warning;
             scan-text <=> root.scan-text;
             focus-moved(focused) => { root.scan-focused = focused; }
             act(name, args) => { root.act(name, args); }
@@ -214,8 +252,14 @@ export component MainWindow inherits Window {
             notice: root.notice;
             saved: root.saved;
             new-request: root.new-request;
+            edit-id: root.edit-id;
+            edits: root.edits;
             want-focus: root.dialog == "";
             picked <=> root.picked;
+            query <=> root.product-query;
+            form-name <=> root.form-name;
+            form-price <=> root.form-price;
+            form-barcode <=> root.form-barcode;
             act(name, args) => { root.act(name, args); }
         }
         if root.screen == "settings": SettingsScreen {
@@ -277,7 +321,7 @@ export component MainWindow inherits Window {
         }
         if root.dialog == "done": DoneDialog {
             change: root.change;
-            notice: root.notice;
+            notice: root.notice != "" ? root.notice : root.print-warning;
             preview: root.preview;
             reprint => { root.act("reprint", []); }
             save-pdf => { root.act("save-pdf", []); }

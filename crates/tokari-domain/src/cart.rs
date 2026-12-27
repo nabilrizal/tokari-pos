@@ -64,9 +64,8 @@ impl Cart {
         if index >= self.lines.len() {
             return None;
         }
-        let line = self.lines.remove(index);
-        self.forget(&line.unit.unit_id);
-        Some(line)
+        self.added.clear();
+        Some(self.lines.remove(index))
     }
 
     pub fn set_qty(&mut self, index: usize, units: u32) -> Result<(), DomainError> {
@@ -75,8 +74,8 @@ impl Cart {
         }
         let line = self.lines.get_mut(index).ok_or(DomainError::NoSuchLine)?;
         line.qty = Qty::units(units);
-        let id = line.unit.unit_id.clone();
-        self.forget(&id);
+        // Undo only reverses the latest action, and that is no longer an add.
+        self.added.clear();
         Ok(())
     }
 
@@ -105,10 +104,6 @@ impl Cart {
 
     fn position(&self, unit_id: &str) -> Option<usize> {
         self.lines.iter().position(|l| l.unit.unit_id == unit_id)
-    }
-
-    fn forget(&mut self, unit_id: &str) {
-        self.added.retain(|id| id != unit_id);
     }
 }
 
@@ -159,13 +154,23 @@ mod tests {
     }
 
     #[test]
-    fn undo_after_remove_skips_the_removed_unit() {
+    fn undo_after_remove_does_nothing() {
         let mut cart = Cart::default();
         cart.add(unit("a", 1000)).unwrap();
         cart.add(unit("b", 1000)).unwrap();
         assert_eq!(cart.remove(1).unwrap().unit.unit_id, "b");
         cart.undo_last_add();
-        assert!(cart.lines().is_empty());
+        assert_eq!(cart.lines().len(), 1);
+    }
+
+    #[test]
+    fn undo_after_set_qty_does_nothing() {
+        let mut cart = Cart::default();
+        cart.add(unit("a", 1000)).unwrap();
+        cart.add(unit("b", 1000)).unwrap();
+        cart.set_qty(1, 5).unwrap();
+        cart.undo_last_add();
+        assert_eq!((cart.lines().len(), cart.qty_units()), (2, 6));
     }
 
     #[test]

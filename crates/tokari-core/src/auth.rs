@@ -154,6 +154,15 @@ impl Core {
         let user = users::get(self.db.read(), user_id)?;
         let now = self.clock.now();
         if let Some(until) = user.locked_until.filter(|until| *until > now) {
+            // A lock written while the PC clock ran ahead would last for years.
+            if until - now > Duration::seconds(LOCK_SECONDS) {
+                let until = now + Duration::seconds(LOCK_SECONDS);
+                self.db
+                    .write(|c| users::set_failures(c, &user.id, 0, Some(until)))?;
+                return Err(CoreError::Locked {
+                    seconds: LOCK_SECONDS,
+                });
+            }
             let seconds = (until - now).num_milliseconds().div_euclid(1000).max(1);
             return Err(CoreError::Locked { seconds });
         }

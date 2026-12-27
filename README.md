@@ -46,10 +46,14 @@ barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 | Ctrl+, | Pengaturan |
 | Ctrl+L | Keluar ke layar login |
 
+Di kolom uang dan harga, angka yang tampak seperti barcode ditolak. Bila
+angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
+
 ## Data
 
 Data toko ada di `%LOCALAPPDATA%\TokariPOS\tokari.db`. Uninstall tidak
-menghapusnya. Struk PDF disimpan di `Documents\Tokari POS`. Belum ada backup
+menghapusnya. Struk PDF disimpan di `Documents\Tokari\struk`, dan catatan galat
+di `%LOCALAPPDATA%\TokariPOS\log`. Belum ada backup
 otomatis: salin file itu sendiri saat aplikasi ditutup.
 
 ## Menjalankan dari kode sumber

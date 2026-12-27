@@ -16,7 +16,10 @@ fn open_app() -> Result<App, String> {
     let dir = platform::data_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Folder data tidak bisa dibuat: {}\n\n{e}", dir.display()))?;
-    platform::install_panic_logger(&dir);
+    let logs = platform::log_dir();
+    std::fs::create_dir_all(&logs)
+        .map_err(|e| format!("Folder log tidak bisa dibuat: {}\n\n{e}", logs.display()))?;
+    platform::install_panic_logger(&logs);
     let path = dir.join("tokari.db");
     let failed = |reason: String| {
         format!(

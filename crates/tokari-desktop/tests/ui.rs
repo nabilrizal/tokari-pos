@@ -1,0 +1,399 @@
+//! The real screens, driven by keys and clicks without a window. Intents wait in
+//! the channel until [`Ui::pump`], which stands in for a worker that lags behind
+//! a scanner.
+
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
+
+use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType, Rgb565Pixel};
+use slint::platform::{Key, Platform, PointerEventButton, WindowAdapter, WindowEvent};
+use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString};
+use tokari_core::{Core, PrinterConfig, SetupInput, StoreProfile, SystemClock};
+use tokari_data::Db;
+use tokari_desktop::app::{App, Effect, Intent};
+use tokari_desktop::ui::MainWindow;
+use tokari_desktop::wire::connect;
+use tokari_desktop::worker::{self, Msg};
+
+const INDOMIE: &str = "0089686010947";
+const AQUA: &str = "555";
+
+struct Headless {
+    window: Rc<MinimalSoftwareWindow>,
+    clock: Rc<Cell<Duration>>,
+}
+
+impl Platform for Headless {
+    fn create_window_adapter(&self) -> Result<Rc<dyn WindowAdapter>, slint::PlatformError> {
+        Ok(self.window.clone())
+    }
+    fn duration_since_start(&self) -> Duration {
+        self.clock.get()
+    }
+}
+
+struct Ui {
+    ui: MainWindow,
+    app: App,
+    rx: Receiver<Msg>,
+    window: Rc<MinimalSoftwareWindow>,
+    clock: Rc<Cell<Duration>>,
+}
+
+impl Ui {
+    /// A new install, showing the setup screen.
+    fn new() -> Ui {
+        let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
+        let clock = Rc::new(Cell::new(Duration::ZERO));
+        slint::platform::set_platform(Box::new(Headless {
+            window: window.clone(),
+            clock: clock.clone(),
+        }))
+        .unwrap();
+        window.set_size(PhysicalSize::new(1366, 768));
+        let ui = MainWindow::new().unwrap();
+        let (tx, rx) = channel();
+        connect(&ui, &tx);
+        let core = Core::new(Db::open_in_memory().unwrap(), Box::new(SystemClock));
+        let app = App::new(core, std::env::temp_dir().join("tokari-ui-test")).unwrap();
+        worker::apply(&ui, worker::frame(&app, &[]));
+        ui.show().unwrap();
+        let mut this = Ui {
+            ui,
+            app,
+            rx,
+            window,
+            clock,
+        };
+        this.settle();
+        this
+    }
+
+    /// Logged in on the sale screen, with Aqua and Indomie in the catalogue.
+    fn selling(printer: PrinterConfig) -> Ui {
+        let mut ui = Ui::new();
+        for intent in [
+            Intent::Setup(SetupInput {
+                store: StoreProfile {
+                    name: "Toko Maju".into(),
+                    address: "".into(),
+                    terminal: "K01".into(),
+                },
+                admin_name: "Admin".into(),
+                pin: "123456".into(),
+                printer,
+            }),
+            Intent::RecoveryNoted,
+        ] {
+            ui.app.handle(intent);
+        }
+        let user_id = ui.app.view().users[0].0.clone();
+        ui.app.handle(Intent::Login {
+            user_id,
+            pin: "123456".into(),
+        });
+        ui.add_product("Indomie", "3500", INDOMIE);
+        ui.add_product("Aqua", "4000", AQUA);
+        ui.pump();
+        ui
+    }
+
+    fn add_product(&mut self, name: &str, price: &str, barcode: &str) {
+        self.app.handle(Intent::OpenProducts);
+        self.app.handle(Intent::SaveProduct {
+            id: None,
+            name: name.into(),
+            price: price.into(),
+            barcode: barcode.into(),
+        });
+        self.app.handle(Intent::Back);
+    }
+
+    /// Runs timers, `changed` handlers, and a repaint, as an event loop would.
+    fn settle(&mut self) {
+        let mut buffer = vec![Rgb565Pixel::default(); 1366 * 768];
+        for _ in 0..3 {
+            slint::platform::update_timers_and_animations();
+            self.window.request_redraw();
+            self.window.draw_if_needed(|renderer| {
+                renderer.render(&mut buffer, 1366);
+            });
+        }
+    }
+
+    /// Lets the worker catch up.
+    fn pump(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        while let Ok(msg) = self.rx.try_recv() {
+            if let Msg::Intent(intent) = msg {
+                effects.extend(self.app.handle(intent));
+            }
+        }
+        worker::apply(&self.ui, worker::frame(&self.app, &[]));
+        self.settle();
+        effects
+    }
+
+    fn advance(&mut self, millis: u64) {
+        self.clock
+            .set(self.clock.get() + Duration::from_millis(millis));
+        self.settle();
+    }
+
+    fn send(&mut self, event: WindowEvent) {
+        self.window.window().dispatch_event(event);
+    }
+
+    /// One key, without waiting for the worker.
+    fn key(&mut self, text: impl Into<SharedString>) {
+        let text = text.into();
+        self.send(WindowEvent::KeyPressed { text: text.clone() });
+        self.send(WindowEvent::KeyReleased { text });
+        self.settle();
+    }
+
+    fn typed(&mut self, text: &str) {
+        for c in text.chars() {
+            self.key(c.to_string());
+        }
+    }
+
+    fn enter(&mut self) -> Vec<Effect> {
+        self.key(Key::Return);
+        self.pump()
+    }
+
+    fn scan(&mut self, code: &str) {
+        self.typed(code);
+        self.enter();
+    }
+
+    fn command(&mut self, key: impl Into<SharedString>) {
+        self.key(key);
+        self.pump();
+    }
+
+    fn ctrl(&mut self, key: &str) {
+        self.send(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
+        self.key(key);
+        self.send(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
+        self.pump();
+    }
+
+    fn click(&mut self, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        self.send(WindowEvent::PointerMoved { position });
+        self.send(WindowEvent::PointerPressed { position, button });
+        self.send(WindowEvent::PointerReleased { position, button });
+        self.settle();
+        self.pump();
+    }
+
+    fn rows(&self) -> Vec<(String, String)> {
+        self.ui
+            .get_lines()
+            .iter()
+            .map(|l| (l.name.into(), l.qty.into()))
+            .collect()
+    }
+}
+
+#[test]
+fn a_click_on_an_empty_area_leaves_the_scanner_working() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    // The total bar, then the header.
+    for (x, y) in [(600.0, 620.0), (400.0, 40.0)] {
+        ui.click(x, y);
+        ui.scan(AQUA);
+    }
+    assert_eq!(
+        ui.rows(),
+        [("Indomie".into(), "1".into()), ("Aqua".into(), "2".into())]
+    );
+}
+
+#[test]
+fn a_scan_while_a_button_has_focus_is_not_lost() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.key(Key::Tab);
+    ui.scan(INDOMIE);
+    ui.scan(AQUA);
+    assert_eq!(ui.rows().len(), 2, "{:?}", ui.rows());
+}
+
+#[test]
+fn the_line_just_scanned_stays_on_screen() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    for i in 0..14 {
+        ui.add_product(&format!("Barang {i}"), "1000", &format!("77{i}"));
+    }
+    ui.pump();
+    for i in 0..14 {
+        ui.scan(&format!("77{i}"));
+        let shot = ui.ui.window().take_snapshot().unwrap();
+        // The highlight colour of the selected line.
+        let visible = shot
+            .as_slice()
+            .iter()
+            .filter(|p| p.r.abs_diff(0xd6) < 6 && p.g.abs_diff(0xeb) < 6 && p.b.abs_diff(0xe0) < 6)
+            .count();
+        assert!(visible > 5000, "line {} is off screen ({visible})", i + 1);
+    }
+}
+
+#[test]
+fn the_recovery_code_survives_an_extra_enter() {
+    let mut ui = Ui::new();
+    ui.ui.set_store_name("Toko".into());
+    ui.ui.set_admin_name("Admin".into());
+    ui.ui.set_pin("123456".into());
+    ui.ui.set_pin_again("123456".into());
+    ui.ui.invoke_submit_setup();
+    ui.pump();
+    assert_eq!(ui.ui.get_screen(), "recovery");
+    ui.enter();
+    ui.advance(2000);
+    ui.enter();
+    assert_eq!(ui.ui.get_screen(), "recovery");
+    // Deliberate: Tab to the button, then Enter.
+    ui.key(Key::Tab);
+    ui.enter();
+    assert_eq!(ui.ui.get_screen(), "login");
+}
+
+#[test]
+fn a_double_enter_on_payment_keeps_the_change_on_screen() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    ui.typed("5000");
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "done");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+}
+
+#[test]
+fn a_scan_on_the_change_screen_starts_the_next_sale_at_once() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    ui.enter();
+    ui.scan(AQUA);
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.rows(), [("Aqua".into(), "1".into())]);
+}
+
+#[test]
+fn a_double_enter_does_not_confirm_a_zero_price() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan("12345");
+    ui.typed("Bonus");
+    ui.enter();
+    ui.typed("0");
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "zero");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.rows(), [("Bonus".into(), "1".into())]);
+}
+
+#[test]
+fn enter_right_after_a_scan_edits_that_product() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    // The worker has not answered the search yet when Enter arrives.
+    ui.typed(INDOMIE);
+    ui.enter();
+    assert_eq!(ui.ui.get_form_name(), "Indomie");
+}
+
+#[test]
+fn typing_a_new_price_replaces_the_old_one() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter(); // Aqua
+    assert_eq!(ui.ui.get_form_name(), "Aqua");
+    ui.enter(); // to the price
+    ui.typed("600");
+    ui.enter(); // to the barcode
+    ui.enter(); // save
+    let prices: Vec<String> = ui
+        .ui
+        .get_products()
+        .iter()
+        .map(|p| p.price.into())
+        .collect();
+    assert_eq!(prices, ["600", "3.500"]);
+    assert_eq!(ui.ui.get_product_query(), "");
+}
+
+#[test]
+fn scanning_over_an_opened_name_replaces_it() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter();
+    ui.typed("Teh");
+    assert_eq!(ui.ui.get_form_name(), "Teh");
+}
+
+#[test]
+fn a_miss_in_the_search_dialog_does_not_glue_onto_the_next_scan() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.command(Key::F2);
+    ui.scan("999999");
+    ui.scan(AQUA);
+    assert_eq!(ui.rows(), [("Aqua".into(), "1".into())]);
+}
+
+#[test]
+fn a_retyped_amount_replaces_the_refused_one() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    for too_little in ["5", "4"] {
+        ui.typed(too_little);
+        ui.enter();
+    }
+    ui.typed("10000");
+    ui.enter();
+    assert_eq!(ui.ui.get_change(), "3.000");
+}
+
+#[test]
+fn a_failed_print_is_shown_on_the_sale_screen() {
+    let mut ui = Ui::selling(PrinterConfig::Lan {
+        host: "127.0.0.1".into(),
+        port: 9,
+        paper: tokari_print::Paper::Mm58,
+    });
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    let job = ui
+        .enter()
+        .into_iter()
+        .find_map(|e| match e {
+            Effect::Print(job) => Some(job),
+            _ => None,
+        })
+        .unwrap();
+    ui.app.print_finished(&job, Err("mati".into()));
+    ui.pump();
+    ui.advance(600);
+    ui.enter();
+    ui.scan(AQUA);
+    assert!(ui.ui.get_print_warning().contains("F9"));
+}

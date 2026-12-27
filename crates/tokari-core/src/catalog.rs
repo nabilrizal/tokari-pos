@@ -32,9 +32,14 @@ fn product_input(name: &str, price: Money, barcode: &str) -> Result<ProductInput
         ));
     }
     // A scanner fired while the name field had focus.
-    if name.len() >= 8 && name.bytes().all(|b| b.is_ascii_digit()) {
+    let longest_number = name
+        .split(|c: char| !c.is_ascii_digit())
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
+    if longest_number >= 8 {
         return Err(CoreError::InvalidInput(
-            "Nama terlihat seperti barcode. Ketik nama barang.",
+            "Nama memuat barcode. Ketik nama barang saja.",
         ));
     }
     if !(0..=MAX_PRICE).contains(&price.0) {
@@ -59,11 +64,16 @@ impl Core {
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<ProductRow>, CoreError> {
-        Ok(products::search(
-            self.db.read(),
-            query.trim(),
-            SEARCH_LIMIT,
-        )?)
+        let mut rows = products::search(self.db.read(), query.trim(), SEARCH_LIMIT)?;
+        // A scanned code must not pick a product that merely contains it.
+        if let Some(code) = normalize_barcode(query)
+            && let Some(exact) = products::find_by_barcode(self.db.read(), &code)?
+        {
+            rows.retain(|r| r.product_id != exact.product_id);
+            rows.insert(0, exact);
+            rows.truncate(SEARCH_LIMIT);
+        }
+        Ok(rows)
     }
 
     pub fn add_product(

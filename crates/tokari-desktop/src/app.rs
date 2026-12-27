@@ -92,6 +92,9 @@ pub enum Intent {
     SaveSettings(StoreProfile, PrinterConfig),
     TestPrint(PrinterConfig),
     Back,
+    /// Opens the product at this position of the list for editing.
+    PickProduct(usize),
+    DismissPrintWarning,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -133,6 +136,11 @@ pub struct ViewState {
     pub total: String,
     pub selected: Option<usize>,
     pub notice: String,
+    /// Receipts that did not print. Stays until printed or dismissed.
+    pub print_warning: String,
+    /// The product being edited, and how many times one was opened.
+    pub editing: Option<ProductView>,
+    pub edits: u32,
     /// What was wrong with the last input, shown next to it.
     pub error: String,
     pub search_query: String,
@@ -164,6 +172,10 @@ pub struct App {
     dialog: Dialog,
     selected: usize,
     notice: String,
+    /// Sales whose receipt failed to print, oldest first, with the reason.
+    unprinted: Vec<(String, String)>,
+    editing: Option<ProductRow>,
+    edits: u32,
     error: String,
     search_query: String,
     search: Vec<ProductRow>,
@@ -247,6 +259,9 @@ impl App {
             dialog: Dialog::None,
             selected: 0,
             notice: String::new(),
+            unprinted: Vec::new(),
+            editing: None,
+            edits: 0,
             error: String::new(),
             search_query: String::new(),
             search: Vec::new(),
@@ -271,18 +286,32 @@ impl App {
         }
     }
 
-    pub fn print_finished(&mut self, job_id: &str, result: Result<(), String>) {
-        self.notice = match (&result, job_id.is_empty()) {
-            (Ok(()), true) => "Tes cetak terkirim.".into(),
-            (Ok(()), false) => String::new(),
-            (Err(e), true) => format!("Tes cetak gagal: {e}"),
-            (Err(e), false) => format!(
-                "Struk tidak tercetak: {e}. Transaksi tersimpan. Tekan F9 untuk cetak ulang."
-            ),
-        };
-        if let Err(e) = self.core.finish_print(job_id, result) {
+    pub fn print_finished(&mut self, job: &PrintJob, result: Result<(), String>) {
+        if job.job_id.is_empty() {
+            self.notice = match &result {
+                Ok(()) => "Tes cetak terkirim.".into(),
+                Err(e) => format!("Tes cetak gagal: {e}"),
+            };
+        } else {
+            self.unprinted.retain(|(sale, _)| *sale != job.sale_id);
+            if let Err(e) = &result {
+                self.unprinted.push((job.sale_id.clone(), e.clone()));
+            }
+        }
+        if let Err(e) = self.core.finish_print(&job.job_id, result) {
             self.notice = message(&e);
         }
+    }
+
+    fn print_warning(&self) -> String {
+        let Some((_, reason)) = self.unprinted.first() else {
+            return String::new();
+        };
+        let what = match self.unprinted.len() {
+            1 => "Struk tidak tercetak".into(),
+            n => format!("{n} struk tidak tercetak"),
+        };
+        format!("{what}: {reason}. Transaksi tersimpan. Tekan F9 untuk cetak ulang.")
     }
 
     pub fn view(&self) -> ViewState {
@@ -311,6 +340,9 @@ impl App {
                 .map(|last| self.selected.min(last)),
             rows,
             notice: self.notice.clone(),
+            print_warning: self.print_warning(),
+            editing: self.editing.as_ref().map(product_view),
+            edits: self.edits,
             error: self.error.clone(),
             search_query: self.search_query.clone(),
             search: self.search.iter().map(product_view).collect(),
@@ -377,7 +409,8 @@ impl App {
         let idle = self.dialog == Dialog::None;
         let done = matches!(self.dialog, Dialog::Done { .. });
         match intent {
-            Intent::Scan(text) if idle || done => {
+            // Enter on an empty box is not a scan and must not close "Done".
+            Intent::Scan(text) if (idle || done) && !text.trim().is_empty() => {
                 self.dialog = Dialog::None;
                 return self.scan(&text);
             }
@@ -407,6 +440,7 @@ impl App {
             Intent::Undo if idle => {
                 let before = self.cart.qty_units();
                 self.cart.undo_last_add();
+                self.selected = self.selected.min(self.cart.lines().len().saturating_sub(1));
                 if self.cart.qty_units() < before {
                     self.core.log(s, "sale.undo", "1")?;
                 }
@@ -440,7 +474,12 @@ impl App {
             Intent::OpenPay if idle && !self.cart.lines().is_empty() => self.dialog = Dialog::Pay,
             Intent::Pay(amount) if self.dialog == Dialog::Pay => return self.pay(s, &amount),
             Intent::Reprint if idle || done => {
-                let Some(sale_id) = self.core.last_sale_id()? else {
+                // The receipt that failed comes first; otherwise the latest sale.
+                let target = match self.unprinted.first().filter(|_| !done) {
+                    Some((sale, _)) => Some(sale.clone()),
+                    None => self.core.last_sale_id()?,
+                };
+                let Some(sale_id) = target else {
                     self.notice = "Belum ada transaksi untuk dicetak.".into();
                     return Ok(Vec::new());
                 };
@@ -466,6 +505,7 @@ impl App {
                 };
             }
             Intent::CloseDone if done => self.dialog = Dialog::None,
+            Intent::DismissPrintWarning => self.unprinted.clear(),
             Intent::OpenProducts if idle => {
                 self.product_query.clear();
                 self.refresh_products()?;
@@ -492,6 +532,12 @@ impl App {
             Intent::Search(query) => {
                 self.product_query = query;
                 self.refresh_products()?;
+            }
+            Intent::PickProduct(index) => {
+                if let Some(row) = self.products.get(index) {
+                    self.editing = Some(row.clone());
+                    self.edits += 1;
+                }
             }
             Intent::SaveProduct {
                 id,
@@ -589,9 +635,7 @@ impl App {
         let tendered = if amount.trim().is_empty() {
             total.0
         } else {
-            parse_amount(amount).ok_or(CoreError::InvalidInput(
-                "Isi uang dengan angka saja, contoh 50000.",
-            ))?
+            self.typed_amount(amount, "Isi uang dengan angka saja, contoh 50000.")?
         };
         // Wrong amounts are reported beside the input; anything past this point
         // is a failure to save, which gets its own dialog.
@@ -629,6 +673,18 @@ impl App {
         }
     }
 
+    /// Money typed into a field, refusing what a scanner would have put there.
+    fn typed_amount(&self, text: &str, hint: &'static str) -> Result<i64, CoreError> {
+        let text = text.trim();
+        let registered = !text.contains('.') && matches!(self.core.scan(text)?, Scan::Found(_));
+        if registered || looks_like_barcode(text) {
+            return Err(CoreError::InvalidInput(
+                "Itu barcode, bukan nominal. Untuk angka besar pakai titik, contoh 50.000.",
+            ));
+        }
+        parse_amount(text).ok_or(CoreError::InvalidInput(hint))
+    }
+
     fn save_product(
         &mut self,
         s: &Session,
@@ -638,9 +694,7 @@ impl App {
         barcode: String,
         quick_add: Option<String>,
     ) -> Result<Vec<Effect>, CoreError> {
-        let price = parse_amount(price).ok_or(CoreError::InvalidInput(
-            "Isi harga dengan angka saja, contoh 3500.",
-        ))?;
+        let price = self.typed_amount(price, "Isi harga dengan angka saja, contoh 3500.")?;
         let product = Unconfirmed {
             id,
             name,
