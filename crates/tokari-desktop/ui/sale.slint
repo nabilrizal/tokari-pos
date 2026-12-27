@@ -14,6 +14,7 @@ export component SaleScreen inherits Rectangle {
     in property <bool> want-focus;
     in property <int> refocus;
     in property <string> print-warning;
+    in property <string> backup-warning;
     in-out property <string> scan-text;
     out property <bool> scan-focused: entry.has-focus;
     callback act(string, [string]);
@@ -54,6 +55,7 @@ export component SaleScreen inherits Rectangle {
         }
 
         if root.notice != "": Notice { text: root.notice; }
+        if root.backup-warning != "": Notice { text: root.backup-warning; }
         if root.print-warning != "": HorizontalLayout {
             spacing: 8px;
             Notice { text: root.print-warning; horizontal-stretch: 1; }

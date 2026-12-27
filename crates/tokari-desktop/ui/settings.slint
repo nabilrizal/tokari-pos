@@ -10,6 +10,14 @@ export component SettingsScreen inherits Rectangle {
     in property <string> error;
     in property <string> notice;
     in property <string> version;
+    in property <string> backup-folder;
+    in property <string> backup-status;
+    in property <bool> backup-same-disk;
+    in property <string> backup-warning;
+    callback pick-backup-folder();
+    callback backup-off();
+    callback backup-now();
+    callback restore();
     in-out property <string> store-name;
     in-out property <string> address;
     in-out property <string> terminal;
@@ -61,6 +69,25 @@ export component SettingsScreen inherits Rectangle {
                     Btn { text: @tr("Cetak uji"); clicked => { root.test-print(); } }
                     Rectangle { horizontal-stretch: 1; }
                 }
+                Rectangle { height: 1px; background: Theme.line; }
+                Text { text: @tr("Backup"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
+                Label { text: @tr("Salinan di PC ini dibuat otomatis saat aplikasi ditutup dan tiap 4 jam. Tambahkan folder di flashdisk atau disk lain supaya data selamat bila PC rusak."); }
+                Label {
+                    text: root.backup-folder == "" ? @tr("Folder tambahan: belum dipilih") : @tr("Folder tambahan: {}", root.backup-folder);
+                    color: Theme.ink;
+                }
+                if root.backup-same-disk: ErrorText { text: @tr("Folder ini ada di disk yang sama dengan data. Bila disk rusak, keduanya hilang."); }
+                Label { text: root.backup-status == "" ? @tr("Belum pernah backup.") : @tr("Backup terakhir: {}", root.backup-status); }
+                if root.backup-warning != "": ErrorText { text: root.backup-warning; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: @tr("Pilih folder"); clicked => { root.pick-backup-folder(); } }
+                    if root.backup-folder != "": Btn { text: @tr("Jangan pakai folder"); clicked => { root.backup-off(); } }
+                    Btn { text: @tr("Backup sekarang"); clicked => { root.backup-now(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Btn { text: @tr("Pulihkan dari backup"); clicked => { root.restore(); } }
+                Label { text: @tr("Berkas backup tidak terenkripsi. Simpan flashdisk di tempat aman."); }
                 Rectangle { height: 1px; background: Theme.line; }
                 Text { text: @tr("Tentang dan lisensi"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
                 Label {

@@ -6,7 +6,7 @@ jangan lewat Issues.
 
 Hanya versi rilis terbaru yang diperbaiki. Catatan penting untuk 0.1.0:
 
-- Database tidak dienkripsi. Siapa pun yang bisa masuk ke akun Windows Anda bisa
+- Database dan berkas backup tidak dienkripsi. Siapa pun yang bisa masuk ke akun Windows Anda bisa
   membaca isinya.
 - PIN dan kode pemulihan disimpan sebagai hash Argon2id.
 - Log audit berantai mendeteksi perubahan baris, tetapi tidak mendeteksi

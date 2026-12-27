@@ -90,6 +90,29 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
         send(&sender, Intent::TestPrint(printer_of(&ui)));
     });
 
+    // The dialogs run on the window's thread, which is what they expect.
+    let sender = tx.clone();
+    ui.on_pick_backup_folder(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("Pilih folder backup, misalnya di flashdisk")
+            .pick_folder();
+        if let Some(folder) = picked {
+            let folder = folder.display().to_string();
+            send(&sender, Intent::SetBackupFolder(Some(folder)));
+        }
+    });
+
+    let sender = tx.clone();
+    ui.on_pick_restore_file(move || {
+        let picked = rfd::FileDialog::new()
+            .set_title("Pilih berkas backup")
+            .add_filter("Backup Tokari", &["db"])
+            .pick_file();
+        if let Some(file) = picked {
+            send(&sender, Intent::ChooseRestore(file));
+        }
+    });
+
     ui.on_change_for(|total, amount| change_for(&total, &amount).into());
     ui.on_is_printable(|text| is_printable(&text));
     ui.on_is_listed(|names, name| {

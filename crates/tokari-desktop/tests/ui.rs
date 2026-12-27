@@ -494,3 +494,42 @@ fn a_crash_is_told_to_the_cashier() {
     assert_eq!(ui.ui.get_dialog(), "");
     assert!(ui.ui.get_failure().contains("C:\\data\\log"));
 }
+
+#[test]
+fn a_failed_backup_is_shown_on_the_sale_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.app.set_backup_dir(dir.path().join("local"));
+    let gone = dir.path().join("flashdisk").display().to_string();
+    ui.app.handle(Intent::OpenSettings);
+    ui.app.handle(Intent::SetBackupFolder(Some(gone)));
+    ui.app.handle(Intent::BackupNow);
+    ui.app.handle(Intent::Back);
+    ui.pump();
+    assert!(ui.ui.get_backup_warning().contains("flashdisk"));
+}
+
+#[test]
+fn a_stray_enter_does_not_restore() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.app.set_backup_dir(dir.path().to_path_buf());
+    ui.app.backup_on_close();
+    let file = std::fs::read_dir(dir.path())
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    ui.ctrl(",");
+    ui.app.handle(Intent::ChooseRestore(file));
+    ui.pump();
+    assert_eq!(ui.ui.get_dialog(), "restore");
+    ui.enter(); // straight away
+    ui.typed("8886008101053"); // a scanner
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "restore");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(ui.ui.get_screen(), "login");
+}

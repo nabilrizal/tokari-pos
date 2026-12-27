@@ -20,6 +20,7 @@ export component SetupScreen inherits Rectangle {
     in-out property <string> printer-port;
     in-out property <int> printer-paper;
     callback submit();
+    callback restore();
 
     background: Theme.ground;
 
@@ -70,6 +71,7 @@ export component SetupScreen inherits Rectangle {
                 }
                 if root.error != "": ErrorText { text: root.error; }
                 Btn { text: @tr("Simpan dan lanjut"); primary: true; clicked => { root.submit(); } }
+                Btn { text: @tr("Pindah PC? Pulihkan dari backup"); clicked => { root.restore(); } }
             }
         }
     }

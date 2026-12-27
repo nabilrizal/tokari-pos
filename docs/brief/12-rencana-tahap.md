@@ -125,7 +125,7 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 
 ## M7 - Siap dipasang
 
-- [ ] Backup otomatis, tujuan kedua, dan uji pulih
+- [x] Backup otomatis, tujuan kedua, dan uji pulih (versi sederhana di 0.2.0)
 - [ ] Restore ke PC lain
 - [ ] Update aplikasi dengan backup dan rollback
 - [ ] Ajukan tanda tangan digital ke SignPath Foundation

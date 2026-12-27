@@ -1,6 +1,7 @@
 //! SQLite storage for Tokari.
 
 pub mod audit;
+pub mod backup;
 mod db;
 pub mod products;
 pub mod sales;

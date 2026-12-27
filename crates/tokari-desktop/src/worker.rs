@@ -2,8 +2,9 @@
 //! window never waits for the database or a slow device.
 
 use std::path::Path;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use crate::app::{App, BeepKind, Dialog, Effect, Intent, ProductView, Screen, ViewState};
 use crate::platform;
@@ -37,6 +38,17 @@ pub fn frame(app: &App, printers: &[String]) -> Frame {
 
 pub fn printers() -> Vec<String> {
     tokari_devices::windows_printers().unwrap_or_default()
+}
+
+fn show(app: &App, printers: &[String], ui: &Weak<MainWindow>) {
+    let next = frame(app, printers);
+    let ui = ui.clone();
+    // Fails once the window has closed; the queue is still worked off.
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui.upgrade() {
+            apply(&ui, next);
+        }
+    });
 }
 
 /// Replaces the window's contents with what happened and where to look.
@@ -87,7 +99,19 @@ pub fn spawn(
 
     thread::spawn(move || {
         let _guard = ReportPanic(ui.clone());
-        while let Ok(msg) = rx.recv() {
+        // A long day without closing still gets backups.
+        app.tick();
+        loop {
+            let msg = match rx.recv_timeout(Duration::from_secs(600)) {
+                Ok(msg) => Some(msg),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            let Some(msg) = msg else {
+                app.tick();
+                show(&app, &printer_list, &ui);
+                continue;
+            };
             match msg {
                 Msg::Quit => break,
                 Msg::Printed { job, result } => app.print_finished(&job, result),
@@ -109,14 +133,7 @@ pub fn spawn(
                     }
                 }
             }
-            let next = frame(&app, &printer_list);
-            let ui = ui.clone();
-            // Fails once the window has closed; the queue is still worked off.
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    apply(&ui, next);
-                }
-            });
+            show(&app, &printer_list, &ui);
         }
         // Closing: let receipts already queued finish, and record how they went.
         drop(print_tx);
@@ -126,6 +143,7 @@ pub fn spawn(
                 app.print_finished(&job, result);
             }
         }
+        app.backup_on_close();
     })
 }
 
@@ -212,6 +230,10 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         }
         Dialog::ConfirmClear => "clear",
         Dialog::ConfirmZeroPrice => "zero",
+        Dialog::ConfirmRestore { summary } => {
+            ui.set_restore_summary(summary.as_str().into());
+            "restore"
+        }
         Dialog::Error { .. } => "error",
     };
     if screen == "settings" && ui.get_screen() != "settings" {
@@ -237,6 +259,10 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     ui.set_selected(view.selected.map_or(-1, |i| i as i32));
     ui.set_notice(view.notice.as_str().into());
     ui.set_print_warning(view.print_warning.as_str().into());
+    ui.set_backup_folder(view.backup_folder.as_str().into());
+    ui.set_backup_status(view.backup_status.as_str().into());
+    ui.set_backup_same_disk(view.backup_same_disk);
+    ui.set_backup_warning(view.backup_warning.as_str().into());
     ui.set_search_query(view.search_query.as_str().into());
     ui.set_search(products(&view.search));
     ui.set_products(products(&view.products));

@@ -1,7 +1,11 @@
 # Catatan perubahan
 
-## Belum dirilis
+## 0.2.0 - 2026-12-27
 
+- Backup otomatis di PC saat aplikasi ditutup dan tiap 4 jam, 14 terbaru
+- Folder backup tambahan pilihan pengguna, misalnya di flashdisk atau disk lain
+- Pulihkan dari backup, di Pengaturan atau saat pengaturan awal di PC baru
+- Tiap backup diperiksa setelah ditulis; data sekarang dicadangkan sebelum pulih
 - Produk baru tidak tersimpan dua kali karena Enter ganda
 - Printer Windows tersimpan yang sudah dilepas diberi peringatan, tidak diganti diam-diam
 - Panah yang ditekan cepat dihitung semua

@@ -1,6 +1,7 @@
 //! Application flows: setup, login, products, checkout, and printing.
 
 mod auth;
+mod backup;
 mod catalog;
 mod checkout;
 mod clock;
@@ -11,6 +12,7 @@ use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
 
 pub use auth::{Session, SetupInput};
+pub use backup::BackupReport;
 pub use catalog::*;
 pub use checkout::Checkout;
 pub use clock::*;

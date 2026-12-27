@@ -1,7 +1,8 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, TransactionBehavior};
+use rusqlite::{Connection, ErrorCode, MAIN_DB, TransactionBehavior};
 use tokari_domain::DomainError;
 
 pub const SCHEMA_VERSION: i64 = 1;
@@ -12,6 +13,8 @@ pub enum DataError {
     NewerSchema(i64),
     Corrupt,
     DiskFull,
+    /// A file could not be read or written.
+    File(String),
     DuplicateBarcode,
     NotFound,
     EmptySale,
@@ -59,6 +62,26 @@ impl Db {
         let value = f(&tx)?;
         tx.commit()?;
         Ok(value)
+    }
+
+    /// Whether `path` is the file this database is stored in.
+    pub(crate) fn is_at(&self, path: &Path) -> bool {
+        let own = self.conn.path().filter(|p| !p.is_empty());
+        match (own.map(fs::canonicalize), fs::canonicalize(path)) {
+            (Some(Ok(own)), Ok(other)) => own == other,
+            _ => false,
+        }
+    }
+
+    /// Overwrites this database with the one at `path`, keeping the same
+    /// connection open.
+    pub(crate) fn restore_from(&mut self, path: &Path) -> Result<(), DataError> {
+        self.conn
+            .restore(MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>)?;
+        // The copy brought the backup's journal mode with it.
+        self.conn
+            .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        Ok(())
     }
 
     pub fn read(&self) -> &Connection {

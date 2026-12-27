@@ -39,7 +39,10 @@ fn open_app() -> Result<App, String> {
         })
     })?;
     let core = Core::new(db, Box::new(SystemClock));
-    App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}")))
+    let mut app =
+        App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}")))?;
+    app.set_backup_dir(dir.join("backup"));
+    Ok(app)
 }
 
 fn show_failure(ui: &MainWindow, text: &str) -> Result<(), slint::PlatformError> {

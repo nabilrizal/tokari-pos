@@ -71,6 +71,11 @@ export component MainWindow inherits Window {
     in-out property <int> highlight;
     in-out property <int> picked;
     in property <string> print-warning;
+    in property <string> backup-folder;
+    in property <string> backup-status;
+    in property <bool> backup-same-disk;
+    in property <string> backup-warning;
+    in property <string> restore-summary;
     in property <string> edit-id;
     in property <int> edits;
     in-out property <string> product-query;
@@ -93,6 +98,8 @@ export component MainWindow inherits Window {
     callback submit-setup();
     callback save-settings();
     callback test-print();
+    callback pick-backup-folder();
+    callback pick-restore-file();
     pure callback change-for(string, string) -> string;
     pure callback is-printable(string) -> bool;
     pure callback is-listed([string], string) -> bool;
@@ -101,12 +108,14 @@ export component MainWindow inherits Window {
         && !self.is-listed(self.printers, self.printer-name);
 
     function confirming() -> bool {
-        return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error";
+        return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error"
+            || self.dialog == "restore";
     }
 
     function confirm() {
         if (self.dialog == "clear") { self.act("confirm-clear", []); }
         else if (self.dialog == "zero") { self.act("confirm-zero", []); }
+        else if (self.dialog == "restore") { self.act("confirm-restore", []); }
         else { self.act("escape", []); }
     }
 
@@ -141,7 +150,8 @@ export component MainWindow inherits Window {
     init => { Palette.color-scheme = ColorScheme.light; }
 
     function shortcut(event: KeyEvent) -> EventResult {
-        if (self.screen != "sale" && self.screen != "products" && self.screen != "settings") {
+        if (self.screen != "sale" && self.screen != "products" && self.screen != "settings"
+            && !self.confirming()) {
             return reject;
         }
         if (event.text == Key.Escape) { self.act("escape", []); return accept; }
@@ -228,6 +238,7 @@ export component MainWindow inherits Window {
             printer-host <=> root.printer-host;
             printer-port <=> root.printer-port;
             printer-paper <=> root.printer-paper;
+            restore => { root.pick-restore-file(); }
             submit => {
                 if (root.pin != root.pin-again) { root.error = @tr("Kedua PIN tidak sama. Ketik ulang."); }
                 else { root.submit-setup(); }
@@ -255,6 +266,7 @@ export component MainWindow inherits Window {
             want-focus: root.dialog == "" || root.dialog == "done";
             refocus: root.refocus;
             print-warning: root.print-warning;
+            backup-warning: root.backup-warning;
             scan-text <=> root.scan-text;
             focus-moved(focused) => { root.scan-focused = focused; }
             act(name, args) => { root.act(name, args); }
@@ -280,6 +292,14 @@ export component MainWindow inherits Window {
             printer-missing: root.printer-missing;
             error: root.error;
             notice: root.notice;
+            backup-folder: root.backup-folder;
+            backup-status: root.backup-status;
+            backup-same-disk: root.backup-same-disk;
+            backup-warning: root.backup-warning;
+            pick-backup-folder => { root.pick-backup-folder(); }
+            backup-off => { root.act("backup-off", []); }
+            backup-now => { root.act("backup-now", []); }
+            restore => { root.pick-restore-file(); }
             version: root.version;
             store-name <=> root.store-name;
             address <=> root.address;
@@ -353,6 +373,12 @@ export component MainWindow inherits Window {
         if root.dialog == "zero": ConfirmDialog {
             title: @tr("Harga barang ini 0. Tetap simpan?");
             accept-label: @tr("Enter Simpan");
+            accept => { root.confirm(); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "restore": ConfirmDialog {
+            title: @tr("{} Ganti data sekarang dengan isi backup ini? Data sekarang dicadangkan dulu.", root.restore-summary);
+            accept-label: @tr("Enter Pulihkan");
             accept => { root.confirm(); }
             cancel => { root.act("escape", []); }
         }

@@ -53,3 +53,10 @@ features = [
 
 [dependencies.chrono]
 version = "0.4"
+
+[dependencies.serde_json]
+version = "1"
+
+[dependencies.rfd]
+version = "0.17"
+default-features = false

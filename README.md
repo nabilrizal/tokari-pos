@@ -25,14 +25,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.1.1-setup.exe`.
+   unduh `tokari-pos-0.2.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.1.1-setup.exe
+   Get-FileHash .\tokari-pos-0.2.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -48,10 +48,11 @@ Butuh Windows 10 atau 11 64-bit.
 - Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
 - Struk PDF, pratinjau, dan cetak ulang bertanda SALINAN
 - Log audit berantai (SHA-256)
+- Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: stok, multi-satuan, kasbon, shift, retur, laporan, backup otomatis,
-dan katalog barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
+Belum ada: stok, multi-satuan, kasbon, shift, retur, laporan, dan katalog
+barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 
 ## Tombol
 
@@ -78,13 +79,21 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 | Isi | Lokasi |
 |---|---|
 | Database toko | `%LOCALAPPDATA%\TokariPOS\tokari.db` |
+| Backup otomatis | `%LOCALAPPDATA%\TokariPOS\backup\` |
 | Catatan galat | `%LOCALAPPDATA%\TokariPOS\log\` |
 | Struk PDF | `Documents\Tokari\struk\` |
 
 Aplikasi tidak mengirim data ke mana pun. Bila folder `Documents` Anda
 disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
 Uninstall tidak menghapus database.
-Belum ada backup otomatis: tutup aplikasi, lalu salin `tokari.db` sendiri.
+## Backup
+
+Salinan di PC dibuat saat aplikasi ditutup dan tiap 4 jam. Salinan itu ikut
+hilang bila disknya rusak, jadi buka **Pengaturan**, **Pilih folder**, lalu
+pilih folder di flashdisk atau disk lain. Untuk pindah PC, pasang Tokari lalu
+pilih **Pulihkan dari backup** di layar pengaturan awal.
+
+Berkas backup tidak terenkripsi.
 
 ## Bug dan keterbatasan
 

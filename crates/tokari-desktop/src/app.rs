@@ -1,7 +1,7 @@
 //! What the screens show and what happens on each action. No Slint types here,
 //! so every rule of the cashier flow can be tested without a window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tokari_core::{
     Core, CoreError, PrintJob, PrinterConfig, Scan, Session, SetupInput, StoreProfile,
@@ -41,6 +41,9 @@ pub enum Dialog {
     },
     ConfirmClear,
     ConfirmZeroPrice,
+    ConfirmRestore {
+        summary: String,
+    },
     Error {
         message: String,
     },
@@ -97,6 +100,11 @@ pub enum Intent {
     /// Opens the product at this position of the list for editing.
     PickProduct(usize),
     DismissPrintWarning,
+    SetBackupFolder(Option<String>),
+    BackupNow,
+    /// A backup file was picked; asks before using it.
+    ChooseRestore(PathBuf),
+    ConfirmRestore,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -140,6 +148,13 @@ pub struct ViewState {
     pub notice: String,
     /// Receipts that did not print. Stays until printed or dismissed.
     pub print_warning: String,
+    pub backup_folder: String,
+    /// When the last backup was made.
+    pub backup_status: String,
+    /// The chosen folder is on the same drive as the data.
+    pub backup_same_disk: bool,
+    /// The last backup did not reach everywhere it should.
+    pub backup_warning: String,
     /// The product being edited, and how many times one was opened.
     pub editing: Option<ProductView>,
     pub edits: u32,
@@ -184,6 +199,10 @@ pub struct App {
     product_query: String,
     products: Vec<ProductRow>,
     unconfirmed: Option<Unconfirmed>,
+    /// Where the copies on this PC go; `None` turns backups off.
+    backup_dir: Option<PathBuf>,
+    backup_warning: String,
+    restoring: Option<PathBuf>,
     /// The new product just saved, until anything else happens.
     just_added: Option<(String, String, String)>,
     saved: u32,
@@ -216,6 +235,7 @@ fn message(error: &CoreError) -> String {
             "Kode pemulihan salah. Periksa kembali catatan Anda.".into()
         }
         CoreError::File(cause) => format!("File tidak bisa ditulis: {cause}"),
+        CoreError::Data(DataError::File(cause)) => format!("Berkas tidak bisa dipakai: {cause}."),
         CoreError::Domain(e) => domain_message(e).into(),
         CoreError::Data(DataError::Invalid(e)) => domain_message(e).into(),
         CoreError::Data(DataError::DuplicateBarcode) => "Barcode sudah dipakai barang lain.".into(),
@@ -272,6 +292,9 @@ impl App {
             product_query: String::new(),
             products: Vec::new(),
             unconfirmed: None,
+            backup_dir: None,
+            backup_warning: String::new(),
+            restoring: None,
             just_added: None,
             saved: 0,
         })
@@ -291,6 +314,95 @@ impl App {
         }
     }
 
+    /// Turns backups on, keeping the copies on this PC in `dir`.
+    pub fn set_backup_dir(&mut self, dir: PathBuf) {
+        self.backup_dir = Some(dir);
+    }
+
+    /// Backs up if four hours have passed. Call now and then.
+    pub fn tick(&mut self) {
+        match self.core.backup_due() {
+            Ok(true) => {
+                self.back_up();
+            }
+            Ok(false) => {}
+            Err(e) => self.backup_warning = format!("Backup gagal. {}", message(&e)),
+        }
+    }
+
+    pub fn backup_on_close(&mut self) {
+        if matches!(self.core.needs_setup(), Ok(false)) {
+            self.back_up();
+        }
+    }
+
+    /// Whether every copy was made. A failure is kept as a warning.
+    fn back_up(&mut self) -> bool {
+        let Some(dir) = self.backup_dir.clone() else {
+            return false;
+        };
+        self.backup_warning = match self.core.backup_now(&dir) {
+            Ok(report) => match report.external_error {
+                None => String::new(),
+                Some(e) => format!("Backup ke folder pilihan gagal ({e}). Salinan di PC dibuat."),
+            },
+            Err(e) => format!("Backup gagal. {}", message(&e)),
+        };
+        self.backup_warning.is_empty()
+    }
+
+    /// Asks before replacing the data with `file`.
+    fn choose_restore(&mut self, file: PathBuf) -> Result<(), CoreError> {
+        if !self.cart.lines().is_empty() {
+            return Err(CoreError::InvalidInput(
+                "Selesaikan atau kosongkan nota dulu.",
+            ));
+        }
+        let info = tokari_data::backup::inspect(&file).map_err(|e| {
+            CoreError::InvalidInput(match e {
+                DataError::NewerSchema(_) => "Berkas backup dibuat oleh Tokari yang lebih baru.",
+                _ => "Berkas ini bukan backup Tokari yang utuh. Pilih berkas lain.",
+            })
+        })?;
+        let store = info
+            .store
+            .and_then(|s| serde_json::from_str::<StoreProfile>(&s).ok())
+            .map(|s| s.name)
+            .unwrap_or_default();
+        let last = info
+            .last_sale
+            .and_then(|t| t.get(..10).map(str::to_string))
+            .map(|d| format!(", nota terakhir {d}"))
+            .unwrap_or_default();
+        self.dialog = Dialog::ConfirmRestore {
+            summary: format!("{store}: {} nota{last}.", info.sales),
+        };
+        self.restoring = Some(file);
+        Ok(())
+    }
+
+    fn restore(&mut self) -> Result<(), CoreError> {
+        self.dialog = Dialog::None;
+        let (Some(file), Some(dir)) = (self.restoring.take(), self.backup_dir.clone()) else {
+            return Ok(());
+        };
+        self.core.restore(self.session.as_ref(), &file, &dir)?;
+        self.session = None;
+        self.cart.clear();
+        self.unprinted.clear();
+        self.backup_warning.clear();
+        self.screen = Screen::Login;
+        self.notice = "Data dipulihkan. Silakan masuk.".into();
+        Ok(())
+    }
+
+    fn backup_status(&self) -> String {
+        match self.core.last_backup() {
+            Ok(Some(at)) => self.core.local_time(at),
+            _ => String::new(),
+        }
+    }
+
     pub fn print_finished(&mut self, job: &PrintJob, result: Result<(), String>) {
         if job.job_id.is_empty() {
             self.notice = match &result {
@@ -305,6 +417,18 @@ impl App {
         }
         if let Err(e) = self.core.finish_print(&job.job_id, result) {
             self.notice = message(&e);
+        }
+    }
+
+    fn same_disk(&self) -> bool {
+        let drive = |p: &Path| {
+            p.components()
+                .next()
+                .map(|c| c.as_os_str().to_ascii_lowercase())
+        };
+        match (self.core.backup_folder(), &self.backup_dir) {
+            (Ok(Some(folder)), Some(local)) => drive(Path::new(&folder)) == drive(local),
+            _ => false,
         }
     }
 
@@ -346,6 +470,10 @@ impl App {
             rows,
             notice: self.notice.clone(),
             print_warning: self.print_warning(),
+            backup_folder: self.core.backup_folder().ok().flatten().unwrap_or_default(),
+            backup_status: self.backup_status(),
+            backup_same_disk: self.same_disk(),
+            backup_warning: self.backup_warning.clone(),
             editing: self.editing.as_ref().map(product_view),
             edits: self.edits,
             error: self.error.clone(),
@@ -385,7 +513,16 @@ impl App {
 
     fn signed_out(&mut self, intent: Intent) -> Result<(), CoreError> {
         match (&self.screen, intent) {
-            (Screen::Setup, Intent::Setup(input)) => {
+            (Screen::Setup, Intent::ChooseRestore(file)) if self.dialog == Dialog::None => {
+                self.choose_restore(file)?;
+            }
+            (Screen::Setup, Intent::ConfirmRestore)
+                if matches!(self.dialog, Dialog::ConfirmRestore { .. }) =>
+            {
+                self.restore()?;
+            }
+            (Screen::Setup, Intent::Escape) => self.dialog = Dialog::None,
+            (Screen::Setup, Intent::Setup(input)) if self.dialog == Dialog::None => {
                 let code = self.core.setup(input)?;
                 self.screen = Screen::Recovery { code };
             }
@@ -588,8 +725,22 @@ impl App {
     }
 
     fn settings_screen(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        let asking = matches!(self.dialog, Dialog::ConfirmRestore { .. });
         match intent {
+            Intent::ConfirmRestore if asking => self.restore()?,
+            Intent::Escape if asking => self.dialog = Dialog::None,
+            _ if asking => {}
             Intent::Escape | Intent::Back => self.screen = Screen::Sale,
+            Intent::SetBackupFolder(folder) => {
+                self.core.set_backup_folder(s, folder)?;
+                self.backup_warning.clear();
+            }
+            Intent::BackupNow => {
+                if self.back_up() {
+                    self.notice = "Backup selesai.".into();
+                }
+            }
+            Intent::ChooseRestore(file) => self.choose_restore(file)?,
             Intent::SaveSettings(store, printer) => {
                 self.core.save_settings(s, store, printer)?;
                 self.notice = "Pengaturan disimpan.".into();
