@@ -1,5 +1,7 @@
 //! Copies of the database that can be kept elsewhere and brought back.
 
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -7,8 +9,10 @@ use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
 use crate::{DataError, Db, SCHEMA_VERSION, audit};
 
-/// Prefix of the files [`prune`] may delete.
+/// Start of every backup file name.
 pub const PREFIX: &str = "tokari-backup-";
+/// Where a copy that failed its check is left, so it can still be examined.
+const FAILED: &str = "gagal-periksa.db";
 
 /// What a backup holds, to show before restoring it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +22,8 @@ pub struct Info {
     pub sales: i64,
     /// Time of the latest sale, as stored.
     pub last_sale: Option<String>,
+    /// When the copy was made, if it says.
+    pub made_at: Option<String>,
 }
 
 fn io_error(e: std::io::Error) -> DataError {
@@ -28,9 +34,50 @@ fn io_error(e: std::io::Error) -> DataError {
     }
 }
 
-/// Writes `<dir>/<name>.db`, numbered if that exists, and checks that it can be
-/// read back. A file that fails the check is removed.
-pub fn create(db: &Db, dir: &Path, name: &str) -> Result<PathBuf, DataError> {
+/// `tokari-backup-<id>-<sequence>-<stamp>`. The sequence orders the files, so a
+/// PC clock that jumps cannot make a new backup look old.
+pub fn file_name(id: &str, sequence: u64, stamp: &str) -> String {
+    format!("{PREFIX}{id}-{sequence:06}-{stamp}")
+}
+
+/// Sequence and date of a finished backup belonging to `id`.
+fn parse<'a>(name: &'a str, id: &str) -> Option<(u64, &'a str)> {
+    let rest = name
+        .strip_prefix(PREFIX)?
+        .strip_prefix(id)?
+        .strip_prefix('-')?
+        .strip_suffix(".db")?;
+    let mut parts = rest.split('-');
+    let sequence = parts.next()?.parse().ok()?;
+    Some((sequence, parts.next()?))
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .collect()
+}
+
+/// The highest sequence `id` has used in `dir`, or 0.
+pub fn highest_sequence(dir: &Path, id: &str) -> u64 {
+    names(dir)
+        .iter()
+        .filter_map(|n| parse(n, id))
+        .map(|(sequence, _)| sequence)
+        .max()
+        .unwrap_or(0)
+}
+
+/// Copies `db` to a new `<dir>/<name>.db`, after `check` accepts the copy.
+fn write(
+    db: &Db,
+    dir: &Path,
+    name: &str,
+    check: impl FnOnce(&Path) -> Result<(), DataError>,
+) -> Result<PathBuf, DataError> {
     fs::create_dir_all(dir).map_err(io_error)?;
     let mut path = dir.join(format!("{name}.db"));
     let mut n = 1;
@@ -47,7 +94,12 @@ pub fn create(db: &Db, dir: &Path, name: &str) -> Result<PathBuf, DataError> {
             .backup(MAIN_DB, &part, None::<fn(rusqlite::backup::Progress)>)?;
         // One self-contained file, without -wal and -shm beside it.
         Connection::open(&part)?.query_row("PRAGMA journal_mode = DELETE", [], |_| Ok(()))?;
-        inspect(&part)?;
+        if let Err(e) = check(&part) {
+            let kept = dir.join(FAILED);
+            let _ = fs::remove_file(&kept);
+            let _ = fs::rename(&part, &kept);
+            return Err(e);
+        }
         fs::rename(&part, &path).map_err(io_error)
     })();
     if written.is_err() {
@@ -56,10 +108,28 @@ pub fn create(db: &Db, dir: &Path, name: &str) -> Result<PathBuf, DataError> {
     written.map(|()| path)
 }
 
+/// Writes a backup and checks that it can be read back.
+pub fn create(db: &Db, dir: &Path, name: &str) -> Result<PathBuf, DataError> {
+    write(db, dir, name, |copy| inspect(copy).map(|_| ()))
+}
+
+/// Writes a copy without checking it: for data already known to be damaged,
+/// which is still worth keeping.
+pub fn copy_unchecked(db: &Db, dir: &Path, name: &str) -> Result<PathBuf, DataError> {
+    write(db, dir, name, |_| Ok(()))
+}
+
+fn open_read_only(path: &Path) -> Result<Connection, DataError> {
+    Ok(Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )?)
+}
+
 /// Opens a backup read-only and checks that it is a healthy Tokari database
 /// this version can use.
 pub fn inspect(path: &Path) -> Result<Info, DataError> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let conn = open_read_only(path)?;
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version > SCHEMA_VERSION {
         return Err(DataError::NewerSchema(version));
@@ -83,11 +153,24 @@ pub fn inspect(path: &Path) -> Result<Info, DataError> {
         store: crate::settings::get(&conn, "store")?,
         sales,
         last_sale,
+        made_at: crate::settings::get(&conn, "backup_made_at")?,
     })
 }
 
-/// Replaces the contents of `db` with the backup. Check and save the current
-/// data before calling this.
+fn sale_ids(conn: &Connection) -> Result<HashSet<String>, DataError> {
+    let mut statement = conn.prepare("SELECT id FROM sale")?;
+    let ids = statement.query_map([], |r| r.get(0))?;
+    Ok(ids.collect::<Result<_, _>>()?)
+}
+
+/// How many sales in `db` are not in the backup at `path`.
+pub fn sales_missing_from(db: &Db, path: &Path) -> Result<usize, DataError> {
+    let there = sale_ids(&open_read_only(path)?)?;
+    Ok(sale_ids(db.read())?.difference(&there).count())
+}
+
+/// Replaces the contents of `db` with the backup. Save the current data before
+/// calling this.
 pub fn restore(db: &mut Db, path: &Path) -> Result<(), DataError> {
     inspect(path)?;
     if db.is_at(path) {
@@ -96,20 +179,75 @@ pub fn restore(db: &mut Db, path: &Path) -> Result<(), DataError> {
     db.restore_from(path)
 }
 
-/// Deletes the oldest backups in `dir`, keeping `keep`. Only files named by
-/// this program are touched, and failures are ignored.
-pub fn prune(dir: &Path, keep: usize) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    let mut names: Vec<String> = entries
-        .filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(PREFIX) && n.ends_with(".db"))
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = OsString::from(path);
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+/// For a database too damaged to open: moves its files into `aside` and puts a
+/// copy of the backup in its place.
+pub fn replace_damaged(
+    live: &Path,
+    backup: &Path,
+    aside: &Path,
+    stamp: &str,
+) -> Result<(), DataError> {
+    inspect(backup)?;
+    fs::create_dir_all(aside).map_err(io_error)?;
+    let fresh = with_suffix(live, ".restoring");
+    fs::copy(backup, &fresh).map_err(io_error)?;
+    let damaged = aside.join(format!("rusak-{stamp}.db"));
+    let mut moved = Vec::new();
+    let result = (|| {
+        // The -wal and -shm files belong to the damaged database and would be
+        // applied to the restored one if left behind.
+        for suffix in ["", "-wal", "-shm"] {
+            let from = with_suffix(live, suffix);
+            if from.exists() {
+                let to = with_suffix(&damaged, suffix);
+                fs::rename(&from, &to).map_err(io_error)?;
+                moved.push((from, to));
+            }
+        }
+        fs::rename(&fresh, live).map_err(io_error)
+    })();
+    if result.is_err() {
+        for (from, to) in moved {
+            let _ = fs::rename(to, from);
+        }
+        let _ = fs::remove_file(&fresh);
+    }
+    result
+}
+
+/// Deletes backups of `id` in `dir`, keeping the `newest` ones and the last one
+/// of each of the latest `days` days. Other files are never touched, and
+/// failures are ignored.
+pub fn prune(dir: &Path, id: &str, newest: usize, days: usize) {
+    let all = names(dir);
+    let mut backups: Vec<(u64, &str, &str)> = all
+        .iter()
+        .filter_map(|n| parse(n, id).map(|(sequence, day)| (sequence, day, n.as_str())))
         .collect();
-    // The time is in the name, so name order is age order.
-    names.sort();
-    let extra = names.len().saturating_sub(keep);
-    for name in &names[..extra] {
+    backups.sort_unstable_by_key(|b| std::cmp::Reverse(b.0));
+    let mut last_of_day = HashMap::new();
+    for (sequence, day, _) in &backups {
+        if last_of_day.len() < days {
+            last_of_day.entry(*day).or_insert(*sequence);
+        }
+    }
+    for (rank, (sequence, day, name)) in backups.iter().enumerate() {
+        if rank >= newest && last_of_day.get(day) != Some(sequence) {
+            let _ = fs::remove_file(dir.join(name));
+        }
+    }
+    // Left behind by a pulled drive or a power cut.
+    let own = format!("{PREFIX}{id}-");
+    for name in all
+        .iter()
+        .filter(|n| n.starts_with(&own) && n.ends_with(".part"))
+    {
         let _ = fs::remove_file(dir.join(name));
     }
 }

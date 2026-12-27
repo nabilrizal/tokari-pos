@@ -233,6 +233,10 @@ pub fn fail_pending_jobs(conn: &Connection) -> Result<u32, DataError> {
     Ok(n as u32)
 }
 
+pub fn count(conn: &Connection) -> Result<i64, DataError> {
+    Ok(conn.query_row("SELECT count(*) FROM sale", [], |r| r.get(0))?)
+}
+
 pub fn pending_jobs(conn: &Connection) -> Result<u32, DataError> {
     let n: i64 = conn.query_row(
         "SELECT count(*) FROM print_job WHERE status = 'pending'",

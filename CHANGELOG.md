@@ -1,5 +1,22 @@
 # Catatan perubahan
 
+## 0.2.1 - 2026-12-27
+
+Perbaikan backup dari peninjauan 0.2.0.
+
+- Jam PC yang mundur tidak lagi menghapus backup baru
+- Salinan ke folder yang gagal tetap diperingatkan setelah aplikasi dibuka ulang,
+  dan saat ditutup; memilih folder langsung membuat salinan
+- Jendela tetap terbuka selama backup penutupan
+- Backup berkala tetap jalan di toko yang ramai
+- Berkas milik PC lain di flashdisk yang sama tidak dihapus; flashdisk lain
+  dengan huruf sama tidak ditulisi
+- Disimpan satu backup per hari, bukan hanya 14 berkas terakhir
+- Restore tetap bisa saat data sekarang rusak, termasuk dari layar galat
+- Konfirmasi restore menyebut jumlah nota yang akan hilang
+- Peringatan bila folder ada di disk yang sama, walau beda partisi
+- Tombol buka folder backup
+
 ## 0.2.0 - 2026-12-27
 
 - Backup otomatis di PC saat aplikasi ditutup dan tiap 4 jam, 14 terbaru

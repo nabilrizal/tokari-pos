@@ -166,37 +166,6 @@ fn files_that_are_not_a_healthy_backup_are_refused_and_change_nothing() {
 }
 
 #[test]
-fn old_backups_are_pruned_and_other_files_left_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    for i in 0..5 {
-        std::fs::write(
-            dir.path()
-                .join(format!("tokari-backup-2026120{i}-000000.db")),
-            "x",
-        )
-        .unwrap();
-    }
-    for keep in ["sebelum-pulih-20261201-000000.db", "catatan.txt"] {
-        std::fs::write(dir.path().join(keep), "x").unwrap();
-    }
-    backup::prune(dir.path(), 2);
-    let mut left: Vec<String> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
-    assert_eq!(
-        left,
-        [
-            "catatan.txt",
-            "sebelum-pulih-20261201-000000.db",
-            "tokari-backup-20261203-000000.db",
-            "tokari-backup-20261204-000000.db",
-        ]
-    );
-}
-
-#[test]
 fn the_database_in_use_cannot_be_restored_onto_itself() {
     let dir = tempfile::tempdir().unwrap();
     let live = dir.path().join("a.db");
@@ -205,4 +174,138 @@ fn the_database_in_use_cannot_be_restored_onto_itself() {
     assert!(backup::restore(&mut db, &live).is_err());
     assert!(started.elapsed().as_secs() < 2, "{:?}", started.elapsed());
     assert_eq!(count(&db), 1);
+}
+
+fn touch(dir: &Path, name: &str) {
+    std::fs::write(dir.join(name), "x").unwrap();
+}
+
+fn listing(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+fn numbered(seq: u64, day: u32) -> String {
+    format!(
+        "{}.db",
+        backup::file_name("aaaa", seq, &format!("202612{day:02}-100000"))
+    )
+}
+
+#[test]
+fn pruning_keeps_the_newest_and_the_last_of_each_recent_day() {
+    let dir = tempfile::tempdir().unwrap();
+    // Two backups a day for five days, sequence 1 to 10.
+    for seq in 1..=10u64 {
+        touch(dir.path(), &numbered(seq, (seq as u32).div_ceil(2)));
+    }
+    backup::prune(dir.path(), "aaaa", 2, 3);
+    let mut expected = [
+        numbered(6, 3),
+        numbered(8, 4),
+        numbered(9, 5),
+        numbered(10, 5),
+    ];
+    expected.sort();
+    assert_eq!(listing(dir.path()), expected);
+}
+
+#[test]
+fn pruning_goes_by_sequence_not_by_the_clock() {
+    let dir = tempfile::tempdir().unwrap();
+    for seq in 1..=4u64 {
+        touch(dir.path(), &numbered(seq, 20));
+    }
+    // The clock was set back: the newest backup carries the oldest date.
+    touch(dir.path(), &numbered(5, 1));
+    backup::prune(dir.path(), "aaaa", 2, 1);
+    assert!(listing(dir.path()).contains(&numbered(5, 1)));
+    assert_eq!(backup::highest_sequence(dir.path(), "aaaa"), 5);
+}
+
+#[test]
+fn pruning_touches_only_its_own_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let others = [
+        "catatan.txt",
+        "sebelum-pulih-20261201-000000.db",
+        "tokari-backup-20261201-000000.db",
+        "tokari-backup-bbbb-000001-20261201-000000.db",
+        "tokari-backup-bbbb-000002-20261202-000000.part",
+    ];
+    for name in others {
+        touch(dir.path(), name);
+    }
+    touch(dir.path(), &numbered(1, 1));
+    touch(dir.path(), &numbered(2, 2));
+    touch(dir.path(), "tokari-backup-aaaa-000003-20261203-000000.part");
+    backup::prune(dir.path(), "aaaa", 1, 1);
+    let mut expected: Vec<String> = others.iter().map(|s| s.to_string()).collect();
+    expected.push(numbered(2, 2));
+    expected.sort();
+    assert_eq!(listing(dir.path()), expected);
+}
+
+fn tamper(path: &Path) {
+    rusqlite::Connection::open(path)
+        .unwrap()
+        .execute_batch("UPDATE audit_log SET detail = 'x' WHERE action = 'sale.completed';")
+        .unwrap();
+}
+
+#[test]
+fn a_backup_that_fails_the_check_is_kept_under_another_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("a.db");
+    let db = shop(&live, 1);
+    tamper(&live);
+    let out = dir.path().join("out");
+    for _ in 0..2 {
+        assert!(backup::create(&db, &out, "tokari-backup-x").is_err());
+    }
+    assert_eq!(listing(&out), ["gagal-periksa.db"]);
+    let raw = backup::copy_unchecked(&db, &out, "rusak-1").unwrap();
+    assert!(raw.exists());
+}
+
+#[test]
+fn counts_the_sales_a_restore_would_drop() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = shop(&dir.path().join("a.db"), 1);
+    let saved = backup::create(&db, dir.path(), "tokari-backup-a").unwrap();
+    assert_eq!(backup::sales_missing_from(&db, &saved).unwrap(), 0);
+    let unit: String = db
+        .read()
+        .query_row("SELECT id FROM product_unit", [], |r| r.get(0))
+        .unwrap();
+    sell(&mut db, &unit);
+    sell(&mut db, &unit);
+    assert_eq!(backup::sales_missing_from(&db, &saved).unwrap(), 2);
+}
+
+#[test]
+fn a_damaged_database_file_can_be_replaced_and_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("tokari.db");
+    let db = shop(&live, 2);
+    let saved = backup::create(&db, &dir.path().join("out"), "tokari-backup-a").unwrap();
+    drop(db);
+    std::fs::write(&live, b"garbage, not a database").unwrap();
+    let aside = dir.path().join("aside");
+
+    let bad = dir.path().join("nonsense.db");
+    std::fs::write(&bad, b"x").unwrap();
+    assert!(backup::replace_damaged(&live, &bad, &aside, "1").is_err());
+    assert_eq!(std::fs::read(&live).unwrap(), b"garbage, not a database");
+
+    backup::replace_damaged(&live, &saved, &aside, "1").unwrap();
+    assert_eq!(count(&Db::open(&live).unwrap()), 2);
+    assert_eq!(
+        std::fs::read(aside.join("rusak-1.db")).unwrap(),
+        b"garbage, not a database"
+    );
 }

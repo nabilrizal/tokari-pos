@@ -13,6 +13,7 @@ use slint::{ComponentHandle, LogicalPosition, Model, PhysicalSize, SharedString}
 use tokari_core::{Core, PrinterConfig, SetupInput, StoreProfile, SystemClock};
 use tokari_data::Db;
 use tokari_desktop::app::{App, Effect, Intent};
+use tokari_desktop::recovery;
 use tokari_desktop::ui::MainWindow;
 use tokari_desktop::wire::connect;
 use tokari_desktop::worker::{self, Msg};
@@ -500,13 +501,74 @@ fn a_failed_backup_is_shown_on_the_sale_screen() {
     let dir = tempfile::tempdir().unwrap();
     let mut ui = Ui::selling(PrinterConfig::None);
     ui.app.set_backup_dir(dir.path().join("local"));
-    let gone = dir.path().join("flashdisk").display().to_string();
+    let stick = dir.path().join("flashdisk");
+    std::fs::create_dir(&stick).unwrap();
     ui.app.handle(Intent::OpenSettings);
-    ui.app.handle(Intent::SetBackupFolder(Some(gone)));
+    ui.app
+        .handle(Intent::SetBackupFolder(Some(stick.display().to_string())));
+    std::fs::remove_dir_all(&stick).unwrap();
     ui.app.handle(Intent::BackupNow);
     ui.app.handle(Intent::Back);
     ui.pump();
-    assert!(ui.ui.get_backup_warning().contains("flashdisk"));
+    assert!(ui.ui.get_backup_warning().contains("folder"));
+}
+
+#[test]
+fn closing_keeps_the_window_until_the_backup_is_done() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    let (tx, rx) = channel();
+    worker::wire_close(&ui.ui, tx);
+    ui.send(WindowEvent::CloseRequested);
+    ui.settle();
+    assert!(ui.ui.get_closing());
+    assert!(ui.ui.window().is_visible());
+    assert!(matches!(rx.try_recv(), Ok(Msg::Quit)));
+    // Insisting closes the window anyway.
+    ui.send(WindowEvent::CloseRequested);
+    ui.settle();
+    assert!(!ui.ui.window().is_visible());
+}
+
+#[test]
+fn a_database_that_will_not_open_can_be_restored_from_the_error_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut shop = Ui::selling(PrinterConfig::None);
+    shop.app.set_backup_dir(dir.path().join("copies"));
+    shop.app.backup_on_close();
+    let backup = std::fs::read_dir(dir.path().join("copies"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let live = dir.path().join("tokari.db");
+    std::fs::write(&live, b"garbage").unwrap();
+
+    // The same window, as main shows it when the data will not open.
+    shop.ui.set_screen("fatal".into());
+    shop.ui.set_dialog("".into());
+    let picked = backup.clone();
+    recovery::offer(
+        &shop.ui,
+        live.clone(),
+        dir.path().join("aside"),
+        move || Some(picked.clone()),
+    );
+    shop.settle();
+    shop.ui.invoke_pick_restore_file();
+    shop.settle();
+    assert_eq!(shop.ui.get_dialog(), "restore");
+    shop.key(Key::Return);
+    assert_eq!(shop.ui.get_dialog(), "restore", "not on a stray Enter");
+    shop.advance(600);
+    shop.key(Key::Return);
+    assert!(
+        shop.ui.get_failure().contains("dipulihkan"),
+        "{}",
+        shop.ui.get_failure()
+    );
+    assert!(!shop.ui.get_can_restore());
+    Db::open(&live).unwrap();
 }
 
 #[test]

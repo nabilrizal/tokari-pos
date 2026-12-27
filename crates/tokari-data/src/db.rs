@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rusqlite::{Connection, ErrorCode, MAIN_DB, TransactionBehavior};
+use rusqlite::backup::{Backup, StepResult};
+use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tokari_domain::DomainError;
 
 pub const SCHEMA_VERSION: i64 = 1;
@@ -65,7 +66,7 @@ impl Db {
     }
 
     /// Whether `path` is the file this database is stored in.
-    pub(crate) fn is_at(&self, path: &Path) -> bool {
+    pub fn is_at(&self, path: &Path) -> bool {
         let own = self.conn.path().filter(|p| !p.is_empty());
         match (own.map(fs::canonicalize), fs::canonicalize(path)) {
             (Some(Ok(own)), Ok(other)) => own == other,
@@ -76,11 +77,18 @@ impl Db {
     /// Overwrites this database with the one at `path`, keeping the same
     /// connection open.
     pub(crate) fn restore_from(&mut self, path: &Path) -> Result<(), DataError> {
-        self.conn
-            .restore(MAIN_DB, path, None::<fn(rusqlite::backup::Progress)>)?;
-        // The copy brought the backup's journal mode with it.
-        self.conn
-            .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+        // Read-only, so a file that has just vanished is an error and is not
+        // created empty and copied over the shop.
+        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let step = Backup::new(&source, &mut self.conn)?.step(-1)?;
+        if step != StepResult::Done {
+            return Err(DataError::File("database sedang dipakai".into()));
+        }
+        // The copy brought the backup's journal mode with it. Failing to set it
+        // is not a failed restore; the next open sets it again.
+        let _ = self
+            .conn
+            .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
         Ok(())
     }
 
@@ -141,4 +149,23 @@ fn backup_path(db: &Path, from: i64) -> PathBuf {
         candidate = PathBuf::from(format!("{base}-{n}"));
     }
     candidate
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restoring_a_file_that_is_gone_changes_nothing() {
+        let mut db = Db::open_in_memory().unwrap();
+        crate::settings::set(db.read(), "store", "mine").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("gone.db");
+        assert!(db.restore_from(&gone).is_err());
+        assert!(!gone.exists());
+        assert_eq!(
+            crate::settings::get(db.read(), "store").unwrap().as_deref(),
+            Some("mine")
+        );
+    }
 }

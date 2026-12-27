@@ -2,17 +2,33 @@
 //! Tokari POS for Windows.
 
 use std::sync::mpsc::channel;
+use std::time::Duration;
 
 use slint::ComponentHandle;
 use tokari_core::{Core, SystemClock};
 use tokari_data::{DataError, Db};
 use tokari_desktop::app::App;
-use tokari_desktop::platform;
 use tokari_desktop::ui::MainWindow;
-use tokari_desktop::wire::connect;
+use tokari_desktop::wire::{connect, pick_backup_file};
 use tokari_desktop::worker::{self, Msg};
+use tokari_desktop::{platform, recovery};
 
-fn open_app() -> Result<App, String> {
+/// Why the program could not start, and whether a restore could get it going.
+struct Failure {
+    text: String,
+    restorable: bool,
+}
+
+impl From<String> for Failure {
+    fn from(text: String) -> Failure {
+        Failure {
+            text,
+            restorable: false,
+        }
+    }
+}
+
+fn open_app() -> Result<App, Failure> {
     let dir = platform::data_dir();
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("Folder data tidak bisa dibuat: {}\n\n{e}", dir.display()))?;
@@ -21,26 +37,26 @@ fn open_app() -> Result<App, String> {
         .map_err(|e| format!("Folder log tidak bisa dibuat: {}\n\n{e}", logs.display()))?;
     platform::install_panic_logger(&logs);
     let path = dir.join("tokari.db");
-    let failed = |reason: String| {
-        format!(
+    let failed = |reason: String, restorable: bool| Failure {
+        text: format!(
             "Tokari tidak bisa membuka data toko.\n\n{reason}\n\nLokasi file: {}\n\n\
              Jangan hapus file ini. Salin dulu sebelum mencoba memperbaikinya.",
             path.display()
-        )
+        ),
+        restorable,
     };
-    let db = Db::open(&path).map_err(|e| {
-        failed(match e {
-            DataError::NewerSchema(_) => {
-                "Data dibuat oleh versi Tokari yang lebih baru. Pasang versi terbaru.".into()
-            }
-            DataError::Corrupt => "File data rusak.".into(),
-            DataError::DiskFull => "Penyimpanan penuh.".into(),
-            other => format!("{other:?}"),
-        })
+    let db = Db::open(&path).map_err(|e| match e {
+        DataError::NewerSchema(_) => failed(
+            "Data dibuat oleh versi Tokari yang lebih baru. Pasang versi terbaru.".into(),
+            false,
+        ),
+        DataError::DiskFull => failed("Penyimpanan penuh.".into(), false),
+        DataError::Corrupt => failed("File data rusak.".into(), true),
+        other => failed(format!("{other:?}"), true),
     })?;
     let core = Core::new(db, Box::new(SystemClock));
     let mut app =
-        App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}")))?;
+        App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}"), true))?;
     app.set_backup_dir(dir.join("backup"));
     Ok(app)
 }
@@ -59,18 +75,45 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     let app = match open_app() {
         Ok(app) => app,
-        Err(text) => return show_failure(&ui, &text),
+        Err(failure) => {
+            if failure.restorable {
+                offer_restore(&ui, &failure.text);
+            }
+            return show_failure(&ui, &failure.text);
+        }
     };
 
     let (tx, rx) = channel();
     connect(&ui, &tx);
     let printers = worker::printers();
     worker::apply(&ui, worker::frame(&app, &printers));
-    let worker = worker::spawn(app, printers, tx.clone(), rx, ui.as_weak());
+    worker::wire_close(&ui, tx.clone());
+    let options = worker::Options {
+        check_every: Duration::from_secs(600),
+        on_closed: Box::new(|warning| {
+            if let Some(warning) = warning {
+                platform::message_box(&warning);
+            }
+            // Fails only if the window already closed the loop.
+            let _ = slint::quit_event_loop();
+        }),
+    };
+    let worker = worker::spawn(app, printers, tx.clone(), rx, ui.as_weak(), options);
 
     let result = ui.run();
     // Let a sale that is being saved finish before the process ends.
     let _ = tx.send(Msg::Quit);
     let _ = worker.join();
     result
+}
+
+fn offer_restore(ui: &MainWindow, text: &str) {
+    ui.set_failure(text.into());
+    let dir = platform::data_dir();
+    let copies = dir.join("backup");
+    ui.set_backup_local_path(copies.display().to_string().into());
+    let weak = ui.as_weak();
+    recovery::offer(ui, dir.join("tokari.db"), copies, move || {
+        pick_backup_file(&weak.upgrade()?)
+    });
 }

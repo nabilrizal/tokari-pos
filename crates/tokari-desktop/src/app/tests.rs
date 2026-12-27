@@ -545,44 +545,84 @@ fn backed_up(dir: &std::path::Path) -> App {
     app
 }
 
-fn count_files(dir: &std::path::Path) -> usize {
-    std::fs::read_dir(dir).map(|d| d.count()).unwrap_or(0)
+/// Backup files in `dir`, without the folder marker.
+fn backups(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found: Vec<_> = std::fs::read_dir(dir)
+        .map(|d| d.map(|e| e.unwrap().path()).collect())
+        .unwrap_or_default();
+    found.retain(|p| p.extension().is_some_and(|e| e == "db"));
+    found.sort();
+    found
 }
 
-#[test]
-fn backup_now_writes_both_copies_and_says_when() {
-    let dir = tempfile::tempdir().unwrap();
-    let stick = dir.path().join("stick");
+fn folder(dir: &std::path::Path) -> std::path::PathBuf {
+    let stick = dir.join("stick");
     std::fs::create_dir(&stick).unwrap();
-    let mut app = backed_up(dir.path());
+    stick
+}
+
+fn choose(app: &mut App, path: &std::path::Path) {
     app.handle(Intent::OpenSettings);
-    app.handle(Intent::SetBackupFolder(Some(stick.display().to_string())));
-    app.handle(Intent::BackupNow);
-    assert_eq!(count_files(&stick), 1);
-    assert_eq!(count_files(&dir.path().join("local")), 1);
-    let view = app.view();
-    assert!(view.notice.contains("Backup selesai"), "{}", view.notice);
-    assert!(!view.backup_status.is_empty());
-    assert!(view.backup_warning.is_empty());
+    app.handle(Intent::SetBackupFolder(Some(path.display().to_string())));
 }
 
 #[test]
-fn a_missing_folder_warns_on_the_sale_screen_until_a_backup_works() {
+fn choosing_a_folder_copies_to_it_at_once() {
     let dir = tempfile::tempdir().unwrap();
-    let stick = dir.path().join("stick");
+    let stick = folder(dir.path());
     let mut app = backed_up(dir.path());
-    app.handle(Intent::OpenSettings);
-    app.handle(Intent::SetBackupFolder(Some(stick.display().to_string())));
+    choose(&mut app, &stick);
+    assert_eq!(backups(&stick).len(), 1);
+    let view = app.view();
+    assert!(!view.backup_status.is_empty());
+    assert!(!view.backup_external_status.is_empty());
+    assert!(view.backup_warning.is_empty(), "{}", view.backup_warning);
+    assert!(view.notice.contains("salinan"), "{}", view.notice);
+}
+
+#[test]
+fn a_failed_copy_still_warns_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let stick = folder(dir.path());
+    let path = dir.path().join("tokari.db");
+    let mut app = app_on(Db::open(&path).unwrap(), PrinterConfig::None);
+    app.set_backup_dir(dir.path().join("local"));
+    choose(&mut app, &stick);
+    std::fs::remove_dir_all(&stick).unwrap();
     app.handle(Intent::BackupNow);
     app.handle(Intent::Back);
     scan(&mut app, INDOMIE);
-    assert!(app.view().backup_warning.contains("stick"));
+    assert!(app.view().backup_warning.contains("folder"));
+    drop(app);
+
+    let core = Core::new(Db::open(&path).unwrap(), Box::new(SystemClock));
+    let mut again = App::new(core, dir.path().to_path_buf()).unwrap();
+    again.set_backup_dir(dir.path().join("local"));
+    let user_id = again.view().users[0].0.clone();
+    again.handle(Intent::Login {
+        user_id,
+        pin: "123456".into(),
+    });
+    assert!(again.view().backup_warning.contains("folder"));
+
     std::fs::create_dir(&stick).unwrap();
-    app.handle(Intent::Escape);
-    app.handle(Intent::ConfirmClear);
-    app.handle(Intent::OpenSettings);
-    app.handle(Intent::BackupNow);
-    assert!(app.view().backup_warning.is_empty());
+    again.handle(Intent::OpenSettings);
+    // The marker went with the old folder, so it is no longer the chosen one.
+    again.handle(Intent::BackupNow);
+    assert!(again.view().backup_warning.contains("bukan"));
+    again.handle(Intent::SetBackupFolder(Some(stick.display().to_string())));
+    assert!(again.view().backup_warning.is_empty());
+}
+
+#[test]
+fn closing_reports_a_copy_that_failed() {
+    let dir = tempfile::tempdir().unwrap();
+    let stick = folder(dir.path());
+    let mut app = backed_up(dir.path());
+    choose(&mut app, &stick);
+    assert_eq!(app.backup_on_close(), None);
+    std::fs::remove_dir_all(&stick).unwrap();
+    assert!(app.backup_on_close().unwrap().contains("folder"));
 }
 
 #[test]
@@ -592,43 +632,77 @@ fn closing_and_the_timer_back_up_only_when_there_is_a_shop() {
     let mut fresh = App::new(core, dir.path().to_path_buf()).unwrap();
     fresh.set_backup_dir(dir.path().join("fresh"));
     fresh.tick();
-    fresh.backup_on_close();
-    assert_eq!(count_files(&dir.path().join("fresh")), 0);
+    assert_eq!(fresh.backup_on_close(), None);
+    assert!(backups(&dir.path().join("fresh")).is_empty());
 
     let mut app = backed_up(dir.path());
-    app.tick();
-    app.tick();
-    assert_eq!(count_files(&dir.path().join("local")), 1, "not due twice");
+    assert!(app.tick());
+    assert!(app.tick());
+    assert_eq!(backups(&dir.path().join("local")).len(), 1, "not due twice");
     app.backup_on_close();
-    assert_eq!(count_files(&dir.path().join("local")), 2);
+    assert_eq!(backups(&dir.path().join("local")).len(), 2);
 }
 
 #[test]
-fn restoring_shows_what_is_in_the_file_then_signs_out() {
+fn the_timed_backup_waits_for_the_note_to_be_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = backed_up(dir.path());
+    scan(&mut app, INDOMIE);
+    assert!(!app.tick(), "asks to be called again");
+    assert!(backups(&dir.path().join("local")).is_empty());
+    pay(&mut app, "5000");
+    assert!(app.tick());
+    assert_eq!(backups(&dir.path().join("local")).len(), 1);
+}
+
+#[test]
+fn restoring_says_what_will_be_lost_then_signs_out() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = backed_up(dir.path());
     scan(&mut app, INDOMIE);
     pay(&mut app, "5000");
     app.handle(Intent::CloseDone);
+    app.backup_on_close();
+    let file = backups(&dir.path().join("local"))[0].clone();
+    scan(&mut app, INDOMIE);
+    pay(&mut app, "5000");
+    app.handle(Intent::CloseDone);
     app.handle(Intent::OpenSettings);
-    app.handle(Intent::BackupNow);
-    let file = std::fs::read_dir(dir.path().join("local"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
     app.handle(Intent::ChooseRestore(file));
     let Dialog::ConfirmRestore { summary } = app.view().dialog else {
         panic!("no question: {}", app.view().error);
     };
-    assert!(summary.contains("Toko Maju"), "{summary}");
-    assert!(summary.contains("1 nota"), "{summary}");
+    for part in [
+        "Toko Maju",
+        "1 nota",
+        "Sekarang: 2 nota",
+        "1 nota akan hilang",
+        "dibuat",
+    ] {
+        assert!(summary.contains(part), "{part} missing in {summary}");
+    }
     app.handle(Intent::ConfirmRestore);
     let view = app.view();
     assert_eq!(view.screen, Screen::Login);
     assert_eq!(view.dialog, Dialog::None);
     assert!(view.notice.contains("dipulihkan"), "{}", view.notice);
+}
+
+#[test]
+fn a_late_print_result_for_a_replaced_sale_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = lan_app();
+    app.set_backup_dir(dir.path().join("local"));
+    app.backup_on_close();
+    let empty = backups(&dir.path().join("local"))[0].clone();
+    scan(&mut app, INDOMIE);
+    let job = job_of(pay(&mut app, "5000"));
+    app.handle(Intent::CloseDone);
+    app.handle(Intent::OpenSettings);
+    app.handle(Intent::ChooseRestore(empty));
+    app.handle(Intent::ConfirmRestore);
+    app.print_finished(&job, Err("mati".into()));
+    assert!(app.view().print_warning.is_empty());
 }
 
 #[test]
@@ -653,12 +727,7 @@ fn a_new_pc_can_restore_from_the_setup_screen() {
     let dir = tempfile::tempdir().unwrap();
     let mut old = backed_up(dir.path());
     old.backup_on_close();
-    let file = std::fs::read_dir(dir.path().join("local"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let file = backups(&dir.path().join("local"))[0].clone();
     let core = Core::new(Db::open_in_memory().unwrap(), Box::new(SystemClock));
     let mut new = App::new(core, dir.path().to_path_buf()).unwrap();
     new.set_backup_dir(dir.path().join("new"));
@@ -667,4 +736,5 @@ fn a_new_pc_can_restore_from_the_setup_screen() {
     new.handle(Intent::ConfirmRestore);
     assert_eq!(new.view().screen, Screen::Login);
     assert_eq!(new.view().users.len(), 1);
+    assert!(new.view().notice.contains("folder backup"));
 }

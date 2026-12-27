@@ -25,14 +25,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.2.0-setup.exe`.
+   unduh `tokari-pos-0.2.1-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.2.0-setup.exe
+   Get-FileHash .\tokari-pos-0.2.1-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -88,10 +88,15 @@ disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
 Uninstall tidak menghapus database.
 ## Backup
 
-Salinan di PC dibuat saat aplikasi ditutup dan tiap 4 jam. Salinan itu ikut
-hilang bila disknya rusak, jadi buka **Pengaturan**, **Pilih folder**, lalu
-pilih folder di flashdisk atau disk lain. Untuk pindah PC, pasang Tokari lalu
-pilih **Pulihkan dari backup** di layar pengaturan awal.
+Salinan di PC dibuat saat aplikasi ditutup dan tiap 4 jam. Disimpan 10 yang
+terbaru dan satu per hari untuk 14 hari terakhir yang ada backupnya. Salinan
+itu ikut hilang bila disknya rusak, jadi buka **Pengaturan**, **Pilih folder**,
+lalu pilih folder di flashdisk atau disk lain. Tokari menaruh berkas penanda di
+folder itu dan tidak menulis ke flashdisk lain yang kebetulan memakai huruf
+yang sama. Bila salinan gagal, peringatannya tetap tampil sampai berhasil.
+
+Untuk memulihkan, pakai **Pulihkan dari backup** di Pengaturan, di layar
+pengaturan awal (pindah PC), atau di layar galat bila data tidak bisa dibuka.
 
 Berkas backup tidak terenkripsi.
 

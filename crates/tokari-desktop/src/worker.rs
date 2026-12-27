@@ -1,14 +1,15 @@
 //! One thread owns the application state, another talks to the printer, so the
 //! window never waits for the database or a slow device.
 
+use std::cell::Cell;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::app::{App, BeepKind, Dialog, Effect, Intent, ProductView, Screen, ViewState};
 use crate::platform;
-use slint::{ModelRc, SharedString, VecModel, Weak};
+use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokari_core::PrintJob;
 use tokari_domain::format_rupiah;
 
@@ -51,6 +52,20 @@ fn show(app: &App, printers: &[String], ui: &Weak<MainWindow>) {
     });
 }
 
+/// Runs the timed work and sets when to look again. `false` when it had to be
+/// put off.
+fn check(app: &mut App, next: &mut Instant, every: Duration) -> bool {
+    let done = app.tick();
+    // Put off by an open note: look again soon.
+    *next = Instant::now()
+        + if done {
+            every
+        } else {
+            every.min(Duration::from_secs(30))
+        };
+    done
+}
+
 /// Replaces the window's contents with what happened and where to look.
 pub fn show_crash(ui: &MainWindow, logs: &Path) {
     ui.set_failure(
@@ -62,6 +77,7 @@ pub fn show_crash(ui: &MainWindow, logs: &Path) {
         .into(),
     );
     ui.set_dialog("".into());
+    ui.set_closing(false);
     ui.set_screen("fatal".into());
 }
 
@@ -79,12 +95,39 @@ impl Drop for ReportPanic {
     }
 }
 
+pub struct Options {
+    /// How often to see whether a backup is due.
+    pub check_every: Duration,
+    /// Called once the program has finished its closing work, with anything the
+    /// cashier still needs to be told.
+    pub on_closed: Box<dyn FnOnce(Option<String>) + Send>,
+}
+
+/// Keeps the window open while the closing backup runs, so nobody pulls the
+/// flash drive or shuts the PC down in the middle of it.
+pub fn wire_close(ui: &MainWindow, tx: Sender<Msg>) {
+    let weak = ui.as_weak();
+    let asked = Cell::new(false);
+    ui.window().on_close_requested(move || {
+        let Some(ui) = weak.upgrade() else {
+            return CloseRequestResponse::HideWindow;
+        };
+        // A second request, or a worker that has gone, closes at once.
+        if asked.replace(true) || tx.send(Msg::Quit).is_err() {
+            return CloseRequestResponse::HideWindow;
+        }
+        ui.set_closing(true);
+        CloseRequestResponse::KeepWindowShown
+    });
+}
+
 pub fn spawn(
     mut app: App,
     mut printer_list: Vec<String>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
     ui: Weak<MainWindow>,
+    options: Options,
 ) -> JoinHandle<()> {
     let (print_tx, print_rx) = channel::<PrintJob>();
     let printing = thread::spawn(move || {
@@ -99,17 +142,20 @@ pub fn spawn(
 
     thread::spawn(move || {
         let _guard = ReportPanic(ui.clone());
-        // A long day without closing still gets backups.
+        // A long day without closing still gets backups, and a busy one does
+        // not put them off: the check is by time, not by idleness.
         app.tick();
+        let mut next_check = Instant::now() + options.check_every;
         loop {
-            let msg = match rx.recv_timeout(Duration::from_secs(600)) {
+            let msg = match rx.recv_timeout(next_check.saturating_duration_since(Instant::now())) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             let Some(msg) = msg else {
-                app.tick();
-                show(&app, &printer_list, &ui);
+                if check(&mut app, &mut next_check, options.check_every) {
+                    show(&app, &printer_list, &ui);
+                }
                 continue;
             };
             match msg {
@@ -133,6 +179,9 @@ pub fn spawn(
                     }
                 }
             }
+            if Instant::now() >= next_check {
+                check(&mut app, &mut next_check, options.check_every);
+            }
             show(&app, &printer_list, &ui);
         }
         // Closing: let receipts already queued finish, and record how they went.
@@ -143,7 +192,8 @@ pub fn spawn(
                 app.print_finished(&job, result);
             }
         }
-        app.backup_on_close();
+        let warning = app.backup_on_close();
+        (options.on_closed)(warning);
     })
 }
 
@@ -261,6 +311,8 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     ui.set_print_warning(view.print_warning.as_str().into());
     ui.set_backup_folder(view.backup_folder.as_str().into());
     ui.set_backup_status(view.backup_status.as_str().into());
+    ui.set_backup_external_status(view.backup_external_status.as_str().into());
+    ui.set_backup_local_path(view.backup_local_path.as_str().into());
     ui.set_backup_same_disk(view.backup_same_disk);
     ui.set_backup_warning(view.backup_warning.as_str().into());
     ui.set_search_query(view.search_query.as_str().into());

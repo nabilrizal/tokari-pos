@@ -12,7 +12,7 @@ use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
 
 pub use auth::{Session, SetupInput};
-pub use backup::BackupReport;
+pub use backup::{BackupReport, BackupStatus, RestorePreview};
 pub use catalog::*;
 pub use checkout::Checkout;
 pub use clock::*;

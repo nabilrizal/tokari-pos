@@ -1,5 +1,6 @@
 //! Connects the window's callbacks to the channel the worker reads.
 
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 use slint::ComponentHandle;
@@ -30,6 +31,25 @@ fn is_printable(text: &str) -> bool {
         (chars.next(), chars.next()),
         (Some(c), None) if !c.is_control() && c != ' ' && !('\u{e000}'..='\u{f8ff}').contains(&c)
     )
+}
+
+/// A file dialog that belongs to the window, so it cannot hide behind it.
+fn dialog(ui: &MainWindow, title: &str) -> rfd::FileDialog {
+    rfd::FileDialog::new()
+        .set_title(title)
+        .set_parent(&ui.window().window_handle())
+}
+
+/// Starts in the chosen folder, or else where this PC keeps its copies, which
+/// is otherwise hard to find.
+pub fn pick_backup_file(ui: &MainWindow) -> Option<PathBuf> {
+    let folder = PathBuf::from(ui.get_backup_folder().as_str());
+    let local = PathBuf::from(ui.get_backup_local_path().as_str());
+    let mut picker = dialog(ui, "Pilih berkas backup").add_filter("Backup Tokari", &["db"]);
+    if let Some(start) = [folder, local].into_iter().find(|d| d.is_dir()) {
+        picker = picker.set_directory(start);
+    }
+    picker.pick_file()
 }
 
 fn printer_of(ui: &MainWindow) -> tokari_core::PrinterConfig {
@@ -91,26 +111,31 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
     });
 
     // The dialogs run on the window's thread, which is what they expect.
-    let sender = tx.clone();
+    let (sender, weak) = (tx.clone(), ui.as_weak());
     ui.on_pick_backup_folder(move || {
-        let picked = rfd::FileDialog::new()
-            .set_title("Pilih folder backup, misalnya di flashdisk")
-            .pick_folder();
+        let Some(ui) = weak.upgrade() else { return };
+        let picked = dialog(&ui, "Pilih folder backup, misalnya di flashdisk").pick_folder();
         if let Some(folder) = picked {
             let folder = folder.display().to_string();
             send(&sender, Intent::SetBackupFolder(Some(folder)));
         }
     });
 
-    let sender = tx.clone();
+    let (sender, weak) = (tx.clone(), ui.as_weak());
     ui.on_pick_restore_file(move || {
-        let picked = rfd::FileDialog::new()
-            .set_title("Pilih berkas backup")
-            .add_filter("Backup Tokari", &["db"])
-            .pick_file();
-        if let Some(file) = picked {
+        let Some(ui) = weak.upgrade() else { return };
+        if let Some(file) = pick_backup_file(&ui) {
             send(&sender, Intent::ChooseRestore(file));
         }
+    });
+
+    let weak = ui.as_weak();
+    ui.on_open_backup_folder(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        // Explorer reports failure only by opening another folder.
+        let _ = std::process::Command::new("explorer")
+            .arg(ui.get_backup_local_path().as_str())
+            .spawn();
     });
 
     ui.on_change_for(|total, amount| change_for(&total, &amount).into());

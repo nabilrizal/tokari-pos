@@ -9,6 +9,7 @@ import { SetupScreen, RecoveryScreen } from "setup.slint";
 import { LoginScreen } from "login.slint";
 import { ProductsScreen } from "products.slint";
 import { SettingsScreen } from "settings.slint";
+import { Btn } from "button.slint";
 
 export { LineRow, ProductItem, ReceiptLine }
 
@@ -73,6 +74,12 @@ export component MainWindow inherits Window {
     in property <string> print-warning;
     in property <string> backup-folder;
     in property <string> backup-status;
+    in property <string> backup-external-status;
+    in property <string> backup-local-path;
+    /// The closing backup is running.
+    in property <bool> closing;
+    /// The data would not open and a restore can be tried.
+    in property <bool> can-restore;
     in property <bool> backup-same-disk;
     in property <string> backup-warning;
     in property <string> restore-summary;
@@ -100,6 +107,7 @@ export component MainWindow inherits Window {
     callback test-print();
     callback pick-backup-folder();
     callback pick-restore-file();
+    callback open-backup-folder();
     pure callback change-for(string, string) -> string;
     pure callback is-printable(string) -> bool;
     pure callback is-listed([string], string) -> bool;
@@ -294,6 +302,9 @@ export component MainWindow inherits Window {
             notice: root.notice;
             backup-folder: root.backup-folder;
             backup-status: root.backup-status;
+            backup-external-status: root.backup-external-status;
+            backup-local-path: root.backup-local-path;
+            open-folder => { root.open-backup-folder(); }
             backup-same-disk: root.backup-same-disk;
             backup-warning: root.backup-warning;
             pick-backup-folder => { root.pick-backup-folder(); }
@@ -314,12 +325,20 @@ export component MainWindow inherits Window {
             back => { root.act("back", []); }
         }
         if root.screen == "fatal": Rectangle {
-            Text {
+            VerticalLayout {
                 width: parent.width - 80px;
-                text: root.failure;
-                wrap: word-wrap;
-                color: Theme.ink;
-                font-size: Theme.body;
+                alignment: center;
+                spacing: 16px;
+                Text {
+                    text: root.failure;
+                    wrap: word-wrap;
+                    color: Theme.ink;
+                    font-size: Theme.body;
+                }
+                if root.can-restore: HorizontalLayout {
+                    alignment: start;
+                    Btn { text: @tr("Pulihkan dari backup"); clicked => { root.pick-restore-file(); } }
+                }
             }
         }
 
@@ -377,7 +396,7 @@ export component MainWindow inherits Window {
             cancel => { root.act("escape", []); }
         }
         if root.dialog == "restore": ConfirmDialog {
-            title: @tr("{} Ganti data sekarang dengan isi backup ini? Data sekarang dicadangkan dulu.", root.restore-summary);
+            title: @tr("{} Ganti data sekarang dengan isi backup ini?", root.restore-summary);
             accept-label: @tr("Enter Pulihkan");
             accept => { root.confirm(); }
             cancel => { root.act("escape", []); }
@@ -387,6 +406,18 @@ export component MainWindow inherits Window {
             accept-label: @tr("Enter Tutup");
             accept => { root.confirm(); }
             cancel => { root.act("escape", []); }
+        }
+        if root.closing: Rectangle {
+            background: #17211cd0;
+            TouchArea { }
+            Text {
+                width: parent.width - 80px;
+                text: @tr("Menyimpan backup sebelum menutup. Jangan cabut flashdisk.");
+                wrap: word-wrap;
+                horizontal-alignment: center;
+                color: white;
+                font-size: Theme.large;
+            }
         }
     }
 }

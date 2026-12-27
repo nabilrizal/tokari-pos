@@ -12,6 +12,9 @@ export component SettingsScreen inherits Rectangle {
     in property <string> version;
     in property <string> backup-folder;
     in property <string> backup-status;
+    in property <string> backup-external-status;
+    in property <string> backup-local-path;
+    callback open-folder();
     in property <bool> backup-same-disk;
     in property <string> backup-warning;
     callback pick-backup-folder();
@@ -77,7 +80,10 @@ export component SettingsScreen inherits Rectangle {
                     color: Theme.ink;
                 }
                 if root.backup-same-disk: ErrorText { text: @tr("Folder ini ada di disk yang sama dengan data. Bila disk rusak, keduanya hilang."); }
-                Label { text: root.backup-status == "" ? @tr("Belum pernah backup.") : @tr("Backup terakhir: {}", root.backup-status); }
+                Label { text: root.backup-status == "" ? @tr("Salinan di PC: belum ada.") : @tr("Salinan di PC, terakhir: {}", root.backup-status); }
+                if root.backup-folder != "": Label {
+                    text: root.backup-external-status == "" ? @tr("Salinan di folder tambahan: belum ada.") : @tr("Salinan di folder tambahan, terakhir: {}", root.backup-external-status);
+                }
                 if root.backup-warning != "": ErrorText { text: root.backup-warning; }
                 HorizontalLayout {
                     spacing: 8px;
@@ -86,7 +92,13 @@ export component SettingsScreen inherits Rectangle {
                     Btn { text: @tr("Backup sekarang"); clicked => { root.backup-now(); } }
                     Rectangle { horizontal-stretch: 1; }
                 }
-                Btn { text: @tr("Pulihkan dari backup"); clicked => { root.restore(); } }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: @tr("Pulihkan dari backup"); clicked => { root.restore(); } }
+                    Btn { text: @tr("Buka folder backup di PC"); clicked => { root.open-folder(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Label { text: root.backup-local-path; }
                 Label { text: @tr("Berkas backup tidak terenkripsi. Simpan flashdisk di tempat aman."); }
                 Rectangle { height: 1px; background: Theme.line; }
                 Text { text: @tr("Tentang dan lisensi"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }

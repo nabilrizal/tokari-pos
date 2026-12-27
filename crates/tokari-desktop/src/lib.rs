@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod platform;
+pub mod recovery;
 pub mod ui_intent;
 pub mod wire;
 pub mod worker;
