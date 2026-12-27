@@ -1,0 +1,94 @@
+import { SaleScreen } from "sale.slint";
+import { PayDialog, QtyDialog, MessageDialog } from "pay.slint";
+import { LineRow } from "theme.slint";
+import { Palette } from "std-widgets.slint";
+
+export component MainWindow inherits Window {
+    title: "Tokari POS";
+    preferred-width: 1200px;
+    preferred-height: 720px;
+    min-width: 900px;
+    min-height: 560px;
+
+    in property <[LineRow]> lines;
+    in property <string> line-count;
+    in property <string> qty-count;
+    in property <string> total;
+    in property <string> notice;
+    in property <string> dialog;
+    in property <string> dialog-text;
+    in property <string> dialog-error;
+    in-out property <int> selected <=> sale.selected;
+
+    callback scan(string);
+    callback command(string);
+    callback pay(string);
+    callback set-qty(string);
+
+    changed dialog => {
+        if (root.dialog == "") { sale.focus-scan(); }
+        // These dialogs have no input field, so the window itself takes the keys.
+        if (root.dialog == "done" || root.dialog == "clear") { keys.focus(); }
+    }
+    forward-focus: keys;
+    init => { Palette.color-scheme = ColorScheme.light; }
+
+    function shortcut(event: KeyEvent) -> EventResult {
+        if (event.text == Key.Escape) { root.command("escape"); return accept; }
+        if (root.dialog == "done" || root.dialog == "clear") {
+            if (event.text == Key.Return) { root.command("accept"); }
+            return accept;
+        }
+        if (root.dialog != "") { return reject; }
+        if (event.text == Key.F12) { root.command("pay"); return accept; }
+        if (event.text == Key.F3) { root.command("qty"); return accept; }
+        if (event.modifiers.control && event.text == "z") { root.command("undo"); return accept; }
+        if (event.text == Key.UpArrow) { root.command("up"); return accept; }
+        if (event.text == Key.DownArrow) { root.command("down"); return accept; }
+        if (event.text == Key.Delete && sale.scan-is-empty()) { root.command("remove"); return accept; }
+        return reject;
+    }
+
+    keys := FocusScope {
+        // Shortcuts are caught before the focused text field sees them.
+        capture-key-pressed(event) => { return root.shortcut(event); }
+        key-pressed(event) => { return root.shortcut(event); }
+
+        sale := SaleScreen {
+            width: 100%;
+            height: 100%;
+            lines: root.lines;
+            line-count: root.line-count;
+            qty-count: root.qty-count;
+            total: root.total;
+            notice: root.notice;
+            scan(text) => { root.scan(text); }
+            command(name) => { root.command(name); }
+            init => { self.focus-scan(); }
+        }
+
+        if root.dialog == "pay": PayDialog {
+            total: root.total;
+            error: root.dialog-error;
+            pay(text) => { root.pay(text); }
+            cancel => { root.command("escape"); }
+        }
+        if root.dialog == "qty": QtyDialog {
+            item: root.dialog-text;
+            error: root.dialog-error;
+            apply(text) => { root.set-qty(text); }
+            cancel => { root.command("escape"); }
+        }
+        if root.dialog == "done": MessageDialog {
+            title: @tr("Kembalian");
+            big: "Rp " + root.dialog-text;
+            accept-label: @tr("Enter Nota baru");
+            accept => { root.command("accept"); }
+        }
+        if root.dialog == "clear": MessageDialog {
+            title: @tr("Kosongkan nota ini? Enter untuk ya, Esc untuk batal.");
+            accept-label: @tr("Enter Kosongkan");
+            accept => { root.command("accept"); }
+        }
+    }
+}

@@ -1,0 +1,138 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, LineRow } from "theme.slint";
+
+component Cell inherits Text {
+    color: Theme.ink;
+    font-size: Theme.body;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component SaleScreen inherits Rectangle {
+    in property <[LineRow]> lines;
+    in property <string> line-count: "0";
+    in property <string> qty-count: "0";
+    in property <string> total: "0";
+    in property <string> notice;
+    in-out property <int> selected: -1;
+    callback scan(string);
+    callback command(string);
+
+    public function focus-scan() { entry.focus(); }
+    public function scan-is-empty() -> bool { return entry.text == ""; }
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+
+        HorizontalLayout {
+            spacing: 12px;
+            Text { text: "Tokari POS"; font-size: Theme.large; font-weight: 700; color: Theme.accent; horizontal-stretch: 1; }
+            Text { text: @tr("Kasir: Admin"); font-size: Theme.body; color: Theme.muted; vertical-alignment: center; }
+        }
+
+        entry := LineEdit {
+            placeholder-text: @tr("Scan barcode atau ketik nama, lalu Enter");
+            font-size: Theme.large;
+            accessible-label: @tr("Scan atau cari barang");
+            accepted(text) => {
+                root.scan(text);
+                self.text = "";
+            }
+        }
+
+        if root.notice != "": Rectangle {
+            background: Theme.warning-ground;
+            border-radius: 6px;
+            height: 36px;
+            Text { x: 12px; text: root.notice; color: Theme.ink; font-size: Theme.body; vertical-alignment: center; height: 100%; }
+        }
+
+        Rectangle {
+            background: Theme.paper;
+            border-color: Theme.line;
+            border-width: 1px;
+            border-radius: 6px;
+            vertical-stretch: 1;
+
+            VerticalLayout {
+                padding: 1px;
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    height: 36px;
+                    Cell { text: @tr("Barang"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
+                    Cell { text: @tr("Qty"); font-size: Theme.small; color: Theme.muted; width: 80px; horizontal-alignment: right; }
+                    Cell { text: @tr("Harga"); font-size: Theme.small; color: Theme.muted; width: 160px; horizontal-alignment: right; }
+                    Cell { text: @tr("Subtotal"); font-size: Theme.small; color: Theme.muted; width: 180px; horizontal-alignment: right; }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+
+                if root.lines.length == 0: Text {
+                    text: @tr("Belum ada barang. Scan barang pertama.");
+                    color: Theme.muted;
+                    font-size: Theme.body;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    vertical-stretch: 1;
+                }
+                if root.lines.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for row[index] in root.lines: Rectangle {
+                        height: 44px;
+                        background: index == root.selected ? Theme.selected : transparent;
+                        TouchArea { clicked => { root.selected = index; entry.focus(); } }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            Cell { text: row.name; horizontal-stretch: 1; min-width: 0px; }
+                            Cell { text: row.qty; width: 80px; horizontal-alignment: right; }
+                            Cell { text: row.price; width: 160px; horizontal-alignment: right; }
+                            Cell { text: row.subtotal; width: 180px; horizontal-alignment: right; font-weight: 600; }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            background: Theme.total-ground;
+            border-radius: 6px;
+            height: 96px;
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                Text {
+                    text: @tr("{} baris, {} item", root.line-count, root.qty-count);
+                    color: white;
+                    font-size: Theme.large;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: "Rp " + root.total;
+                    color: white;
+                    font-size: Theme.huge;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                    accessible-label: @tr("Total Rp {}", root.total);
+                }
+            }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { text: @tr("F3 Ubah qty"); clicked => { root.command("qty"); } }
+            Btn { text: @tr("Ctrl+Z Batal tambah"); clicked => { root.command("undo"); } }
+            Btn { text: @tr("Del Hapus baris"); clicked => { root.command("remove"); } }
+            Btn { text: @tr("Esc Kosongkan"); clicked => { root.command("escape"); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: @tr("F12 Bayar"); primary: true; clicked => { root.command("pay"); } }
+        }
+    }
+}

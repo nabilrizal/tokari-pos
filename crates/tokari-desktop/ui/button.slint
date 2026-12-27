@@ -1,0 +1,28 @@
+import { Theme } from "theme.slint";
+
+// Own colours, so buttons stay readable whatever the Windows theme and accent are.
+export component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { root.clicked(); }
+
+    height: 44px;
+    min-width: label.preferred-width + 32px;
+    border-radius: 6px;
+    border-width: 1px;
+    border-color: root.primary ? Theme.accent : Theme.line;
+    background: root.primary ? (touch.pressed ? Theme.accent.darker(30%) : Theme.accent)
+        : (touch.pressed ? Theme.selected : Theme.paper);
+
+    label := Text {
+        text: root.text;
+        color: root.primary ? white : Theme.ink;
+        font-size: 16px;
+        font-weight: 600;
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
+}

@@ -1,0 +1,76 @@
+import { LineEdit } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme } from "theme.slint";
+
+export component Modal inherits Rectangle {
+    background: #17211ca0;
+    TouchArea { }
+    card := Rectangle {
+        width: 460px;
+        height: content.preferred-height;
+        background: Theme.paper;
+        border-radius: 10px;
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            @children
+        }
+    }
+}
+
+export component PayDialog inherits Modal {
+    in property <string> total;
+    in property <string> error;
+    callback pay(string);
+    callback cancel();
+
+    Text { text: @tr("Total Rp {}", root.total); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
+    cash := LineEdit {
+        placeholder-text: @tr("Uang diterima, kosongkan bila uang pas");
+        font-size: Theme.large;
+        accessible-label: @tr("Uang diterima");
+        accepted(text) => { root.pay(text); }
+        init => { self.focus(); }
+    }
+    if root.error != "": Text { text: root.error; color: #9a3412; font-size: Theme.body; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Bayar"); primary: true; clicked => { root.pay(cash.text); } }
+    }
+}
+
+export component QtyDialog inherits Modal {
+    in property <string> item;
+    in property <string> error;
+    callback apply(string);
+    callback cancel();
+
+    Text { text: root.item; font-size: Theme.body; color: Theme.ink; overflow: elide; }
+    qty := LineEdit {
+        placeholder-text: @tr("Jumlah, 1 sampai 9999");
+        font-size: Theme.large;
+        accessible-label: @tr("Jumlah barang");
+        accepted(text) => { root.apply(text); }
+        init => { self.focus(); }
+    }
+    if root.error != "": Text { text: root.error; color: #9a3412; font-size: Theme.body; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Ubah"); primary: true; clicked => { root.apply(qty.text); } }
+    }
+}
+
+export component MessageDialog inherits Modal {
+    in property <string> title;
+    in property <string> big;
+    in property <string> accept-label;
+    callback accept();
+
+    Text { text: root.title; font-size: Theme.large; color: Theme.ink; wrap: word-wrap; }
+    if root.big != "": Text { text: root.big; font-size: Theme.huge; font-weight: 700; color: Theme.accent; }
+    Btn { text: root.accept-label; primary: true; clicked => { root.accept(); } }
+}
