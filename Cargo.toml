@@ -14,3 +14,10 @@ tokari-data = { path = "crates/tokari-data" }
 tokari-core = { path = "crates/tokari-core" }
 tokari-print = { path = "crates/tokari-print" }
 tokari-devices = { path = "crates/tokari-devices" }
+
+# Password hashing is far too slow unoptimised.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
