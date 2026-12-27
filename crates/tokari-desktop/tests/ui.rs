@@ -397,3 +397,32 @@ fn a_failed_print_is_shown_on_the_sale_screen() {
     ui.scan(AQUA);
     assert!(ui.ui.get_print_warning().contains("F9"));
 }
+
+#[test]
+fn a_refused_price_is_replaced_by_the_next_scan() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan("12345");
+    ui.typed("Teh");
+    ui.enter();
+    ui.scan("96385074"); // a scanner fired into the price field
+    ui.typed("3000");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.rows(), [("Teh".into(), "1".into())]);
+}
+
+#[test]
+fn no_change_is_shown_for_a_refused_amount() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    for code in ["01234565", AQUA] {
+        ui.command(Key::F12);
+        ui.scan(code);
+        assert_eq!(ui.ui.get_dialog(), "pay", "{code}");
+        assert_eq!(ui.ui.get_pay_preview(), "", "{code}");
+        ui.command(Key::Escape);
+    }
+    ui.command(Key::F12);
+    ui.typed("5000");
+    assert_eq!(ui.ui.get_pay_preview(), "Kembali Rp 1.500");
+}

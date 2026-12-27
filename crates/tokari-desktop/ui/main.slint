@@ -14,6 +14,7 @@ export { LineRow, ProductItem, ReceiptLine }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
+    icon: @image-url("../../../assets/tokari.png");
     preferred-width: 1200px;
     preferred-height: 720px;
     min-width: 1000px;
@@ -60,6 +61,11 @@ export component MainWindow inherits Window {
     in-out property <int> printer-paper;
     in-out property <string> scan-text;
     in-out property <string> pay-amount;
+    /// The amount last sent with Enter. While it stands with an error it was
+    /// refused, so no change is worked out for it.
+    in-out property <string> pay-sent;
+    out property <string> pay-preview: self.error != "" && self.pay-amount == self.pay-sent
+        ? "" : self.change-for(self.total, self.pay-amount);
     in-out property <string> quick-name;
     in-out property <string> quick-price;
     in-out property <int> highlight;
@@ -315,8 +321,11 @@ export component MainWindow inherits Window {
             total: root.total;
             error: root.error;
             amount <=> root.pay-amount;
-            change: root.change-for(root.total, root.pay-amount);
-            pay => { root.act("pay", [root.pay-amount]); }
+            change: root.pay-preview;
+            pay => {
+                root.pay-sent = root.pay-amount;
+                root.act("pay", [root.pay-amount]);
+            }
             cancel => { root.act("escape", []); }
         }
         if root.dialog == "done": DoneDialog {

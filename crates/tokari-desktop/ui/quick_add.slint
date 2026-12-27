@@ -11,6 +11,13 @@ export component QuickAddDialog inherits Modal {
     callback save();
     callback cancel();
 
+    // The price stays selected: if it is refused, the next scan or typing
+    // replaces it. A saved product closes the dialog.
+    function submit() {
+        root.save();
+        price-field.select-all();
+    }
+
     Text { text: @tr("Barang belum terdaftar"); font-size: Theme.large; color: Theme.ink; }
     Label { text: @tr("Barcode {}", root.barcode); }
     LineEdit {
@@ -26,13 +33,13 @@ export component QuickAddDialog inherits Modal {
         placeholder-text: @tr("Harga jual, contoh 3500");
         font-size: Theme.body;
         accessible-label: @tr("Harga jual");
-        accepted => { root.save(); }
+        accepted => { root.submit(); }
     }
     if root.error != "": ErrorText { text: root.error; }
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: @tr("Enter Simpan dan tambah"); primary: true; clicked => { root.save(); } }
+        Btn { text: @tr("Enter Simpan dan tambah"); primary: true; clicked => { root.submit(); } }
     }
 }

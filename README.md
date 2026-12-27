@@ -25,14 +25,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.1.0-setup.exe`.
+   unduh `tokari-pos-0.1.1-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.1.0-setup.exe
+   Get-FileHash .\tokari-pos-0.1.1-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -40,7 +40,7 @@ perlu server, browser, atau runtime tambahan.
 
 Butuh Windows 10 atau 11 64-bit.
 
-## Fitur 0.1.0
+## Fitur
 
 - Pengaturan awal toko, login PIN, dan kode pemulihan
 - Produk sederhana: nama, harga, barcode

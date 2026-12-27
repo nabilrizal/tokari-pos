@@ -1,5 +1,11 @@
 # Catatan perubahan
 
+## 0.1.1 - 2026-12-27
+
+- Tambah cepat: harga yang ditolak diblok, sehingga scan berikutnya menggantinya
+- Layar bayar tidak lagi menampilkan kembalian untuk angka yang ditolak
+- Ikon aplikasi dan installer
+
 ## 0.1.0 - 2026-12-27
 
 Versi pertama, pre-release.
