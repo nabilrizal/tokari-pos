@@ -81,7 +81,9 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 | Catatan galat | `%LOCALAPPDATA%\TokariPOS\log\` |
 | Struk PDF | `Documents\Tokari\struk\` |
 
-Tidak ada data yang dikirim ke mana pun. Uninstall tidak menghapus database.
+Aplikasi tidak mengirim data ke mana pun. Bila folder `Documents` Anda
+disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
+Uninstall tidak menghapus database.
 Belum ada backup otomatis: tutup aplikasi, lalu salin `tokari.db` sendiri.
 
 ## Bug dan keterbatasan
@@ -92,7 +94,7 @@ Daftar masalah yang sudah diketahui ada di
 - Printer struk fisik, termasuk pengiriman lewat spooler Windows yang berhasil
   (jalur LAN baru diuji dengan printer tiruan)
 - Scanner barcode fisik dan layar sentuh
-- Pemasangan dan pencopotan installer di Windows bersih
+- Pemasangan di Windows bersih (di PC pengembang: pasang, jual, dan copot sudah lulus)
 - PC dengan RAM 4 GB
 - Cabut listrik saat menyimpan (yang sudah diuji: proses dimatikan paksa)
 
