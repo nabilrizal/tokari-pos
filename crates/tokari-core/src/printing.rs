@@ -1,0 +1,184 @@
+use std::fs::{self, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use tokari_data::{audit, sales};
+use tokari_print::{Line, Paper, ReceiptData, ReceiptItem, escpos, layout, pdf};
+
+use crate::{Core, CoreError, PrinterConfig, Session};
+
+const LAN_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Bytes ready for a printer. Holds no database access, so a slow printer can
+/// be fed from another thread.
+#[derive(Debug, Clone)]
+pub struct PrintJob {
+    /// Empty for a test print, which is not recorded.
+    pub job_id: String,
+    pub target: PrinterConfig,
+    pub bytes: Vec<u8>,
+}
+
+impl PrintJob {
+    pub fn send(&self) -> Result<(), String> {
+        match &self.target {
+            PrinterConfig::None => Err("Printer belum diatur.".into()),
+            PrinterConfig::Windows { name, .. } => {
+                tokari_devices::send_windows(name, &self.bytes).map_err(|e| e.to_string())
+            }
+            PrinterConfig::Lan { host, port, .. } => {
+                tokari_devices::send_lan(host, *port, &self.bytes, LAN_TIMEOUT)
+                    .map_err(|e| e.to_string())
+            }
+        }
+    }
+}
+
+fn paper_of(printer: &PrinterConfig) -> Option<Paper> {
+    match printer {
+        PrinterConfig::None => None,
+        PrinterConfig::Windows { paper, .. } | PrinterConfig::Lan { paper, .. } => Some(*paper),
+    }
+}
+
+impl Core {
+    /// The receipt as laid out for the configured paper, 58 mm without a printer.
+    pub fn receipt_lines(&self, sale_id: &str, copy: bool) -> Result<Vec<Line>, CoreError> {
+        let paper = paper_of(&self.printer()?).unwrap_or(Paper::Mm58);
+        Ok(layout(&self.receipt(sale_id, copy)?, paper))
+    }
+
+    fn receipt(&self, sale_id: &str, copy: bool) -> Result<ReceiptData, CoreError> {
+        let sale = sales::load(self.db.read(), sale_id)?;
+        let store = self.store()?;
+        Ok(ReceiptData {
+            store_name: store.name,
+            address: store.address,
+            number: sale.number,
+            time: self
+                .clock
+                .local(sale.created_at)
+                .format("%d/%m/%Y %H:%M")
+                .to_string(),
+            cashier: sale.cashier,
+            items: sale
+                .items
+                .into_iter()
+                .map(|i| ReceiptItem {
+                    name: i.name,
+                    qty: i.qty,
+                    unit_name: i.unit_name,
+                    unit_price: i.unit_price,
+                    subtotal: i.subtotal,
+                })
+                .collect(),
+            total: sale.total,
+            tendered: sale.tendered,
+            change: sale.change,
+            copy,
+        })
+    }
+
+    /// Records a print job and returns it, or `None` without a printer.
+    pub fn prepare_print(
+        &mut self,
+        s: &Session,
+        sale_id: &str,
+        copy: bool,
+    ) -> Result<Option<PrintJob>, CoreError> {
+        let target = self.printer()?;
+        if target == PrinterConfig::None {
+            return Ok(None);
+        }
+        let bytes = escpos(&self.receipt_lines(sale_id, copy)?);
+        let queued = sales::load(self.db.read(), sale_id)?.print_job_id;
+        let now = self.clock.now();
+        let job_id = self.db.write(|c| {
+            if copy {
+                audit::append(c, now, Some(&s.user_id), "sale.reprint", Some(sale_id))?;
+            }
+            match queued {
+                Some(id) if !copy => Ok(id),
+                _ => sales::add_print_job(c, sale_id, now),
+            }
+        })?;
+        Ok(Some(PrintJob {
+            job_id,
+            target,
+            bytes,
+        }))
+    }
+
+    pub fn finish_print(
+        &mut self,
+        job_id: &str,
+        result: Result<(), String>,
+    ) -> Result<(), CoreError> {
+        if job_id.is_empty() {
+            return Ok(());
+        }
+        self.db
+            .write(|c| sales::set_print_result(c, job_id, result.err().as_deref()))?;
+        Ok(())
+    }
+
+    pub fn pending_print_jobs(&self) -> Result<u32, CoreError> {
+        Ok(sales::pending_jobs(self.db.read())?)
+    }
+
+    /// Call at start: a job still pending then was cut off and is not resent.
+    pub fn fail_pending_print_jobs(&mut self) -> Result<(), CoreError> {
+        self.db.write(sales::fail_pending_jobs)?;
+        Ok(())
+    }
+
+    pub fn last_sale_id(&self) -> Result<Option<String>, CoreError> {
+        Ok(sales::last(self.db.read())?.map(|s| s.id))
+    }
+
+    pub fn test_print(&self, printer: &PrinterConfig) -> Result<PrintJob, CoreError> {
+        let paper = paper_of(printer).ok_or(CoreError::InvalidInput("Pilih printer dulu."))?;
+        let line = |text: String| Line { text, bold: false };
+        let lines = [
+            line("Tes cetak Tokari".into()),
+            line("-".repeat(paper.cols())),
+            line(format!("Lebar {} huruf", paper.cols())),
+        ];
+        Ok(PrintJob {
+            job_id: String::new(),
+            target: printer.clone(),
+            bytes: escpos(&lines),
+        })
+    }
+
+    /// Writes the receipt into `dir` without replacing an earlier file.
+    pub fn save_pdf(&self, sale_id: &str, dir: &Path) -> Result<PathBuf, CoreError> {
+        let paper = paper_of(&self.printer()?).unwrap_or(Paper::Mm58);
+        let mut data = self.receipt(sale_id, false)?;
+        let file_error = |e: std::io::Error| CoreError::File(e.to_string());
+        fs::create_dir_all(dir).map_err(file_error)?;
+        for attempt in 0..1000 {
+            let suffix = match attempt {
+                0 => String::new(),
+                1 => "-salinan".into(),
+                n => format!("-salinan-{n}"),
+            };
+            let path = dir.join(format!("{}{suffix}.pdf", data.number));
+            let mut file = match OpenOptions::new().write(true).create_new(true).open(&path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(file_error(e)),
+            };
+            data.copy = attempt > 0;
+            let bytes =
+                pdf(&layout(&data, paper), paper).map_err(|e| CoreError::File(e.to_string()));
+            let written = bytes.and_then(|b| file.write_all(&b).map_err(file_error));
+            if written.is_err() {
+                let _ = fs::remove_file(&path);
+            }
+            return written.map(|()| path);
+        }
+        Err(CoreError::File("terlalu banyak salinan".into()))
+    }
+}

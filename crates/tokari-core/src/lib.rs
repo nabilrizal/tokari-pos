@@ -5,6 +5,7 @@ mod catalog;
 mod checkout;
 mod clock;
 mod config;
+mod printing;
 
 use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
@@ -14,6 +15,7 @@ pub use catalog::*;
 pub use checkout::Checkout;
 pub use clock::*;
 pub use config::*;
+pub use printing::PrintJob;
 
 #[derive(Debug)]
 pub enum CoreError {
@@ -27,6 +29,8 @@ pub enum CoreError {
         seconds: i64,
     },
     WrongRecoveryCode,
+    /// A file could not be written.
+    File(String),
 }
 
 impl From<DataError> for CoreError {
