@@ -1,0 +1,124 @@
+//! Turns what a screen reports into an [`Intent`].
+
+use tokari_core::PrinterConfig;
+use tokari_print::Paper;
+
+use crate::app::Intent;
+
+pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
+    let arg = |i: usize| args.get(i).cloned();
+    let index = |i: usize| arg(i).map(|a| a.parse::<usize>().unwrap_or(0));
+    Some(match name {
+        "recovery-noted" => Intent::RecoveryNoted,
+        "login" => Intent::Login {
+            user_id: arg(0)?,
+            pin: arg(1)?,
+        },
+        "reset-pin" => Intent::ResetPin {
+            user_id: arg(0)?,
+            recovery: arg(1)?,
+            new_pin: arg(2)?,
+        },
+        "logout" => Intent::Logout,
+        "scan" => Intent::Scan(arg(0)?),
+        "open-search" => Intent::OpenSearch,
+        "search" => Intent::Search(arg(0)?),
+        "pick" => Intent::Pick(index(0)?),
+        "select" => Intent::SelectLine(index(0)?),
+        "open-qty" => Intent::OpenQty,
+        // Anything that is not a number is refused as quantity 0.
+        "qty-set" => Intent::SetQty(arg(0)?.trim().parse().unwrap_or(0)),
+        "remove" => Intent::RemoveSelected,
+        "undo" => Intent::Undo,
+        "escape" => Intent::Escape,
+        "confirm-clear" => Intent::ConfirmClear,
+        "confirm-zero" => Intent::ConfirmZeroPrice,
+        "quick-add" => Intent::QuickAdd {
+            name: arg(0)?,
+            price: arg(1)?,
+        },
+        "open-pay" => Intent::OpenPay,
+        "pay" => Intent::Pay(arg(0)?),
+        "reprint" => Intent::Reprint,
+        "save-pdf" => Intent::SavePdf,
+        "close-done" => Intent::CloseDone,
+        "open-products" => Intent::OpenProducts,
+        "save-product" => Intent::SaveProduct {
+            id: arg(0).filter(|id| !id.is_empty()),
+            name: arg(1)?,
+            price: arg(2)?,
+            barcode: arg(3)?,
+        },
+        "archive" => Intent::ArchiveProduct(arg(0)?),
+        "open-settings" => Intent::OpenSettings,
+        "back" => Intent::Back,
+        _ => return None,
+    })
+}
+
+/// `kind`: 0 none, 1 Windows printer, 2 network. `paper`: 0 is 58 mm, 1 is 80 mm.
+pub fn printer_config(kind: i32, name: &str, host: &str, port: &str, paper: i32) -> PrinterConfig {
+    let paper = if paper == 1 { Paper::Mm80 } else { Paper::Mm58 };
+    match kind {
+        1 => PrinterConfig::Windows {
+            name: name.to_string(),
+            paper,
+        },
+        2 => PrinterConfig::Lan {
+            host: host.trim().to_string(),
+            // 0 is refused when the settings are saved.
+            port: port.trim().parse().unwrap_or(0),
+            paper,
+        },
+        _ => PrinterConfig::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokari_print::Paper;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn named_actions_become_intents() {
+        assert!(matches!(parse("scan", &args(&["123"])), Some(Intent::Scan(s)) if s == "123"));
+        assert!(matches!(
+            parse("select", &args(&["-1"])),
+            Some(Intent::SelectLine(0))
+        ));
+        assert!(matches!(
+            parse("qty-set", &args(&["x"])),
+            Some(Intent::SetQty(0))
+        ));
+        assert!(matches!(
+            parse("save-product", &args(&["", "Teh", "3000", ""])),
+            Some(Intent::SaveProduct { id: None, .. })
+        ));
+        assert!(parse("scan", &[]).is_none());
+        assert!(parse("nope", &[]).is_none());
+    }
+
+    #[test]
+    fn printer_form_becomes_config() {
+        assert_eq!(printer_config(0, "A", "h", "1", 0), PrinterConfig::None);
+        assert_eq!(
+            printer_config(1, "Struk", "", "", 1),
+            PrinterConfig::Windows {
+                name: "Struk".into(),
+                paper: Paper::Mm80
+            }
+        );
+        assert_eq!(
+            printer_config(2, "", " 10.0.0.5 ", "9100", 0),
+            PrinterConfig::Lan {
+                host: "10.0.0.5".into(),
+                port: 9100,
+                paper: Paper::Mm58
+            }
+        );
+    }
+}

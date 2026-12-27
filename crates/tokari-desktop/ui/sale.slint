@@ -1,26 +1,24 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, LineRow } from "theme.slint";
-
-component Cell inherits Text {
-    color: Theme.ink;
-    font-size: Theme.body;
-    vertical-alignment: center;
-    overflow: elide;
-}
+import { Cell, Notice } from "widgets.slint";
 
 export component SaleScreen inherits Rectangle {
     in property <[LineRow]> lines;
-    in property <string> line-count: "0";
-    in property <string> qty-count: "0";
-    in property <string> total: "0";
+    in property <string> line-count;
+    in property <string> qty-count;
+    in property <string> total;
     in property <string> notice;
-    in-out property <int> selected: -1;
-    callback scan(string);
-    callback command(string);
+    in property <string> user-name;
+    in property <int> selected;
+    in property <bool> want-focus;
+    in-out property <string> scan-text;
+    out property <bool> scan-focused: entry.has-focus;
+    callback act(string, [string]);
+    callback focus-moved(bool);
 
-    public function focus-scan() { entry.focus(); }
-    public function scan-is-empty() -> bool { return entry.text == ""; }
+    changed want-focus => { if (self.want-focus) { entry.focus(); } }
+    changed scan-focused => { root.focus-moved(self.scan-focused); }
 
     background: Theme.ground;
 
@@ -31,25 +29,25 @@ export component SaleScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             Text { text: "Tokari POS"; font-size: Theme.large; font-weight: 700; color: Theme.accent; horizontal-stretch: 1; }
-            Text { text: @tr("Kasir: Admin"); font-size: Theme.body; color: Theme.muted; vertical-alignment: center; }
+            Text { text: @tr("Kasir: {}", root.user-name); font-size: Theme.body; color: Theme.muted; vertical-alignment: center; }
+            Btn { text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
+            Btn { text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
+            Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
         }
 
         entry := LineEdit {
+            text <=> root.scan-text;
             placeholder-text: @tr("Scan barcode atau ketik nama, lalu Enter");
             font-size: Theme.large;
             accessible-label: @tr("Scan atau cari barang");
             accepted(text) => {
-                root.scan(text);
+                root.act("scan", [text]);
                 self.text = "";
             }
+            init => { self.focus(); }
         }
 
-        if root.notice != "": Rectangle {
-            background: Theme.warning-ground;
-            border-radius: 6px;
-            height: 36px;
-            Text { x: 12px; text: root.notice; color: Theme.ink; font-size: Theme.body; vertical-alignment: center; height: 100%; }
-        }
+        if root.notice != "": Notice { text: root.notice; }
 
         Rectangle {
             background: Theme.paper;
@@ -80,12 +78,21 @@ export component SaleScreen inherits Rectangle {
                     vertical-alignment: center;
                     vertical-stretch: 1;
                 }
-                if root.lines.length > 0: ListView {
+                if root.lines.length > 0: list := ListView {
                     vertical-stretch: 1;
+                    // Keeps the selected line on screen in a long note.
+                    property <int> follow: root.selected;
+                    changed follow => {
+                        if (self.follow * 44px + self.content-y < 0px) {
+                            self.content-y = -self.follow * 44px;
+                        } else if ((self.follow + 1) * 44px + self.content-y > self.visible-height) {
+                            self.content-y = self.visible-height - (self.follow + 1) * 44px;
+                        }
+                    }
                     for row[index] in root.lines: Rectangle {
                         height: 44px;
                         background: index == root.selected ? Theme.selected : transparent;
-                        TouchArea { clicked => { root.selected = index; entry.focus(); } }
+                        TouchArea { clicked => { root.act("select", ["" + index]); entry.focus(); } }
                         HorizontalLayout {
                             padding-left: 14px;
                             padding-right: 14px;
@@ -127,12 +134,14 @@ export component SaleScreen inherits Rectangle {
 
         HorizontalLayout {
             spacing: 8px;
-            Btn { text: @tr("F3 Ubah qty"); clicked => { root.command("qty"); } }
-            Btn { text: @tr("Ctrl+Z Batal tambah"); clicked => { root.command("undo"); } }
-            Btn { text: @tr("Del Hapus baris"); clicked => { root.command("remove"); } }
-            Btn { text: @tr("Esc Kosongkan"); clicked => { root.command("escape"); } }
+            Btn { text: @tr("F2 Cari"); clicked => { root.act("open-search", []); } }
+            Btn { text: @tr("F3 Ubah qty"); clicked => { root.act("open-qty", []); } }
+            Btn { text: @tr("Ctrl+Z Batal tambah"); clicked => { root.act("undo", []); } }
+            Btn { text: @tr("Del Hapus baris"); clicked => { root.act("remove", []); } }
+            Btn { text: @tr("Esc Kosongkan"); clicked => { root.act("escape", []); } }
+            Btn { text: @tr("F9 Cetak ulang"); clicked => { root.act("reprint", []); } }
             Rectangle { horizontal-stretch: 1; }
-            Btn { text: @tr("F12 Bayar"); primary: true; clicked => { root.command("pay"); } }
+            Btn { text: @tr("F12 Bayar"); primary: true; clicked => { root.act("open-pay", []); } }
         }
     }
 }

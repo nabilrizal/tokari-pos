@@ -8,6 +8,7 @@ export global Theme {
     out property <color> selected: #d6ebe0;
     out property <color> total-ground: #17211c;
     out property <color> warning-ground: #fdecc8;
+    out property <color> error: #9a3412;
     out property <length> small: 14px;
     out property <length> body: 18px;
     out property <length> large: 26px;
@@ -19,4 +20,16 @@ export struct LineRow {
     qty: string,
     price: string,
     subtotal: string,
+}
+
+export struct ProductItem {
+    id: string,
+    name: string,
+    price: string,
+    barcode: string,
+}
+
+export struct ReceiptLine {
+    text: string,
+    bold: bool,
 }

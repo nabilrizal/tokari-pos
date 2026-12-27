@@ -33,3 +33,22 @@ workspace = true
 
 [dependencies.tokari-data]
 workspace = true
+
+[dependencies.tokari-devices]
+workspace = true
+
+[dependencies.dirs]
+version = "6"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dependencies.chrono]
+version = "0.4"

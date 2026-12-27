@@ -1,0 +1,45 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, ProductItem } from "theme.slint";
+import { Modal, Cell } from "widgets.slint";
+
+export component SearchDialog inherits Modal {
+    in property <string> query;
+    in property <[ProductItem]> results;
+    in-out property <int> highlight;
+    callback edited(string);
+    callback pick(int);
+    callback cancel();
+
+    card-width: 640px;
+
+    Text { text: @tr("Cari barang"); font-size: Theme.large; color: Theme.ink; }
+    LineEdit {
+        placeholder-text: @tr("Nama atau barcode, panah untuk memilih, Enter untuk menambah");
+        font-size: Theme.body;
+        accessible-label: @tr("Cari barang");
+        edited(text) => { root.highlight = 0; root.edited(text); }
+        accepted => { root.pick(root.highlight); }
+        init => { self.text = root.query; self.focus(); }
+    }
+    if root.results.length == 0: Cell { text: @tr("Barang tidak ditemukan."); color: Theme.muted; height: 44px; }
+    if root.results.length > 0: ListView {
+        height: 320px;
+        for item[index] in root.results: Rectangle {
+            height: 40px;
+            background: index == root.highlight ? Theme.selected : transparent;
+            TouchArea { clicked => { root.pick(index); } }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 12px;
+                Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                Cell { text: item.price; width: 140px; horizontal-alignment: right; }
+            }
+        }
+    }
+    HorizontalLayout {
+        Btn { text: @tr("Esc Tutup"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

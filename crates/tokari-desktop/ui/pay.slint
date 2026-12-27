@@ -1,43 +1,44 @@
 import { LineEdit } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme } from "theme.slint";
-
-export component Modal inherits Rectangle {
-    background: #17211ca0;
-    TouchArea { }
-    card := Rectangle {
-        width: 460px;
-        height: content.preferred-height;
-        background: Theme.paper;
-        border-radius: 10px;
-        content := VerticalLayout {
-            padding: 24px;
-            spacing: 14px;
-            @children
-        }
-    }
-}
+import { Modal, ErrorText } from "widgets.slint";
 
 export component PayDialog inherits Modal {
     in property <string> total;
     in property <string> error;
-    callback pay(string);
+    in property <string> change;
+    in-out property <string> amount;
+    callback pay();
     callback cancel();
+
+    card-width: 560px;
+
+    changed error => { if (self.error != "") { cash.select-all(); } }
 
     Text { text: @tr("Total Rp {}", root.total); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
     cash := LineEdit {
+        text <=> root.amount;
         placeholder-text: @tr("Uang diterima, kosongkan bila uang pas");
         font-size: Theme.large;
         accessible-label: @tr("Uang diterima");
-        accepted(text) => { root.pay(text); }
+        accepted => { root.pay(); }
         init => { self.focus(); }
     }
-    if root.error != "": Text { text: root.error; color: #9a3412; font-size: Theme.body; wrap: word-wrap; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Uang pas"); clicked => { root.amount = root.total; } }
+        for note in ["10.000", "20.000", "50.000", "100.000"]: Btn {
+            text: note;
+            clicked => { root.amount = note; }
+        }
+    }
+    Text { text: root.change; font-size: Theme.large; color: Theme.accent; font-weight: 700; }
+    if root.error != "": ErrorText { text: root.error; }
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: @tr("Enter Bayar"); primary: true; clicked => { root.pay(cash.text); } }
+        Btn { text: @tr("Enter Bayar"); primary: true; clicked => { root.pay(); } }
     }
 }
 
@@ -55,7 +56,7 @@ export component QtyDialog inherits Modal {
         accepted(text) => { root.apply(text); }
         init => { self.focus(); }
     }
-    if root.error != "": Text { text: root.error; color: #9a3412; font-size: Theme.body; }
+    if root.error != "": ErrorText { text: root.error; }
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
@@ -64,13 +65,17 @@ export component QtyDialog inherits Modal {
     }
 }
 
-export component MessageDialog inherits Modal {
+export component ConfirmDialog inherits Modal {
     in property <string> title;
-    in property <string> big;
     in property <string> accept-label;
     callback accept();
+    callback cancel();
 
     Text { text: root.title; font-size: Theme.large; color: Theme.ink; wrap: word-wrap; }
-    if root.big != "": Text { text: root.big; font-size: Theme.huge; font-weight: 700; color: Theme.accent; }
-    Btn { text: root.accept-label; primary: true; clicked => { root.accept(); } }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: root.accept-label; primary: true; clicked => { root.accept(); } }
+    }
 }

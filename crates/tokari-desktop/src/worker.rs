@@ -1,0 +1,226 @@
+//! One thread owns the application state, another talks to the printer, so the
+//! window never waits for the database or a slow device.
+
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::thread::{self, JoinHandle};
+
+use slint::{ModelRc, SharedString, VecModel, Weak};
+use tokari_core::PrintJob;
+use tokari_desktop::app::{App, BeepKind, Dialog, Effect, Intent, ProductView, Screen, ViewState};
+use tokari_desktop::platform;
+use tokari_domain::format_rupiah;
+
+use crate::{LineRow, MainWindow, ProductItem, ReceiptLine};
+
+pub enum Msg {
+    Intent(Intent),
+    Printed {
+        job_id: String,
+        result: Result<(), String>,
+    },
+    Quit,
+}
+
+/// What the worker sends to the window.
+pub struct Frame {
+    pub view: ViewState,
+    pub printers: Vec<String>,
+}
+
+pub fn frame(app: &App, printers: &[String]) -> Frame {
+    Frame {
+        view: app.view(),
+        printers: printers.to_vec(),
+    }
+}
+
+pub fn printers() -> Vec<String> {
+    tokari_devices::windows_printers().unwrap_or_default()
+}
+
+/// Ends the program if the thread dies, instead of leaving a window that
+/// silently ignores the cashier.
+struct QuitOnPanic;
+
+impl Drop for QuitOnPanic {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = slint::quit_event_loop();
+        }
+    }
+}
+
+pub fn spawn(
+    mut app: App,
+    mut printer_list: Vec<String>,
+    tx: Sender<Msg>,
+    rx: Receiver<Msg>,
+    ui: Weak<MainWindow>,
+) -> JoinHandle<()> {
+    let (print_tx, print_rx) = channel::<PrintJob>();
+    thread::spawn(move || {
+        for job in print_rx {
+            let result = job.send();
+            let done = Msg::Printed {
+                job_id: job.job_id,
+                result,
+            };
+            if tx.send(done).is_err() {
+                return;
+            }
+        }
+    });
+
+    thread::spawn(move || {
+        let _guard = QuitOnPanic;
+        for msg in rx {
+            match msg {
+                Msg::Quit => return,
+                Msg::Printed { job_id, result } => app.print_finished(&job_id, result),
+                Msg::Intent(intent) => {
+                    if matches!(intent, Intent::OpenSettings) {
+                        printer_list = printers();
+                    }
+                    for effect in app.handle(intent) {
+                        match effect {
+                            Effect::Print(job) => {
+                                // Fails only if the print thread is gone; the
+                                // job then stays pending and is marked at start.
+                                let _ = print_tx.send(job);
+                            }
+                            Effect::Beep(BeepKind::Error) => platform::error_sound(),
+                            // The scanner already beeps.
+                            Effect::Beep(BeepKind::Ok) => {}
+                        }
+                    }
+                }
+            }
+            let next = frame(&app, &printer_list);
+            let ui = ui.clone();
+            let shown = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    apply(&ui, next);
+                }
+            });
+            if shown.is_err() {
+                return;
+            }
+        }
+    })
+}
+
+fn model<T: Clone + 'static>(items: impl Iterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(VecModel::from(items.collect::<Vec<_>>()))
+}
+
+fn strings(items: impl Iterator<Item = String>) -> ModelRc<SharedString> {
+    model(items.map(SharedString::from))
+}
+
+fn products(items: &[ProductView]) -> ModelRc<ProductItem> {
+    model(items.iter().map(|p| ProductItem {
+        id: p.id.as_str().into(),
+        name: p.name.as_str().into(),
+        price: p.price.as_str().into(),
+        barcode: p.barcode.as_str().into(),
+    }))
+}
+
+/// Copies the form values that must only change when a screen opens, so that a
+/// later update does not overwrite what is being typed.
+fn fill_settings(ui: &MainWindow, view: &ViewState) {
+    use tokari_core::PrinterConfig;
+    use tokari_print::Paper;
+
+    if let Some(store) = &view.store {
+        ui.set_store_name(store.name.as_str().into());
+        ui.set_address(store.address.as_str().into());
+        ui.set_terminal(store.terminal.as_str().into());
+    }
+    let paper_index = |p: &Paper| i32::from(*p == Paper::Mm80);
+    match &view.printer {
+        PrinterConfig::None => ui.set_printer_kind(0),
+        PrinterConfig::Windows { name, paper } => {
+            ui.set_printer_kind(1);
+            ui.set_printer_name(name.as_str().into());
+            ui.set_printer_paper(paper_index(paper));
+        }
+        PrinterConfig::Lan { host, port, paper } => {
+            ui.set_printer_kind(2);
+            ui.set_printer_host(host.as_str().into());
+            ui.set_printer_port(port.to_string().into());
+            ui.set_printer_paper(paper_index(paper));
+        }
+    }
+}
+
+pub fn apply(ui: &MainWindow, frame: Frame) {
+    let view = frame.view;
+    let screen = match &view.screen {
+        Screen::Setup => "setup",
+        Screen::Recovery { code } => {
+            ui.set_recovery_code(code.as_str().into());
+            "recovery"
+        }
+        Screen::Login => "login",
+        Screen::Sale => "sale",
+        Screen::Products => "products",
+        Screen::Settings => "settings",
+    };
+    let dialog = match &view.dialog {
+        Dialog::None => "",
+        Dialog::Search => "search",
+        Dialog::QuickAdd { barcode } => {
+            ui.set_barcode(barcode.as_str().into());
+            "quick"
+        }
+        Dialog::Qty => {
+            let name = view.selected.and_then(|i| view.rows.get(i));
+            ui.set_qty_item(name.map(|r| r.name.as_str()).unwrap_or_default().into());
+            "qty"
+        }
+        Dialog::Pay => "pay",
+        Dialog::Done {
+            change, preview, ..
+        } => {
+            ui.set_change(format_rupiah(*change).into());
+            ui.set_preview(model(preview.iter().map(|l| ReceiptLine {
+                text: l.text.as_str().into(),
+                bold: l.bold,
+            })));
+            "done"
+        }
+        Dialog::ConfirmClear => "clear",
+        Dialog::ConfirmZeroPrice => "zero",
+        Dialog::Error { .. } => "error",
+    };
+    if screen == "settings" && ui.get_screen() != "settings" {
+        fill_settings(ui, &view);
+    }
+    match &view.dialog {
+        Dialog::Error { message } => ui.set_error(message.as_str().into()),
+        _ => ui.set_error(view.error.as_str().into()),
+    }
+    ui.set_printers(strings(frame.printers.into_iter()));
+    ui.set_user_names(strings(view.users.iter().map(|u| u.1.clone())));
+    ui.set_user_ids(strings(view.users.iter().map(|u| u.0.clone())));
+    ui.set_user_name(view.user_name.as_str().into());
+    ui.set_lines(model(view.rows.iter().map(|r| LineRow {
+        name: r.name.as_str().into(),
+        qty: r.qty.as_str().into(),
+        price: r.price.as_str().into(),
+        subtotal: r.subtotal.as_str().into(),
+    })));
+    ui.set_line_count(view.line_count.as_str().into());
+    ui.set_qty_count(view.qty_count.as_str().into());
+    ui.set_total(view.total.as_str().into());
+    ui.set_selected(view.selected.map_or(-1, |i| i as i32));
+    ui.set_notice(view.notice.as_str().into());
+    ui.set_search_query(view.search_query.as_str().into());
+    ui.set_search(products(&view.search));
+    ui.set_products(products(&view.products));
+    ui.set_saved(view.saved as i32);
+    // Screen and dialog last, so what they show is already in place.
+    ui.set_screen(screen.into());
+    ui.set_dialog(dialog.into());
+}

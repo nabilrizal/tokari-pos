@@ -1,0 +1,62 @@
+import { Theme } from "theme.slint";
+
+export component Cell inherits Text {
+    color: Theme.ink;
+    font-size: Theme.body;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Heading inherits Text {
+    color: Theme.accent;
+    font-size: Theme.large;
+    font-weight: 700;
+}
+
+export component Label inherits Text {
+    color: Theme.muted;
+    font-size: Theme.small;
+    wrap: word-wrap;
+}
+
+export component ErrorText inherits Text {
+    color: Theme.error;
+    font-size: Theme.body;
+    wrap: word-wrap;
+}
+
+export component Notice inherits Rectangle {
+    in property <string> text;
+    background: Theme.warning-ground;
+    border-radius: 6px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    VerticalLayout {
+        padding: 8px;
+        Text { text: root.text; color: Theme.ink; font-size: Theme.body; wrap: word-wrap; }
+    }
+}
+
+export component Panel inherits Rectangle {
+    background: Theme.paper;
+    border-color: Theme.line;
+    border-width: 1px;
+    border-radius: 8px;
+}
+
+export component Modal inherits Rectangle {
+    in property <length> card-width: 460px;
+    background: #17211ca0;
+    TouchArea { }
+    card := Rectangle {
+        width: root.card-width;
+        height: content.preferred-height;
+        background: Theme.paper;
+        border-radius: 10px;
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            @children
+        }
+    }
+}

@@ -1,0 +1,70 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme } from "theme.slint";
+import { Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+import { PrinterForm } from "printer_form.slint";
+
+export component SettingsScreen inherits Rectangle {
+    in property <[string]> printers;
+    in property <string> error;
+    in property <string> notice;
+    in property <string> version;
+    in-out property <string> store-name;
+    in-out property <string> address;
+    in-out property <string> terminal;
+    in-out property <int> printer-kind;
+    in-out property <string> printer-name;
+    in-out property <string> printer-host;
+    in-out property <string> printer-port;
+    in-out property <int> printer-paper;
+    callback save();
+    callback test-print();
+    callback back();
+
+    background: Theme.ground;
+
+    ScrollView {
+        content-height: max(self.visible-height, card.preferred-height + 32px);
+        card := Panel {
+            width: 600px;
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            height: form.preferred-height;
+            form := VerticalLayout {
+                padding: 24px;
+                spacing: 8px;
+                HorizontalLayout {
+                    Heading { text: @tr("Pengaturan"); horizontal-stretch: 1; }
+                    Btn { text: @tr("Esc Kembali"); clicked => { root.back(); } }
+                }
+                if root.notice != "": Notice { text: root.notice; }
+                Label { text: @tr("Nama toko"); }
+                LineEdit { text <=> root.store-name; accessible-label: @tr("Nama toko"); init => { self.focus(); } }
+                Label { text: @tr("Alamat toko"); }
+                LineEdit { text <=> root.address; accessible-label: @tr("Alamat toko"); }
+                Label { text: @tr("Kode kasir"); }
+                LineEdit { text <=> root.terminal; accessible-label: @tr("Kode kasir"); }
+                PrinterForm {
+                    printers: root.printers;
+                    kind <=> root.printer-kind;
+                    printer-name <=> root.printer-name;
+                    host <=> root.printer-host;
+                    port <=> root.printer-port;
+                    paper <=> root.printer-paper;
+                }
+                if root.error != "": ErrorText { text: root.error; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: @tr("Simpan"); primary: true; clicked => { root.save(); } }
+                    Btn { text: @tr("Cetak uji"); clicked => { root.test-print(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                Text { text: @tr("Tentang dan lisensi"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
+                Label {
+                    text: @tr("Tokari POS {}, perangkat lunak bebas berlisensi AGPL-3.0, tanpa jaminan. Antarmuka dibuat dengan Slint (GPL-3.0). Huruf pada struk PDF: JetBrains Mono (SIL Open Font License 1.1).", root.version);
+                }
+            }
+        }
+    }
+}

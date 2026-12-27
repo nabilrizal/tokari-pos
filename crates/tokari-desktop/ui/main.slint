@@ -1,94 +1,305 @@
-import { SaleScreen } from "sale.slint";
-import { PayDialog, QtyDialog, MessageDialog } from "pay.slint";
-import { LineRow } from "theme.slint";
 import { Palette } from "std-widgets.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine } from "theme.slint";
+import { SaleScreen } from "sale.slint";
+import { PayDialog, QtyDialog, ConfirmDialog } from "pay.slint";
+import { SearchDialog } from "search.slint";
+import { QuickAddDialog } from "quick_add.slint";
+import { DoneDialog } from "done.slint";
+import { SetupScreen, RecoveryScreen } from "setup.slint";
+import { LoginScreen } from "login.slint";
+import { ProductsScreen } from "products.slint";
+import { SettingsScreen } from "settings.slint";
+
+export { LineRow, ProductItem, ReceiptLine }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
     preferred-width: 1200px;
     preferred-height: 720px;
-    min-width: 900px;
-    min-height: 560px;
+    min-width: 1000px;
+    min-height: 600px;
+    background: Theme.ground;
 
+    // Filled from the application state.
+    in property <string> screen;
+    in property <string> dialog;
     in property <[LineRow]> lines;
     in property <string> line-count;
     in property <string> qty-count;
     in property <string> total;
+    in property <int> selected;
     in property <string> notice;
-    in property <string> dialog;
-    in property <string> dialog-text;
-    in property <string> dialog-error;
-    in-out property <int> selected <=> sale.selected;
+    in-out property <string> error;
+    in property <[string]> user-names;
+    in property <[string]> user-ids;
+    in property <string> user-name;
+    in property <string> recovery-code;
+    in property <string> search-query;
+    in property <[ProductItem]> search;
+    in property <[ProductItem]> products;
+    in property <int> saved;
+    in property <string> barcode;
+    in property <string> qty-item;
+    in property <string> change;
+    in property <[ReceiptLine]> preview;
+    in property <string> failure;
+    in property <[string]> printers;
+    in property <string> version;
 
-    callback scan(string);
-    callback command(string);
-    callback pay(string);
-    callback set-qty(string);
+    // Forms.
+    in-out property <string> store-name;
+    in-out property <string> address;
+    in-out property <string> terminal: "K01";
+    in-out property <string> admin-name;
+    in-out property <string> pin;
+    in-out property <string> pin-again;
+    in-out property <int> printer-kind;
+    in-out property <string> printer-name;
+    in-out property <string> printer-host;
+    in-out property <string> printer-port: "9100";
+    in-out property <int> printer-paper;
+    in-out property <string> scan-text;
+    in-out property <string> pay-amount;
+    in-out property <string> quick-name;
+    in-out property <string> quick-price;
+    in-out property <int> highlight;
+    in-out property <int> picked;
+    property <int> new-request;
+
+    property <bool> scan-focused;
+    /// A character arrived while a yes/no question was open, so it came from a
+    /// scanner or a stray key and the next Enter must not count as "yes".
+    property <bool> typed;
+
+    callback act(string, [string]);
+    callback submit-setup();
+    callback save-settings();
+    callback test-print();
+    pure callback change-for(string, string) -> string;
+
+    function confirming() -> bool {
+        return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error";
+    }
+
+    function confirm() {
+        if (self.dialog == "clear") { self.act("confirm-clear", []); }
+        else if (self.dialog == "zero") { self.act("confirm-zero", []); }
+        else { self.act("escape", []); }
+    }
 
     changed dialog => {
-        if (root.dialog == "") { sale.focus-scan(); }
+        self.typed = false;
         // These dialogs have no input field, so the window itself takes the keys.
-        if (root.dialog == "done" || root.dialog == "clear") { keys.focus(); }
+        if (self.confirming()) { keys.focus(); }
+        if (self.dialog == "") {
+            self.pay-amount = "";
+            self.quick-name = "";
+            self.quick-price = "";
+        }
+        if (self.dialog == "pay") { self.pay-amount = ""; }
+        self.highlight = 0;
     }
+
     forward-focus: keys;
     init => { Palette.color-scheme = ColorScheme.light; }
 
     function shortcut(event: KeyEvent) -> EventResult {
-        if (event.text == Key.Escape) { root.command("escape"); return accept; }
-        if (root.dialog == "done" || root.dialog == "clear") {
-            if (event.text == Key.Return) { root.command("accept"); }
+        if (self.screen != "sale" && self.screen != "products" && self.screen != "settings") {
+            return reject;
+        }
+        if (event.text == Key.Escape) { self.act("escape", []); return accept; }
+        if (self.confirming()) {
+            if (event.text != Key.Return) { self.typed = true; }
+            else if (self.typed) { self.typed = false; }
+            else { self.confirm(); }
             return accept;
         }
-        if (root.dialog != "") { return reject; }
-        if (event.text == Key.F12) { root.command("pay"); return accept; }
-        if (event.text == Key.F3) { root.command("qty"); return accept; }
-        if (event.modifiers.control && event.text == "z") { root.command("undo"); return accept; }
-        if (event.text == Key.UpArrow) { root.command("up"); return accept; }
-        if (event.text == Key.DownArrow) { root.command("down"); return accept; }
-        if (event.text == Key.Delete && sale.scan-is-empty()) { root.command("remove"); return accept; }
+        if (self.screen == "products") {
+            if (event.text == Key.UpArrow) { self.picked = max(0, self.picked - 1); return accept; }
+            if (event.text == Key.DownArrow) { self.picked = min(self.products.length - 1, self.picked + 1); return accept; }
+            return reject;
+        }
+        if (self.screen == "settings") { return reject; }
+
+        if (self.dialog == "done") {
+            if (event.text == Key.F9) { self.act("reprint", []); return accept; }
+            if (event.modifiers.control && event.text == "s") { self.act("save-pdf", []); return accept; }
+            if (event.text == Key.Return && self.scan-focused && self.scan-text == "") {
+                self.act("close-done", []);
+                return accept;
+            }
+            return reject;
+        }
+        if (self.dialog == "search") {
+            if (event.text == Key.UpArrow) { self.highlight = max(0, self.highlight - 1); return accept; }
+            if (event.text == Key.DownArrow) { self.highlight = min(self.search.length - 1, self.highlight + 1); return accept; }
+            return reject;
+        }
+        if (self.dialog != "") { return reject; }
+
+        if (event.text == Key.F2) { self.act("open-search", []); return accept; }
+        if (event.text == Key.F3) { self.act("open-qty", []); return accept; }
+        if (event.text == Key.F9) { self.act("reprint", []); return accept; }
+        if (event.text == Key.F12) { self.act("open-pay", []); return accept; }
+        if (event.modifiers.control) {
+            if (event.text == "z") { self.act("undo", []); return accept; }
+            if (event.text == "s") { self.act("save-pdf", []); return accept; }
+            if (event.text == "l") { self.act("logout", []); return accept; }
+            if (event.text == "p") { self.act("open-products", []); return accept; }
+            if (event.text == ",") { self.act("open-settings", []); return accept; }
+        }
+        if (event.text == Key.UpArrow) { self.act("select", ["" + max(0, self.selected - 1)]); return accept; }
+        if (event.text == Key.DownArrow) { self.act("select", ["" + (self.selected + 1)]); return accept; }
+        if (event.text == Key.Delete && self.scan-text == "") { self.act("remove", []); return accept; }
         return reject;
     }
 
     keys := FocusScope {
         // Shortcuts are caught before the focused text field sees them.
-        capture-key-pressed(event) => { return root.shortcut(event); }
+        capture-key-pressed(event) => {
+            if (root.screen == "products" && root.dialog == "" && event.modifiers.control && event.text == "n") {
+                root.new-request += 1;
+                return accept;
+            }
+            return root.shortcut(event);
+        }
         key-pressed(event) => { return root.shortcut(event); }
 
-        sale := SaleScreen {
-            width: 100%;
-            height: 100%;
+        if root.screen == "setup": SetupScreen {
+            printers: root.printers;
+            error: root.error;
+            store-name <=> root.store-name;
+            address <=> root.address;
+            terminal <=> root.terminal;
+            admin-name <=> root.admin-name;
+            pin <=> root.pin;
+            pin-again <=> root.pin-again;
+            printer-kind <=> root.printer-kind;
+            printer-name <=> root.printer-name;
+            printer-host <=> root.printer-host;
+            printer-port <=> root.printer-port;
+            printer-paper <=> root.printer-paper;
+            submit => {
+                if (root.pin != root.pin-again) { root.error = @tr("Kedua PIN tidak sama. Ketik ulang."); }
+                else { root.submit-setup(); }
+            }
+        }
+        if root.screen == "recovery": RecoveryScreen {
+            code: root.recovery-code;
+            noted => { root.act("recovery-noted", []); }
+        }
+        if root.screen == "login": LoginScreen {
+            user-names: root.user-names;
+            user-ids: root.user-ids;
+            error: root.error;
+            notice: root.notice;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.screen == "sale": SaleScreen {
             lines: root.lines;
             line-count: root.line-count;
             qty-count: root.qty-count;
             total: root.total;
+            selected: root.selected;
+            user-name: root.user-name;
+            notice: root.dialog == "done" ? "" : root.notice;
+            want-focus: root.dialog == "" || root.dialog == "done";
+            scan-text <=> root.scan-text;
+            focus-moved(focused) => { root.scan-focused = focused; }
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.screen == "products": ProductsScreen {
+            products: root.products;
+            error: root.dialog == "" ? root.error : "";
             notice: root.notice;
-            scan(text) => { root.scan(text); }
-            command(name) => { root.command(name); }
-            init => { self.focus-scan(); }
+            saved: root.saved;
+            new-request: root.new-request;
+            want-focus: root.dialog == "";
+            picked <=> root.picked;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.screen == "settings": SettingsScreen {
+            printers: root.printers;
+            error: root.error;
+            notice: root.notice;
+            version: root.version;
+            store-name <=> root.store-name;
+            address <=> root.address;
+            terminal <=> root.terminal;
+            printer-kind <=> root.printer-kind;
+            printer-name <=> root.printer-name;
+            printer-host <=> root.printer-host;
+            printer-port <=> root.printer-port;
+            printer-paper <=> root.printer-paper;
+            save => { root.save-settings(); }
+            test-print => { root.test-print(); }
+            back => { root.act("back", []); }
+        }
+        if root.screen == "fatal": Rectangle {
+            Text {
+                width: parent.width - 80px;
+                text: root.failure;
+                wrap: word-wrap;
+                color: Theme.ink;
+                font-size: Theme.body;
+            }
         }
 
-        if root.dialog == "pay": PayDialog {
-            total: root.total;
-            error: root.dialog-error;
-            pay(text) => { root.pay(text); }
-            cancel => { root.command("escape"); }
+        if root.dialog == "search": SearchDialog {
+            query: root.search-query;
+            results: root.search;
+            highlight <=> root.highlight;
+            edited(text) => { root.act("search", [text]); }
+            pick(index) => { root.act("pick", ["" + index]); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "quick": QuickAddDialog {
+            barcode: root.barcode;
+            error: root.error;
+            name <=> root.quick-name;
+            price <=> root.quick-price;
+            save => { root.act("quick-add", [root.quick-name, root.quick-price]); }
+            cancel => { root.act("escape", []); }
         }
         if root.dialog == "qty": QtyDialog {
-            item: root.dialog-text;
-            error: root.dialog-error;
-            apply(text) => { root.set-qty(text); }
-            cancel => { root.command("escape"); }
+            item: root.qty-item;
+            error: root.error;
+            apply(text) => { root.act("qty-set", [text]); }
+            cancel => { root.act("escape", []); }
         }
-        if root.dialog == "done": MessageDialog {
-            title: @tr("Kembalian");
-            big: "Rp " + root.dialog-text;
-            accept-label: @tr("Enter Nota baru");
-            accept => { root.command("accept"); }
+        if root.dialog == "pay": PayDialog {
+            total: root.total;
+            error: root.error;
+            amount <=> root.pay-amount;
+            change: root.change-for(root.total, root.pay-amount);
+            pay => { root.act("pay", [root.pay-amount]); }
+            cancel => { root.act("escape", []); }
         }
-        if root.dialog == "clear": MessageDialog {
-            title: @tr("Kosongkan nota ini? Enter untuk ya, Esc untuk batal.");
+        if root.dialog == "done": DoneDialog {
+            change: root.change;
+            notice: root.notice;
+            preview: root.preview;
+            reprint => { root.act("reprint", []); }
+            save-pdf => { root.act("save-pdf", []); }
+            close => { root.act("close-done", []); }
+        }
+        if root.dialog == "clear": ConfirmDialog {
+            title: @tr("Kosongkan nota ini?");
             accept-label: @tr("Enter Kosongkan");
-            accept => { root.command("accept"); }
+            accept => { root.confirm(); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "zero": ConfirmDialog {
+            title: @tr("Harga barang ini 0. Tetap simpan?");
+            accept-label: @tr("Enter Simpan");
+            accept => { root.confirm(); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "error": ConfirmDialog {
+            title: root.error;
+            accept-label: @tr("Enter Tutup");
+            accept => { root.confirm(); }
+            cancel => { root.act("escape", []); }
         }
     }
 }

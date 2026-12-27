@@ -19,6 +19,20 @@ pub enum PrinterConfig {
     },
 }
 
+impl PrinterConfig {
+    pub(crate) fn validated(&self) -> Result<(), CoreError> {
+        match self {
+            PrinterConfig::Windows { name, .. } if name.trim().is_empty() => {
+                Err(CoreError::InvalidInput("Pilih printer Windows."))
+            }
+            PrinterConfig::Lan { host, port, .. } if host.trim().is_empty() || *port == 0 => Err(
+                CoreError::InvalidInput("Isi alamat dan port printer, port biasanya 9100."),
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoreProfile {
     pub name: String,
@@ -69,6 +83,7 @@ impl Core {
         printer: PrinterConfig,
     ) -> Result<(), CoreError> {
         let store = store.validated()?;
+        printer.validated()?;
         let (store, printer) = (to_json(&store)?, to_json(&printer)?);
         let now = self.clock.now();
         self.db.write(|c| {

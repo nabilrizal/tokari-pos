@@ -74,6 +74,7 @@ impl Core {
             return Err(CoreError::InvalidInput("Toko sudah diatur."));
         }
         let store = input.store.validated()?;
+        input.printer.validated()?;
         let name = input.admin_name.trim().to_string();
         if name.is_empty() || name.chars().count() > 50 {
             return Err(CoreError::InvalidInput(

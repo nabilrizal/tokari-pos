@@ -1,0 +1,71 @@
+import { LineEdit, ComboBox } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme } from "theme.slint";
+import { Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+
+export component LoginScreen inherits Rectangle {
+    in property <[string]> user-names;
+    in property <[string]> user-ids;
+    in property <string> error;
+    in property <string> notice;
+    property <int> user;
+    property <bool> forgot;
+    callback act(string, [string]);
+
+    background: Theme.ground;
+
+    Panel {
+        width: 440px;
+        height: content.preferred-height;
+        content := VerticalLayout {
+            padding: 24px;
+            spacing: 10px;
+            Heading { text: "Tokari POS"; }
+            if root.notice != "": Notice { text: root.notice; }
+            Label { text: @tr("Pengguna"); }
+            ComboBox { model: root.user-names; current-index <=> root.user; }
+
+            if !root.forgot: VerticalLayout {
+                spacing: 10px;
+                Label { text: @tr("PIN"); }
+                pin := LineEdit {
+                    input-type: password;
+                    font-size: Theme.large;
+                    accessible-label: @tr("PIN");
+                    accepted(text) => {
+                        root.act("login", [root.user-ids[root.user], text]);
+                        self.text = "";
+                    }
+                    init => { self.focus(); }
+                }
+                Btn {
+                    text: @tr("Enter Masuk");
+                    primary: true;
+                    clicked => {
+                        root.act("login", [root.user-ids[root.user], pin.text]);
+                        pin.text = "";
+                    }
+                }
+            }
+
+            if root.forgot: VerticalLayout {
+                spacing: 10px;
+                Label { text: @tr("Kode pemulihan"); }
+                code := LineEdit { accessible-label: @tr("Kode pemulihan"); init => { self.focus(); } }
+                Label { text: @tr("PIN baru, 6 angka"); }
+                new-pin := LineEdit {
+                    input-type: password;
+                    accessible-label: @tr("PIN baru");
+                    accepted => { root.act("reset-pin", [root.user-ids[root.user], code.text, self.text]); }
+                }
+                Btn { text: @tr("Ganti PIN"); primary: true; clicked => { root.act("reset-pin", [root.user-ids[root.user], code.text, new-pin.text]); } }
+            }
+
+            if root.error != "": ErrorText { text: root.error; }
+            Btn { text: root.forgot ? @tr("Kembali ke PIN") : @tr("Lupa PIN?"); clicked => { root.forgot = !root.forgot; } }
+        }
+    }
+
+    // A changed PIN brings the PIN field back.
+    changed notice => { if (self.notice != "") { self.forgot = false; } }
+}

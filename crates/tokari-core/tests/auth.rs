@@ -156,3 +156,35 @@ fn pin_reset_and_settings_change_are_audited() {
     assert!(actions.contains(&"auth.pin_reset".to_string()));
     assert!(actions.contains(&"settings.changed".to_string()));
 }
+
+#[test]
+fn incomplete_printer_settings_are_rejected() {
+    let (mut core, _, user, _) = ready();
+    let s = core.login(&user, "123456").unwrap();
+    let store = core.store().unwrap();
+    let paper = tokari_print::Paper::Mm58;
+    for printer in [
+        PrinterConfig::Windows {
+            name: " ".into(),
+            paper,
+        },
+        PrinterConfig::Lan {
+            host: "".into(),
+            port: 9100,
+            paper,
+        },
+        PrinterConfig::Lan {
+            host: "192.168.1.20".into(),
+            port: 0,
+            paper,
+        },
+    ] {
+        assert!(
+            matches!(
+                core.save_settings(&s, store.clone(), printer.clone()),
+                Err(CoreError::InvalidInput(_))
+            ),
+            "{printer:?}"
+        );
+    }
+}

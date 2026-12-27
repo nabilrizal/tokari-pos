@@ -1,0 +1,47 @@
+import { LineEdit, ComboBox } from "std-widgets.slint";
+import { Label } from "widgets.slint";
+
+export component PrinterForm inherits VerticalLayout {
+    in property <[string]> printers;
+    in-out property <int> kind;
+    in-out property <string> printer-name;
+    in-out property <string> host;
+    in-out property <string> port;
+    in-out property <int> paper;
+    spacing: 8px;
+
+    Label { text: @tr("Printer struk"); }
+    ComboBox {
+        model: [@tr("Tanpa printer"), @tr("Printer Windows (USB)"), @tr("Printer jaringan (LAN)")];
+        current-index <=> root.kind;
+    }
+    if root.kind == 1: ComboBox {
+        model: root.printers;
+        selected(value) => { root.printer-name = value; }
+        // Shows the saved printer, or takes the first one so that what is on
+        // screen is what gets saved.
+        init => {
+            if (root.printer-name != "") { self.current-value = root.printer-name; }
+            else if (root.printers.length > 0) { root.printer-name = root.printers[0]; }
+        }
+    }
+    if root.kind == 2: HorizontalLayout {
+        spacing: 8px;
+        LineEdit {
+            text <=> root.host;
+            placeholder-text: @tr("Alamat, contoh 192.168.1.50");
+            accessible-label: @tr("Alamat printer");
+            horizontal-stretch: 1;
+        }
+        LineEdit {
+            text <=> root.port;
+            placeholder-text: @tr("Port");
+            accessible-label: @tr("Port printer");
+            width: 110px;
+        }
+    }
+    if root.kind != 0: ComboBox {
+        model: [@tr("Kertas 58 mm"), @tr("Kertas 80 mm")];
+        current-index <=> root.paper;
+    }
+}

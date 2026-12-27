@@ -1,0 +1,38 @@
+import { LineEdit } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme } from "theme.slint";
+import { Modal, Label, ErrorText } from "widgets.slint";
+
+export component QuickAddDialog inherits Modal {
+    in property <string> barcode;
+    in property <string> error;
+    in-out property <string> name;
+    in-out property <string> price;
+    callback save();
+    callback cancel();
+
+    Text { text: @tr("Barang belum terdaftar"); font-size: Theme.large; color: Theme.ink; }
+    Label { text: @tr("Barcode {}", root.barcode); }
+    LineEdit {
+        text <=> root.name;
+        placeholder-text: @tr("Nama barang");
+        font-size: Theme.body;
+        accessible-label: @tr("Nama barang");
+        accepted => { price-field.focus(); }
+        init => { self.focus(); }
+    }
+    price-field := LineEdit {
+        text <=> root.price;
+        placeholder-text: @tr("Harga jual, contoh 3500");
+        font-size: Theme.body;
+        accessible-label: @tr("Harga jual");
+        accepted => { root.save(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan dan tambah"); primary: true; clicked => { root.save(); } }
+    }
+}

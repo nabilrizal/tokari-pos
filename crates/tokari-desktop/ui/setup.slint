@@ -1,0 +1,99 @@
+import { LineEdit, ScrollView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme } from "theme.slint";
+import { Heading, Label, ErrorText, Panel } from "widgets.slint";
+import { PrinterForm } from "printer_form.slint";
+
+export component SetupScreen inherits Rectangle {
+    in property <[string]> printers;
+    in property <string> error;
+    in-out property <string> store-name;
+    in-out property <string> address;
+    in-out property <string> terminal;
+    in-out property <string> admin-name;
+    in-out property <string> pin;
+    in-out property <string> pin-again;
+    in-out property <int> printer-kind;
+    in-out property <string> printer-name;
+    in-out property <string> printer-host;
+    in-out property <string> printer-port;
+    in-out property <int> printer-paper;
+    callback submit();
+
+    background: Theme.ground;
+
+    ScrollView {
+        content-height: max(self.visible-height, card.preferred-height + 32px);
+        card := Panel {
+            width: 940px;
+            x: (parent.width - self.width) / 2;
+            y: 16px;
+            height: form.preferred-height;
+            form := VerticalLayout {
+                padding: 24px;
+                spacing: 12px;
+                Heading { text: @tr("Pengaturan awal"); }
+                HorizontalLayout {
+                    spacing: 24px;
+                    VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        width: 434px;
+                        Label { text: @tr("Nama toko"); }
+                        LineEdit { text <=> root.store-name; accessible-label: @tr("Nama toko"); init => { self.focus(); } }
+                        Label { text: @tr("Alamat toko"); }
+                        LineEdit { text <=> root.address; accessible-label: @tr("Alamat toko"); }
+                        Label { text: @tr("Kode kasir, awalan nomor struk"); }
+                        LineEdit { text <=> root.terminal; accessible-label: @tr("Kode kasir"); }
+                        PrinterForm {
+                            printers: root.printers;
+                            kind <=> root.printer-kind;
+                            printer-name <=> root.printer-name;
+                            host <=> root.printer-host;
+                            port <=> root.printer-port;
+                            paper <=> root.printer-paper;
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        width: 434px;
+                        Label { text: @tr("Nama Anda"); }
+                        LineEdit { text <=> root.admin-name; accessible-label: @tr("Nama Anda"); }
+                        Label { text: @tr("PIN 6 angka"); }
+                        LineEdit { text <=> root.pin; input-type: password; accessible-label: @tr("PIN"); }
+                        Label { text: @tr("Ulangi PIN"); }
+                        LineEdit { text <=> root.pin-again; input-type: password; accessible-label: @tr("Ulangi PIN"); accepted => { root.submit(); } }
+                    }
+                }
+                if root.error != "": ErrorText { text: root.error; }
+                Btn { text: @tr("Simpan dan lanjut"); primary: true; clicked => { root.submit(); } }
+            }
+        }
+    }
+}
+
+export component RecoveryScreen inherits Rectangle {
+    in property <string> code;
+    callback noted();
+
+    background: Theme.ground;
+
+    Panel {
+        width: 620px;
+        height: content.preferred-height;
+        content := VerticalLayout {
+            padding: 28px;
+            spacing: 16px;
+            Heading { text: @tr("Catat kode pemulihan ini"); }
+            Text {
+                text: @tr("Kode ini satu-satunya cara mengganti PIN bila lupa. Tulis di kertas dan simpan di tempat aman. Kode tidak ditampilkan lagi.");
+                wrap: word-wrap;
+                color: Theme.ink;
+                font-size: Theme.body;
+            }
+            Text { text: root.code; font-family: "Consolas"; font-size: 34px; font-weight: 700; color: Theme.ink; horizontal-alignment: center; }
+            Btn { text: @tr("Sudah saya catat"); primary: true; clicked => { root.noted(); } init => { self.focus(); } }
+        }
+    }
+}

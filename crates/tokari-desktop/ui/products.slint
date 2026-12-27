@@ -1,0 +1,124 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, ProductItem } from "theme.slint";
+import { Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+
+export component ProductsScreen inherits Rectangle {
+    in property <[ProductItem]> products;
+    in property <string> error;
+    in property <string> notice;
+    in property <int> saved;
+    in property <bool> want-focus;
+    in property <int> new-request;
+    in-out property <int> picked;
+    property <string> id;
+    property <bool> confirm-archive;
+    callback act(string, [string]);
+
+    public function new-product() {
+        self.id = "";
+        self.confirm-archive = false;
+        name.text = "";
+        price.text = "";
+        barcode.text = "";
+        name.focus();
+    }
+
+    function load(index: int) {
+        if (index >= 0 && index < self.products.length) {
+            self.picked = index;
+            self.id = self.products[index].id;
+            self.confirm-archive = false;
+            name.text = self.products[index].name;
+            price.text = self.products[index].price;
+            barcode.text = self.products[index].barcode;
+            name.focus();
+        }
+    }
+
+    function save() { self.act("save-product", [self.id, name.text, price.text, barcode.text]); }
+
+    changed saved => {
+        self.new-product();
+        search.focus();
+    }
+    changed new-request => { self.new-product(); }
+    changed want-focus => { if (self.want-focus) { name.focus(); } }
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 12px;
+            Heading { text: @tr("Produk"); horizontal-stretch: 1; }
+            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+        }
+        if root.notice != "": Notice { text: root.notice; }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 8px;
+                horizontal-stretch: 1;
+                search := LineEdit {
+                    placeholder-text: @tr("Cari nama atau barcode, panah lalu Enter untuk mengubah");
+                    accessible-label: @tr("Cari produk");
+                    edited(text) => { root.picked = 0; root.act("search", [text]); }
+                    accepted => { root.load(root.picked); }
+                    init => { self.focus(); }
+                }
+                Panel {
+                    vertical-stretch: 1;
+                    ListView {
+                        for item[index] in root.products: Rectangle {
+                            height: 40px;
+                            background: index == root.picked ? Theme.selected : transparent;
+                            TouchArea { clicked => { root.load(index); } }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                                Cell { text: item.barcode; width: 180px; color: Theme.muted; }
+                                Cell { text: item.price; width: 120px; horizontal-alignment: right; }
+                            }
+                        }
+                    }
+                    if root.products.length == 0: Text { text: @tr("Belum ada produk."); color: Theme.muted; }
+                }
+                Label { text: @tr("Daftar menampilkan paling banyak 50 produk. Ketik untuk mencari yang lain."); }
+            }
+            Panel {
+                width: 380px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    alignment: start;
+                    Text { text: root.id == "" ? @tr("Produk baru") : @tr("Ubah produk"); font-size: Theme.body; color: Theme.ink; font-weight: 700; }
+                    Label { text: @tr("Nama"); }
+                    name := LineEdit { accessible-label: @tr("Nama"); accepted => { price.focus(); } }
+                    Label { text: @tr("Harga jual"); }
+                    price := LineEdit { accessible-label: @tr("Harga jual"); accepted => { barcode.focus(); } }
+                    Label { text: @tr("Barcode, boleh kosong"); }
+                    barcode := LineEdit { accessible-label: @tr("Barcode"); accepted => { root.save(); } }
+                    if root.error != "": ErrorText { text: root.error; }
+                    Btn { text: @tr("Simpan"); primary: true; clicked => { root.save(); } }
+                    Btn { text: @tr("Ctrl+N Produk baru"); clicked => { root.new-product(); } }
+                    if root.id != "": Btn {
+                        text: root.confirm-archive ? @tr("Tekan lagi untuk mengarsipkan") : @tr("Arsipkan");
+                        clicked => {
+                            if (root.confirm-archive) {
+                                root.act("archive", [root.id]);
+                                root.new-product();
+                            } else {
+                                root.confirm-archive = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

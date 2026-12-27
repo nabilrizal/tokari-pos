@@ -1,165 +1,145 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-//! Sale screen prototype with sample products held in memory. Nothing is saved.
+//! Tokari POS for Windows.
 
-use std::cell::RefCell;
-use std::rc::Rc;
+mod worker;
 
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use tokari_domain::*;
+use std::sync::mpsc::{Sender, channel};
+
+use slint::ComponentHandle;
+use tokari_core::{Core, SetupInput, StoreProfile, SystemClock};
+use tokari_data::{DataError, Db};
+use tokari_desktop::app::{App, Intent, parse_amount};
+use tokari_desktop::{platform, ui_intent};
+use tokari_domain::{Money, format_rupiah};
+use worker::Msg;
 
 slint::include_modules!();
 
-const SAMPLES: [(&str, &str, i64); 5] = [
-    ("0089686010947", "Indomie Goreng 85g", 3_500),
-    ("8886008101053", "Aqua 600ml", 4_000),
-    ("8999999036638", "Sabun Lifebuoy Merah 110g", 4_500),
-    ("8992761002015", "Teh Botol Sosro 450ml", 6_000),
-    ("GULA-1KG", "Gula Pasir 1kg", 17_500),
-];
-
-fn sample(input: &str) -> Option<SellableUnit> {
-    let code = normalize_barcode(input)?;
-    let wanted = code.to_lowercase();
-    SAMPLES
-        .iter()
-        .find(|(barcode, _, _)| *barcode == code)
-        .or_else(|| {
-            SAMPLES
-                .iter()
-                .find(|(_, name, _)| name.to_lowercase().contains(&wanted))
-        })
-        .map(|(barcode, name, price)| SellableUnit {
-            unit_id: barcode.to_string(),
-            name: name.to_string(),
-            unit_name: "pcs".into(),
-            factor_milli: 1000,
-            price: Money(*price),
-        })
-}
-
-fn render(ui: &MainWindow, cart: &Cart) {
-    let rows: Vec<LineRow> = cart
-        .lines()
-        .iter()
-        .map(|line| LineRow {
-            name: line.unit.name.as_str().into(),
-            qty: (line.qty.0 / 1000).to_string().into(),
-            price: format_rupiah(line.unit.price).into(),
-            subtotal: line_subtotal(line.unit.price, line.qty)
-                .map(format_rupiah)
-                .unwrap_or_default()
-                .into(),
-        })
-        .collect();
-    let last = rows.len() as i32 - 1;
-    ui.set_selected(ui.get_selected().clamp(last.min(0), last));
-    ui.set_lines(ModelRc::new(VecModel::from(rows)));
-    ui.set_line_count(cart.lines().len().to_string().into());
-    ui.set_qty_count(cart.qty_units().to_string().into());
-    ui.set_total(cart.total().map(format_rupiah).unwrap_or_default().into());
-}
-
-fn open(ui: &MainWindow, dialog: &str, text: SharedString) {
-    ui.set_dialog_error("".into());
-    ui.set_dialog_text(text);
-    ui.set_dialog(dialog.into());
-}
-
-fn command(ui: &MainWindow, cart: &mut Cart, name: &str) {
-    let selected = usize::try_from(ui.get_selected()).ok();
-    let dialog = ui.get_dialog();
-    ui.set_notice("".into());
-    match name {
-        "pay" if !cart.lines().is_empty() => open(ui, "pay", "".into()),
-        "qty" => {
-            if let Some(line) = selected.and_then(|i| cart.lines().get(i)) {
-                open(ui, "qty", line.unit.name.as_str().into());
-            }
-        }
-        "undo" => cart.undo_last_add(),
-        "remove" => {
-            selected.and_then(|i| cart.remove(i));
-        }
-        "up" => ui.set_selected((ui.get_selected() - 1).max(0)),
-        "down" => ui.set_selected(ui.get_selected() + 1),
-        "escape" if !dialog.is_empty() => open(ui, "", "".into()),
-        "escape" if !cart.lines().is_empty() => open(ui, "clear", "".into()),
-        "accept" => {
-            if dialog == "clear" {
-                cart.clear();
-            }
-            open(ui, "", "".into());
-        }
-        _ => {}
-    }
-    render(ui, cart);
-}
-
-fn pay(ui: &MainWindow, cart: &mut Cart, input: &str) {
-    let total = cart.total().unwrap_or_default();
-    let text = input.trim().replace('.', "");
-    let tendered = if text.is_empty() {
-        Ok(total.0)
-    } else {
-        text.parse::<i64>()
+/// Change shown while the cashier types the amount.
+fn change_for(total: &str, amount: &str) -> String {
+    let (Some(total), Some(paid)) = (parse_amount(total), parse_amount(amount)) else {
+        return String::new();
     };
-    let Ok(tendered) = tendered else {
-        ui.set_dialog_error("Isi uang dengan angka saja, contoh 50000.".into());
-        return;
-    };
-    match check_cash(total, Money(tendered)) {
-        Ok(change) => {
-            cart.clear();
-            open(ui, "done", format_rupiah(change).into());
-            render(ui, cart);
-        }
-        Err(DomainError::NotEnoughCash) => {
-            ui.set_dialog_error("Uang kurang dari total.".into());
-        }
-        Err(_) => ui.set_dialog_error("Nominal terlalu besar. Ketik ulang.".into()),
+    match paid.checked_sub(total) {
+        Some(change) if change >= 0 => format!("Kembali Rp {}", format_rupiah(Money(change))),
+        _ => String::new(),
     }
+}
+
+fn printer_of(ui: &MainWindow) -> tokari_core::PrinterConfig {
+    ui_intent::printer_config(
+        ui.get_printer_kind(),
+        &ui.get_printer_name(),
+        &ui.get_printer_host(),
+        &ui.get_printer_port(),
+        ui.get_printer_paper(),
+    )
+}
+
+fn store_of(ui: &MainWindow) -> StoreProfile {
+    StoreProfile {
+        name: ui.get_store_name().into(),
+        address: ui.get_address().into(),
+        terminal: ui.get_terminal().into(),
+    }
+}
+
+fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
+    // The receiver is gone only while the program is closing.
+    let send = |tx: &Sender<Msg>, intent| drop(tx.send(Msg::Intent(intent)));
+
+    let sender = tx.clone();
+    ui.on_act(move |name, args| {
+        use slint::Model;
+        let args: Vec<String> = args.iter().map(String::from).collect();
+        if let Some(intent) = ui_intent::parse(&name, &args) {
+            send(&sender, intent);
+        }
+    });
+
+    let (sender, weak) = (tx.clone(), ui.as_weak());
+    ui.on_submit_setup(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let input = SetupInput {
+            store: store_of(&ui),
+            admin_name: ui.get_admin_name().into(),
+            pin: ui.get_pin().into(),
+            printer: printer_of(&ui),
+        };
+        send(&sender, Intent::Setup(input));
+    });
+
+    let (sender, weak) = (tx.clone(), ui.as_weak());
+    ui.on_save_settings(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        send(
+            &sender,
+            Intent::SaveSettings(store_of(&ui), printer_of(&ui)),
+        );
+    });
+
+    let (sender, weak) = (tx.clone(), ui.as_weak());
+    ui.on_test_print(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        send(&sender, Intent::TestPrint(printer_of(&ui)));
+    });
+
+    ui.on_change_for(|total, amount| change_for(&total, &amount).into());
+}
+
+fn open_app() -> Result<App, String> {
+    let dir = platform::data_dir();
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Folder data tidak bisa dibuat: {}\n\n{e}", dir.display()))?;
+    platform::install_panic_logger(&dir);
+    let path = dir.join("tokari.db");
+    let failed = |reason: String| {
+        format!(
+            "Tokari tidak bisa membuka data toko.\n\n{reason}\n\nLokasi file: {}\n\n\
+             Jangan hapus file ini. Salin dulu sebelum mencoba memperbaikinya.",
+            path.display()
+        )
+    };
+    let db = Db::open(&path).map_err(|e| {
+        failed(match e {
+            DataError::NewerSchema(_) => {
+                "Data dibuat oleh versi Tokari yang lebih baru. Pasang versi terbaru.".into()
+            }
+            DataError::Corrupt => "File data rusak.".into(),
+            DataError::DiskFull => "Penyimpanan penuh.".into(),
+            other => format!("{other:?}"),
+        })
+    })?;
+    let core = Core::new(db, Box::new(SystemClock));
+    App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}")))
+}
+
+fn show_failure(ui: &MainWindow, text: &str) -> Result<(), slint::PlatformError> {
+    ui.set_failure(text.into());
+    ui.set_screen("fatal".into());
+    ui.run()
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
-    let cart = Rc::new(RefCell::new(Cart::default()));
-    render(&ui, &cart.borrow());
+    ui.set_version(env!("CARGO_PKG_VERSION").into());
+    let Some(_instance) = platform::single_instance("Local\\TokariPOS") else {
+        return show_failure(&ui, "Tokari sudah berjalan. Buka jendela yang sudah ada.");
+    };
+    let app = match open_app() {
+        Ok(app) => app,
+        Err(text) => return show_failure(&ui, &text),
+    };
 
-    let (weak, state) = (ui.as_weak(), cart.clone());
-    ui.on_scan(move |text| {
-        let ui = weak.unwrap();
-        let mut cart = state.borrow_mut();
-        ui.set_notice("".into());
-        match sample(&text) {
-            Some(unit) => match cart.add(unit) {
-                Ok(index) => ui.set_selected(index as i32),
-                Err(_) => ui.set_notice("Jumlah barang sudah mencapai 9999.".into()),
-            },
-            None if text.trim().is_empty() => {}
-            None => ui.set_notice(format!("Barang tidak dikenal: {text}").into()),
-        }
-        render(&ui, &cart);
-    });
+    let (tx, rx) = channel();
+    connect(&ui, &tx);
+    let printers = worker::printers();
+    worker::apply(&ui, worker::frame(&app, &printers));
+    let worker = worker::spawn(app, printers, tx.clone(), rx, ui.as_weak());
 
-    let (weak, state) = (ui.as_weak(), cart.clone());
-    ui.on_command(move |name| command(&weak.unwrap(), &mut state.borrow_mut(), &name));
-
-    let (weak, state) = (ui.as_weak(), cart.clone());
-    ui.on_pay(move |text| pay(&weak.unwrap(), &mut state.borrow_mut(), &text));
-
-    let (weak, state) = (ui.as_weak(), cart.clone());
-    ui.on_set_qty(move |text| {
-        let ui = weak.unwrap();
-        let mut cart = state.borrow_mut();
-        let index = usize::try_from(ui.get_selected()).unwrap_or(usize::MAX);
-        match text.trim().parse::<u32>() {
-            Ok(units) if cart.set_qty(index, units).is_ok() => {
-                open(&ui, "", "".into());
-                render(&ui, &cart);
-            }
-            _ => ui.set_dialog_error("Isi angka 1 sampai 9999.".into()),
-        }
-    });
-
-    ui.run()
+    let result = ui.run();
+    // Let a sale that is being saved finish before the process ends.
+    let _ = tx.send(Msg::Quit);
+    let _ = worker.join();
+    result
 }
