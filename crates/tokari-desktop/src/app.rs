@@ -1,0 +1,702 @@
+//! What the screens show and what happens on each action. No Slint types here,
+//! so every rule of the cashier flow can be tested without a window.
+
+use std::path::PathBuf;
+
+use tokari_core::{
+    Core, CoreError, PrintJob, PrinterConfig, Scan, Session, SetupInput, StoreProfile,
+};
+use tokari_data::DataError;
+use tokari_data::products::ProductRow;
+use tokari_domain::*;
+use tokari_print::Line;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Screen {
+    #[default]
+    Setup,
+    Recovery {
+        code: String,
+    },
+    Login,
+    Sale,
+    Products,
+    Settings,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Dialog {
+    #[default]
+    None,
+    Search,
+    QuickAdd {
+        barcode: String,
+    },
+    Qty,
+    Pay,
+    Done {
+        sale_id: String,
+        change: Money,
+        preview: Vec<Line>,
+    },
+    ConfirmClear,
+    ConfirmZeroPrice,
+    Error {
+        message: String,
+    },
+}
+
+pub enum Intent {
+    Setup(SetupInput),
+    RecoveryNoted,
+    Login {
+        user_id: String,
+        pin: String,
+    },
+    ResetPin {
+        user_id: String,
+        recovery: String,
+        new_pin: String,
+    },
+    Logout,
+    Scan(String),
+    OpenSearch,
+    Search(String),
+    Pick(usize),
+    SelectLine(usize),
+    OpenQty,
+    SetQty(u32),
+    RemoveSelected,
+    Undo,
+    Escape,
+    ConfirmClear,
+    QuickAdd {
+        name: String,
+        price: String,
+    },
+    ConfirmZeroPrice,
+    OpenPay,
+    Pay(String),
+    Reprint,
+    SavePdf,
+    CloseDone,
+    OpenProducts,
+    SaveProduct {
+        id: Option<String>,
+        name: String,
+        price: String,
+        barcode: String,
+    },
+    ArchiveProduct(String),
+    OpenSettings,
+    SaveSettings(StoreProfile, PrinterConfig),
+    TestPrint(PrinterConfig),
+    Back,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeepKind {
+    Ok,
+    Error,
+}
+
+#[derive(Debug)]
+pub enum Effect {
+    Print(PrintJob),
+    Beep(BeepKind),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineView {
+    pub name: String,
+    pub qty: String,
+    pub price: String,
+    pub subtotal: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductView {
+    pub id: String,
+    pub name: String,
+    pub price: String,
+    pub barcode: String,
+}
+
+/// Everything a screen needs, already formatted.
+#[derive(Debug, Clone, Default)]
+pub struct ViewState {
+    pub screen: Screen,
+    pub dialog: Dialog,
+    pub rows: Vec<LineView>,
+    pub line_count: String,
+    pub qty_count: String,
+    pub total: String,
+    pub selected: Option<usize>,
+    pub notice: String,
+    /// What was wrong with the last input, shown next to it.
+    pub error: String,
+    pub search_query: String,
+    pub search: Vec<ProductView>,
+    pub products: Vec<ProductView>,
+    /// Counts saved products, so a form knows when to empty itself.
+    pub saved: u32,
+    pub users: Vec<(String, String)>,
+    pub user_name: String,
+    pub store: Option<StoreProfile>,
+    pub printer: PrinterConfig,
+}
+
+/// A product waiting for the cashier to confirm a price of zero.
+struct Unconfirmed {
+    id: Option<String>,
+    name: String,
+    barcode: String,
+    /// The quick add dialog it came from, `None` for the products screen.
+    quick_add: Option<String>,
+}
+
+pub struct App {
+    core: Core,
+    pdf_dir: PathBuf,
+    session: Option<Session>,
+    cart: Cart,
+    screen: Screen,
+    dialog: Dialog,
+    selected: usize,
+    notice: String,
+    error: String,
+    search_query: String,
+    search: Vec<ProductRow>,
+    product_query: String,
+    products: Vec<ProductRow>,
+    unconfirmed: Option<Unconfirmed>,
+    saved: u32,
+}
+
+/// Rupiah typed by a person: digits, optionally grouped with dots.
+pub fn parse_amount(text: &str) -> Option<i64> {
+    let text = text.trim();
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let mut groups = text.split('.');
+    let first = groups.next()?;
+    let rest: Vec<&str> = groups.collect();
+    let grouped_right =
+        rest.is_empty() || first.len() <= 3 && rest.iter().all(|g| g.len() == 3 && digits(g));
+    if !digits(first) || !grouped_right {
+        return None;
+    }
+    text.replace('.', "").parse().ok()
+}
+
+fn message(error: &CoreError) -> String {
+    match error {
+        CoreError::InvalidPin => "PIN harus 6 angka.".into(),
+        CoreError::InvalidInput(text) => (*text).into(),
+        CoreError::WrongPin => "PIN salah. Coba lagi.".into(),
+        CoreError::Locked { seconds } => {
+            format!("Terlalu banyak percobaan. Tunggu {seconds} detik.")
+        }
+        CoreError::WrongRecoveryCode => {
+            "Kode pemulihan salah. Periksa kembali catatan Anda.".into()
+        }
+        CoreError::File(cause) => format!("File tidak bisa ditulis: {cause}"),
+        CoreError::Domain(e) => domain_message(e).into(),
+        CoreError::Data(DataError::Invalid(e)) => domain_message(e).into(),
+        CoreError::Data(DataError::DuplicateBarcode) => "Barcode sudah dipakai barang lain.".into(),
+        CoreError::Data(DataError::DiskFull) => {
+            "Penyimpanan penuh. Kosongkan ruang disk lalu coba lagi.".into()
+        }
+        CoreError::Data(_) => "Data tidak bisa disimpan. Coba lagi.".into(),
+    }
+}
+
+fn domain_message(error: &DomainError) -> &'static str {
+    match error {
+        DomainError::NotEnoughCash => "Uang kurang dari total.",
+        DomainError::TooMuchCash => "Nominal terlalu besar. Ketik ulang.",
+        DomainError::PriceOutOfRange => "Harga harus 0 sampai 1.000.000.000.",
+        DomainError::QtyOutOfRange => "Jumlah harus 1 sampai 9999.",
+        DomainError::NoSuchLine => "Pilih barang di nota dulu.",
+        DomainError::Overflow => "Angka terlalu besar.",
+    }
+}
+
+fn product_view(row: &ProductRow) -> ProductView {
+    ProductView {
+        id: row.product_id.clone(),
+        name: row.name.clone(),
+        price: format_rupiah(row.price),
+        barcode: row.barcode.clone().unwrap_or_default(),
+    }
+}
+
+impl App {
+    pub fn new(mut core: Core, pdf_dir: PathBuf) -> Result<App, CoreError> {
+        let screen = if core.needs_setup()? {
+            Screen::Setup
+        } else {
+            Screen::Login
+        };
+        core.fail_pending_print_jobs()?;
+        Ok(App {
+            core,
+            pdf_dir,
+            session: None,
+            cart: Cart::default(),
+            screen,
+            dialog: Dialog::None,
+            selected: 0,
+            notice: String::new(),
+            error: String::new(),
+            search_query: String::new(),
+            search: Vec::new(),
+            product_query: String::new(),
+            products: Vec::new(),
+            unconfirmed: None,
+            saved: 0,
+        })
+    }
+
+    /// Applies one action. Actions that do not fit the current screen and
+    /// dialog are ignored, so a stray key or scan cannot do harm.
+    pub fn handle(&mut self, intent: Intent) -> Vec<Effect> {
+        self.notice.clear();
+        self.error.clear();
+        match self.apply(intent) {
+            Ok(effects) => effects,
+            Err(e) => {
+                self.error = message(&e);
+                vec![Effect::Beep(BeepKind::Error)]
+            }
+        }
+    }
+
+    pub fn print_finished(&mut self, job_id: &str, result: Result<(), String>) {
+        self.notice = match (&result, job_id.is_empty()) {
+            (Ok(()), true) => "Tes cetak terkirim.".into(),
+            (Ok(()), false) => String::new(),
+            (Err(e), true) => format!("Tes cetak gagal: {e}"),
+            (Err(e), false) => format!(
+                "Struk tidak tercetak: {e}. Transaksi tersimpan. Tekan F9 untuk cetak ulang."
+            ),
+        };
+        if let Err(e) = self.core.finish_print(job_id, result) {
+            self.notice = message(&e);
+        }
+    }
+
+    pub fn view(&self) -> ViewState {
+        let rows: Vec<LineView> = self
+            .cart
+            .lines()
+            .iter()
+            .map(|line| LineView {
+                name: line.unit.name.clone(),
+                qty: (line.qty.0 / 1000).to_string(),
+                price: format_rupiah(line.unit.price),
+                subtotal: line_subtotal(line.unit.price, line.qty)
+                    .map(format_rupiah)
+                    .unwrap_or_default(),
+            })
+            .collect();
+        ViewState {
+            screen: self.screen.clone(),
+            dialog: self.dialog.clone(),
+            line_count: rows.len().to_string(),
+            qty_count: self.cart.qty_units().to_string(),
+            total: self.cart.total().map(format_rupiah).unwrap_or_default(),
+            selected: rows
+                .len()
+                .checked_sub(1)
+                .map(|last| self.selected.min(last)),
+            rows,
+            notice: self.notice.clone(),
+            error: self.error.clone(),
+            search_query: self.search_query.clone(),
+            search: self.search.iter().map(product_view).collect(),
+            products: self.products.iter().map(product_view).collect(),
+            saved: self.saved,
+            users: self.core.users().unwrap_or_default(),
+            user_name: self
+                .session
+                .as_ref()
+                .map(|s| s.user_name.clone())
+                .unwrap_or_default(),
+            store: self.core.store().ok(),
+            printer: self.core.printer().unwrap_or_default(),
+        }
+    }
+
+    fn apply(&mut self, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        match self.screen {
+            Screen::Setup | Screen::Recovery { .. } | Screen::Login => {
+                self.signed_out(intent)?;
+                Ok(Vec::new())
+            }
+            Screen::Sale | Screen::Products | Screen::Settings => {
+                let Some(session) = self.session.clone() else {
+                    return Ok(Vec::new());
+                };
+                match self.screen {
+                    Screen::Sale => self.sale(&session, intent),
+                    Screen::Products => self.products_screen(&session, intent),
+                    _ => self.settings_screen(&session, intent),
+                }
+            }
+        }
+    }
+
+    fn signed_out(&mut self, intent: Intent) -> Result<(), CoreError> {
+        match (&self.screen, intent) {
+            (Screen::Setup, Intent::Setup(input)) => {
+                let code = self.core.setup(input)?;
+                self.screen = Screen::Recovery { code };
+            }
+            (Screen::Recovery { .. }, Intent::RecoveryNoted) => self.screen = Screen::Login,
+            (Screen::Login, Intent::Login { user_id, pin }) => {
+                self.session = Some(self.core.login(&user_id, &pin)?);
+                self.screen = Screen::Sale;
+            }
+            (
+                Screen::Login,
+                Intent::ResetPin {
+                    user_id,
+                    recovery,
+                    new_pin,
+                },
+            ) => {
+                self.core.reset_pin(&user_id, &recovery, &new_pin)?;
+                self.notice = "PIN diganti. Silakan masuk.".into();
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn sale(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        let idle = self.dialog == Dialog::None;
+        let done = matches!(self.dialog, Dialog::Done { .. });
+        match intent {
+            Intent::Scan(text) if idle || done => {
+                self.dialog = Dialog::None;
+                return self.scan(&text);
+            }
+            Intent::OpenSearch if idle => self.open_search(String::new())?,
+            Intent::Search(query) if self.dialog == Dialog::Search => {
+                self.search = self.core.search(&query)?;
+                self.search_query = query;
+            }
+            Intent::Pick(index) if self.dialog == Dialog::Search => {
+                if let Some(row) = self.search.get(index).cloned() {
+                    self.dialog = Dialog::None;
+                    return Ok(vec![self.add(tokari_core::sellable(row))]);
+                }
+            }
+            Intent::SelectLine(index) if idle => {
+                self.selected = index.min(self.cart.lines().len().saturating_sub(1));
+            }
+            Intent::OpenQty if idle && !self.cart.lines().is_empty() => self.dialog = Dialog::Qty,
+            Intent::SetQty(units) if self.dialog == Dialog::Qty => self.set_qty(s, units)?,
+            Intent::RemoveSelected if idle => {
+                if let Some(line) = self.cart.remove(self.selected) {
+                    self.selected = self.selected.min(self.cart.lines().len().saturating_sub(1));
+                    let detail = format!("{} x{}", line.unit.name, line.qty.0 / 1000);
+                    self.core.log(s, "sale.line_removed", &detail)?;
+                }
+            }
+            Intent::Undo if idle => {
+                let before = self.cart.qty_units();
+                self.cart.undo_last_add();
+                if self.cart.qty_units() < before {
+                    self.core.log(s, "sale.undo", "1")?;
+                }
+            }
+            Intent::Escape => self.escape(),
+            Intent::ConfirmClear if self.dialog == Dialog::ConfirmClear => {
+                let detail = format!(
+                    "lines={} total={}",
+                    self.cart.lines().len(),
+                    self.cart.total().unwrap_or_default().0
+                );
+                self.cart.clear();
+                self.dialog = Dialog::None;
+                self.core.log(s, "sale.cleared", &detail)?;
+            }
+            Intent::QuickAdd { name, price } => {
+                if let Dialog::QuickAdd { barcode } = self.dialog.clone() {
+                    return self.save_product(
+                        s,
+                        None,
+                        name,
+                        &price,
+                        barcode.clone(),
+                        Some(barcode),
+                    );
+                }
+            }
+            Intent::ConfirmZeroPrice if self.dialog == Dialog::ConfirmZeroPrice => {
+                return self.confirm_zero_price(s);
+            }
+            Intent::OpenPay if idle && !self.cart.lines().is_empty() => self.dialog = Dialog::Pay,
+            Intent::Pay(amount) if self.dialog == Dialog::Pay => return self.pay(s, &amount),
+            Intent::Reprint if idle || done => {
+                let Some(sale_id) = self.core.last_sale_id()? else {
+                    self.notice = "Belum ada transaksi untuk dicetak.".into();
+                    return Ok(Vec::new());
+                };
+                return Ok(match self.core.prepare_print(s, &sale_id, true)? {
+                    Some(job) => vec![Effect::Print(job)],
+                    None => {
+                        self.notice = "Printer belum diatur. Buka pengaturan (Ctrl+,).".into();
+                        Vec::new()
+                    }
+                });
+            }
+            Intent::SavePdf if idle || done => {
+                let sale_id = match &self.dialog {
+                    Dialog::Done { sale_id, .. } => Some(sale_id.clone()),
+                    _ => self.core.last_sale_id()?,
+                };
+                self.notice = match sale_id {
+                    Some(id) => {
+                        let path = self.core.save_pdf(&id, &self.pdf_dir)?;
+                        format!("PDF disimpan: {}", path.display())
+                    }
+                    None => "Belum ada transaksi.".into(),
+                };
+            }
+            Intent::CloseDone if done => self.dialog = Dialog::None,
+            Intent::OpenProducts if idle => {
+                self.product_query.clear();
+                self.refresh_products()?;
+                self.screen = Screen::Products;
+            }
+            Intent::OpenSettings if idle => self.screen = Screen::Settings,
+            Intent::Logout if idle => {
+                self.session = None;
+                self.screen = Screen::Login;
+            }
+            _ => {}
+        }
+        Ok(Vec::new())
+    }
+
+    fn products_screen(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        match intent {
+            Intent::ConfirmZeroPrice if self.dialog == Dialog::ConfirmZeroPrice => {
+                return self.confirm_zero_price(s);
+            }
+            Intent::Escape if self.dialog != Dialog::None => self.escape(),
+            Intent::Escape | Intent::Back => self.screen = Screen::Sale,
+            _ if self.dialog != Dialog::None => {}
+            Intent::Search(query) => {
+                self.product_query = query;
+                self.refresh_products()?;
+            }
+            Intent::SaveProduct {
+                id,
+                name,
+                price,
+                barcode,
+            } => return self.save_product(s, id, name, &price, barcode, None),
+            Intent::ArchiveProduct(id) => {
+                self.core.archive_product(s, &id)?;
+                self.refresh_products()?;
+                self.notice = "Barang diarsipkan.".into();
+            }
+            _ => {}
+        }
+        Ok(Vec::new())
+    }
+
+    fn settings_screen(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        match intent {
+            Intent::Escape | Intent::Back => self.screen = Screen::Sale,
+            Intent::SaveSettings(store, printer) => {
+                self.core.save_settings(s, store, printer)?;
+                self.notice = "Pengaturan disimpan.".into();
+            }
+            Intent::TestPrint(printer) => {
+                return Ok(vec![Effect::Print(self.core.test_print(&printer)?)]);
+            }
+            _ => {}
+        }
+        Ok(Vec::new())
+    }
+
+    fn scan(&mut self, text: &str) -> Result<Vec<Effect>, CoreError> {
+        match self.core.scan(text)? {
+            Scan::Found(unit) => Ok(vec![self.add(unit)]),
+            Scan::Unknown(code) => {
+                if code.bytes().all(|b| b.is_ascii_digit()) {
+                    self.dialog = Dialog::QuickAdd { barcode: code };
+                } else {
+                    self.open_search(code)?;
+                }
+                Ok(vec![Effect::Beep(BeepKind::Error)])
+            }
+            Scan::Empty => Ok(Vec::new()),
+        }
+    }
+
+    fn open_search(&mut self, query: String) -> Result<(), CoreError> {
+        self.search = self.core.search(&query)?;
+        self.search_query = query;
+        self.dialog = Dialog::Search;
+        Ok(())
+    }
+
+    fn add(&mut self, unit: SellableUnit) -> Effect {
+        match self.cart.add(unit) {
+            Ok(index) => {
+                self.selected = index;
+                Effect::Beep(BeepKind::Ok)
+            }
+            Err(e) => {
+                self.notice = domain_message(&e).into();
+                Effect::Beep(BeepKind::Error)
+            }
+        }
+    }
+
+    fn set_qty(&mut self, s: &Session, units: u32) -> Result<(), CoreError> {
+        let before = self.cart.lines().get(self.selected).map(|l| l.qty);
+        self.cart.set_qty(self.selected, units)?;
+        self.dialog = Dialog::None;
+        if let (Some(before), Some(line)) = (before, self.cart.lines().get(self.selected))
+            && line.qty < before
+        {
+            let detail = format!("{} {} -> {units}", line.unit.name, before.0 / 1000);
+            self.core.log(s, "sale.qty_reduced", &detail)?;
+        }
+        Ok(())
+    }
+
+    /// Closes the open dialog, or asks to empty the note if none is open.
+    fn escape(&mut self) {
+        self.dialog = match std::mem::take(&mut self.dialog) {
+            Dialog::ConfirmZeroPrice => match self.unconfirmed.take().and_then(|u| u.quick_add) {
+                Some(barcode) => Dialog::QuickAdd { barcode },
+                None => Dialog::None,
+            },
+            Dialog::None if !self.cart.lines().is_empty() => Dialog::ConfirmClear,
+            _ => Dialog::None,
+        };
+    }
+
+    fn pay(&mut self, s: &Session, amount: &str) -> Result<Vec<Effect>, CoreError> {
+        let total = self.cart.total()?;
+        let tendered = if amount.trim().is_empty() {
+            total.0
+        } else {
+            parse_amount(amount).ok_or(CoreError::InvalidInput(
+                "Isi uang dengan angka saja, contoh 50000.",
+            ))?
+        };
+        // Wrong amounts are reported beside the input; anything past this point
+        // is a failure to save, which gets its own dialog.
+        check_cash(total, Money(tendered))?;
+        let checkout = match self.core.checkout(s, &self.cart, Money(tendered)) {
+            Ok(checkout) => checkout,
+            Err(e) => {
+                self.dialog = Dialog::Error {
+                    message: format!("Transaksi belum tersimpan. {}", message(&e)),
+                };
+                return Ok(vec![Effect::Beep(BeepKind::Error)]);
+            }
+        };
+        self.cart.clear();
+        self.selected = 0;
+        let sale_id = checkout.sale.id;
+        // The sale is saved, so the screen says so even if what follows fails.
+        self.dialog = Dialog::Done {
+            sale_id: sale_id.clone(),
+            change: checkout.sale.change,
+            preview: self.core.receipt_lines(&sale_id, false).unwrap_or_default(),
+        };
+        if checkout.clock_rolled_back {
+            self.notice = "Jam komputer lebih awal dari transaksi sebelumnya. \
+                           Periksa tanggal dan jam Windows."
+                .into();
+        }
+        match self.core.prepare_print(s, &sale_id, false) {
+            Ok(Some(job)) => Ok(vec![Effect::Print(job)]),
+            Ok(None) => Ok(Vec::new()),
+            Err(e) => {
+                self.notice = format!("Struk tidak tercetak. {} Tekan F9.", message(&e));
+                Ok(Vec::new())
+            }
+        }
+    }
+
+    fn save_product(
+        &mut self,
+        s: &Session,
+        id: Option<String>,
+        name: String,
+        price: &str,
+        barcode: String,
+        quick_add: Option<String>,
+    ) -> Result<Vec<Effect>, CoreError> {
+        let price = parse_amount(price).ok_or(CoreError::InvalidInput(
+            "Isi harga dengan angka saja, contoh 3500.",
+        ))?;
+        let product = Unconfirmed {
+            id,
+            name,
+            barcode,
+            quick_add,
+        };
+        if price == 0 {
+            self.unconfirmed = Some(product);
+            self.dialog = Dialog::ConfirmZeroPrice;
+            return Ok(Vec::new());
+        }
+        self.store_product(s, product, Money(price))
+    }
+
+    fn confirm_zero_price(&mut self, s: &Session) -> Result<Vec<Effect>, CoreError> {
+        let Some(product) = self.unconfirmed.take() else {
+            self.dialog = Dialog::None;
+            return Ok(Vec::new());
+        };
+        // Back to where it came from first, so an error is shown there.
+        self.dialog = match &product.quick_add {
+            Some(barcode) => Dialog::QuickAdd {
+                barcode: barcode.clone(),
+            },
+            None => Dialog::None,
+        };
+        self.store_product(s, product, Money(0))
+    }
+
+    fn store_product(
+        &mut self,
+        s: &Session,
+        p: Unconfirmed,
+        price: Money,
+    ) -> Result<Vec<Effect>, CoreError> {
+        if let Some(id) = &p.id {
+            self.core
+                .update_product(s, id, &p.name, price, &p.barcode)?;
+        } else {
+            let unit = self.core.add_product(s, &p.name, price, &p.barcode)?;
+            if p.quick_add.is_some() {
+                self.dialog = Dialog::None;
+                return Ok(vec![self.add(unit)]);
+            }
+        }
+        self.saved += 1;
+        self.notice = "Barang disimpan.".into();
+        self.refresh_products()?;
+        Ok(Vec::new())
+    }
+
+    fn refresh_products(&mut self) -> Result<(), CoreError> {
+        self.products = self.core.search(&self.product_query)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -5056,9 +5056,14 @@ dependencies = [
 name = "tokari-desktop"
 version = "0.1.0"
 dependencies = [
+ "rusqlite",
  "slint",
  "slint-build",
+ "tempfile",
+ "tokari-core",
+ "tokari-data",
  "tokari-domain",
+ "tokari-print",
 ]
 
 [[package]]
