@@ -40,9 +40,9 @@ Bila dikerjakan sendirian, urutannya M4, M5, lalu M6.
 
 ## M1 - Desain dan prototipe
 
-- [ ] Prototipe layar jual dan bayar di Slint
-- [ ] Peta tombol keyboard
-- [ ] Skema database `0.1.0` dan contoh hitungan tertulis
+- [x] Prototipe layar jual dan bayar di Slint
+- [x] Peta tombol keyboard
+- [x] Skema database `0.1.0` dan contoh hitungan tertulis
 - [ ] Minta beberapa orang mencoba prototipe tanpa dibantu
 
 **Syarat lanjut:** 4 dari 5 orang menyelesaikan penjualan tanpa dibantu, dan layar terasa ringan di PC RAM 4 GB
@@ -54,22 +54,22 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 **Termasuk**
 
 - [ ] Repositori publik, CI, dan uji otomatis
-- [ ] SQLite, migrasi, dan log galat ke file
-- [ ] Login PIN dan log audit
-- [ ] Tambah produk sederhana: barcode, nama, harga
-- [ ] Scan, ubah qty, bayar tunai, dan hitung kembalian
-- [ ] Simpan nota, lalu cetak struk lewat ESC/POS (USB dan LAN)
-- [ ] Struk PDF dan pratinjau di layar
-- [ ] Installer sederhana
+- [x] SQLite, migrasi, dan log galat ke file
+- [x] Login PIN dan log audit
+- [x] Tambah produk sederhana: barcode, nama, harga
+- [x] Scan, ubah qty, bayar tunai, dan hitung kembalian
+- [x] Simpan nota, lalu cetak struk lewat ESC/POS (USB dan LAN), belum diuji di printer fisik
+- [x] Struk PDF dan pratinjau di layar
+- [x] Installer sederhana
 
 **Belum termasuk:** multi-satuan, stok, kasbon, shift, laporan, dan katalog. Skemanya sudah menyiapkan multi-satuan.
 
 **Syarat lanjut**
 
 - Berjalan di PC RAM 4 GB
-- Proses dimatikan paksa berulang kali saat menyimpan, tidak ada nota selesai yang hilang
+- Proses dimatikan paksa berulang kali saat menyimpan, tidak ada nota selesai yang hilang (lulus uji otomatis)
 - Listrik dicabut 20 kali di PC uji, hasilnya sama
-- Struk PDF dan ESC/POS memuat angka yang sama
+- Struk PDF dan ESC/POS memuat angka yang sama (keduanya dari susunan yang sama)
 - Terpasang di Windows bersih tanpa mengunduh apa pun
 
 ## M3 - Mesin harga, stok, dan uang

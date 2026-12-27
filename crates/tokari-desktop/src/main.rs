@@ -123,7 +123,7 @@ fn show_failure(ui: &MainWindow, text: &str) -> Result<(), slint::PlatformError>
 fn main() -> Result<(), slint::PlatformError> {
     let ui = MainWindow::new()?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
-    let Some(_instance) = platform::single_instance("Local\\TokariPOS") else {
+    let Some(_instance) = platform::single_instance("TokariPOS") else {
         return show_failure(&ui, "Tokari sudah berjalan. Buka jendela yang sudah ada.");
     };
     let app = match open_app() {
