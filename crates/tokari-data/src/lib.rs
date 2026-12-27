@@ -1,1 +1,5 @@
-//! Tokari data crate.
+//! SQLite storage for Tokari.
+
+mod db;
+
+pub use db::*;
