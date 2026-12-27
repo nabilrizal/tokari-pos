@@ -4,13 +4,13 @@
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
+use crate::app::{App, BeepKind, Dialog, Effect, Intent, ProductView, Screen, ViewState};
+use crate::platform;
 use slint::{ModelRc, SharedString, VecModel, Weak};
 use tokari_core::PrintJob;
-use tokari_desktop::app::{App, BeepKind, Dialog, Effect, Intent, ProductView, Screen, ViewState};
-use tokari_desktop::platform;
 use tokari_domain::format_rupiah;
 
-use crate::{LineRow, MainWindow, ProductItem, ReceiptLine};
+use crate::ui::{LineRow, MainWindow, ProductItem, ReceiptLine};
 
 pub enum Msg {
     Intent(Intent),
