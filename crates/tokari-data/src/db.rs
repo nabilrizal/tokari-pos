@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::{Connection, ErrorCode, TransactionBehavior};
+use tokari_domain::DomainError;
 
 pub const SCHEMA_VERSION: i64 = 1;
 
@@ -13,6 +14,8 @@ pub enum DataError {
     DiskFull,
     DuplicateBarcode,
     NotFound,
+    EmptySale,
+    Invalid(DomainError),
     Sqlite(rusqlite::Error),
 }
 
@@ -23,6 +26,12 @@ impl From<rusqlite::Error> for DataError {
             Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => DataError::Corrupt,
             _ => DataError::Sqlite(e),
         }
+    }
+}
+
+impl From<DomainError> for DataError {
+    fn from(e: DomainError) -> Self {
+        DataError::Invalid(e)
     }
 }
 
