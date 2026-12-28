@@ -1,5 +1,14 @@
 # Catatan perubahan
 
+## 0.3.0 - 2026-12-28
+
+- Laporan harian (Ctrl+R): omzet, jumlah nota, barang terlaris, dan daftar nota
+  yang bisa dibuka, dicetak ulang, atau disimpan sebagai PDF
+- Ekspor laporan sebagai CSV yang langsung terbuka di Excel
+- Impor barang dari Excel atau CSV (Ctrl+I di layar Produk), dengan pratinjau,
+  daftar baris gagal, dan backup otomatis sebelum menyimpan
+- Templat Excel untuk daftar barang
+
 ## 0.2.1 - 2026-12-27
 
 Perbaikan backup dari peninjauan 0.2.0.

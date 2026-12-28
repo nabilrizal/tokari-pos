@@ -25,14 +25,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.2.1-setup.exe`.
+   unduh `tokari-pos-0.3.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.2.1-setup.exe
+   Get-FileHash .\tokari-pos-0.3.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -48,10 +48,12 @@ Butuh Windows 10 atau 11 64-bit.
 - Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
 - Struk PDF, pratinjau, dan cetak ulang bertanda SALINAN
 - Log audit berantai (SHA-256)
+- Laporan penjualan harian, dengan ekspor CSV
+- Impor barang dari Excel atau CSV
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: stok, multi-satuan, kasbon, shift, retur, laporan, dan katalog
+Belum ada: stok, multi-satuan, kasbon, shift, retur, laba, dan katalog
 barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 
 ## Tombol
@@ -68,6 +70,8 @@ barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 | Esc | Tutup dialog, atau kosongkan nota |
 | Ctrl+S | Simpan struk sebagai PDF |
 | Ctrl+P | Produk (Ctrl+N: produk baru) |
+| Ctrl+I | Impor barang (di layar Produk) |
+| Ctrl+R | Laporan harian (panah kiri dan kanan: ganti hari, Ctrl+E: ekspor) |
 | Ctrl+, | Pengaturan |
 | Ctrl+L | Keluar ke layar login |
 
@@ -82,10 +86,26 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 | Backup otomatis | `%LOCALAPPDATA%\TokariPOS\backup\` |
 | Catatan galat | `%LOCALAPPDATA%\TokariPOS\log\` |
 | Struk PDF | `Documents\Tokari\struk\` |
+| Laporan CSV | `Documents\Tokari\laporan\` |
+| Templat dan daftar gagal impor | `Documents\Tokari\` |
 
 Aplikasi tidak mengirim data ke mana pun. Bila folder `Documents` Anda
 disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
 Uninstall tidak menghapus database.
+## Impor barang
+
+Di layar Produk, pilih **Unduh templat Excel**, isi, lalu tekan **Ctrl+I**.
+
+| Kolom | Isi |
+|---|---|
+| `nama` | Wajib, paling banyak 100 huruf |
+| `harga` | Wajib, contoh `3500` atau `Rp 3.500` |
+| `barcode` | Boleh kosong. Format kolomnya sebagai teks supaya Excel tidak memotong angkanya |
+
+Sebelum disimpan, layar menampilkan berapa barang yang baru, dilewati, dan
+gagal. Barang yang barcodenya sudah ada dilewati, kecuali Anda menekan Ctrl+U
+untuk memperbarui nama dan harganya.
+
 ## Backup
 
 Salinan di PC dibuat saat aplikasi ditutup dan tiap 4 jam. Disimpan 10 yang
@@ -125,6 +145,7 @@ Argon2id untuk PIN, `krilla` untuk PDF, dan Inno Setup untuk installer.
 | `tokari-data` | SQLite, migrasi, dan audit |
 | `tokari-print` | Susun struk, ESC/POS, PDF |
 | `tokari-devices` | Printer Windows dan LAN |
+| `tokari-sheet` | Baca Excel dan CSV, tulis CSV |
 | `tokari-core` | Alur: login, produk, jual, cetak |
 | `tokari-desktop` | Layar dan aplikasi |
 
@@ -155,6 +176,7 @@ ISCC.exe installer\tokari.iss
 
 - [Brief produk](docs/brief/README.md)
 - [Rancangan 0.1.0](docs/superpowers/specs/2026-12-27-tokari-0.1.0-design.md)
+- [Rancangan 0.3.0](docs/superpowers/specs/2026-12-28-tokari-0.3.0-design.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)
 - [Catatan perubahan](CHANGELOG.md)

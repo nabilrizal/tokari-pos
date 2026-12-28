@@ -99,11 +99,11 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 ## M5 - Produk, pembelian, stok, laporan
 
 - [ ] Kelola produk, ubah massal, riwayat harga
-- [ ] Impor dan ekspor Excel dengan laporan baris gagal
+- [ ] Impor dan ekspor Excel dengan laporan baris gagal (impor selesai di 0.3.0)
 - [ ] Label rak dan barcode sebagai PDF
 - [ ] Barang masuk, diskon bertingkat, bonus, utang supplier
 - [ ] Opname, penyesuaian, kartu stok, stok minimum
-- [ ] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional
+- [ ] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional (laporan harian selesai di 0.3.0)
 
 **Syarat lanjut:** impor 10.000 produk berhasil, dan setiap angka laporan bisa ditelusuri ke nota
 
