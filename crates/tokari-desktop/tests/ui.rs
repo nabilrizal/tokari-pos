@@ -883,3 +883,25 @@ fn turning_the_low_list_on_empties_the_search_box() {
     ui.ctrl("t");
     assert_eq!(ui.ui.get_product_query(), "");
 }
+
+#[test]
+fn a_doubted_price_can_be_typed_again() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.typed("aqua");
+    ui.pump();
+    ui.enter();
+    ui.ctrl("m");
+    ui.typed("2");
+    ui.enter();
+    ui.typed("900.000");
+    ui.enter();
+    assert!(ui.ui.get_stock_in_doubt());
+    ui.typed("2.000");
+    ui.pump();
+    assert!(!ui.ui.get_stock_in_doubt());
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.ui.get_stock_average(), "2.000");
+    assert_eq!(ui.ui.get_product_query(), "aqua");
+}
