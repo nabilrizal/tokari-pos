@@ -161,7 +161,7 @@ fn a_product_has_many_units_and_each_many_barcodes() {
     assert!(matches!(taken, Err(DataError::DuplicateBarcode)));
     let units = products::units(db.read(), &p.product_id).unwrap();
     assert_eq!(
-        (units[2].name.as_str(), units[2].barcodes.len()),
+        (units[1].name.as_str(), units[1].barcodes.len()),
         ("renceng", 1)
     );
 

@@ -436,6 +436,7 @@ export component MainWindow inherits Window {
         }
         if (self.screen == "settings") {
             if (self.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "u") { self.act("open-users", []); return accept; }
+            if (self.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "s") { self.save-settings(); return accept; }
             return reject;
         }
         if (self.screen == "report") {

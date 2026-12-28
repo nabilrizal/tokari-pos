@@ -306,6 +306,8 @@ impl App {
                     "Sisanya Rp {} dikembalikan tunai.",
                     format_rupiah(unused)
                 ));
+            } else if let Ok(rest) = self.rest_due() {
+                parts.push(format!("Tinggal dibayar Rp {}.", format_rupiah(rest)));
             }
         }
         if due.rounding.0 != 0 {

@@ -58,11 +58,15 @@ export component SettingsScreen inherits Rectangle {
                 spacing: 8px;
                 HorizontalLayout {
                     Heading { text: @tr("Pengaturan"); horizontal-stretch: 1; }
+                    Btn { text: @tr("Ctrl+S Simpan"); primary: true; clicked => { root.save(); } }
+                    Rectangle { width: 8px; }
                     Btn { text: @tr("Ctrl+U Pengguna"); clicked => { root.open-users(); } }
                     Rectangle { width: 8px; }
                     Btn { text: @tr("Esc Kembali"); clicked => { root.back(); } }
                 }
+                // Also next to the buttons further down, for when this is out of sight.
                 if root.notice != "": Notice { text: root.notice; }
+                if root.error != "": ErrorText { text: root.error; }
                 Label { text: @tr("Nama toko"); }
                 LineEdit { text <=> root.store-name; accessible-label: @tr("Nama toko"); init => { self.focus(); } }
                 Label { text: @tr("Alamat toko"); }
@@ -100,6 +104,7 @@ export component SettingsScreen inherits Rectangle {
                     paper <=> root.printer-paper;
                 }
                 if root.printer-kind == 1 || root.printer-kind == 2: CheckBox { text: @tr("Buka laci otomatis saat menerima uang tunai"); checked <=> root.auto-drawer; }
+                if root.notice != "": Notice { text: root.notice; }
                 if root.error != "": ErrorText { text: root.error; }
                 HorizontalLayout {
                     spacing: 8px;

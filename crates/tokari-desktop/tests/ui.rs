@@ -1755,6 +1755,8 @@ fn goods_are_swapped_for_others_from_the_keyboard() {
         ui.scan(code);
         ui.command(Key::F12);
         assert_eq!(ui.ui.get_pay_rest(), due);
+        let left = format!("Tinggal dibayar Rp {due}.");
+        assert!(ui.ui.get_pay_note().contains(&left));
         ui.typed(paid);
         ui.enter();
         assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
@@ -1769,8 +1771,8 @@ fn tax_is_set_up_and_shown() {
     ui.ctrl(",");
     ui.ui.set_pkp(true);
     ui.ui.set_tax_inclusive(false);
-    ui.ui.invoke_save_settings();
-    ui.pump();
+    ui.ctrl("s");
+    assert!(ui.ui.get_notice().contains("disimpan"));
     assert!(
         ui.ui.get_tax_rates().contains("12% dari 11/12"),
         "{}",

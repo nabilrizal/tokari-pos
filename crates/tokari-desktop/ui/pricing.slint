@@ -151,7 +151,7 @@ export component UnitsDialog inherits Modal {
         spacing: 10px;
         name := Entry { label: root.is-base ? @tr("Satuan dasar, contoh pcs atau kg") : @tr("Nama satuan, contoh dus"); accepted => { price.take-focus(); } }
         size := Entry { label: @tr("Isi dalam satuan dasar"); enabled: !root.is-base; accepted => { price.take-focus(); } }
-        price := Entry { label: @tr("Harga jual"); accepted => { root.save(); } }
+        price := Entry { label: @tr("Harga satuan ini"); accepted => { root.save(); } }
     }
     barcodes := Entry { label: @tr("Barcode, pisahkan dengan koma"); accepted => { root.save(); } }
     HorizontalLayout {
