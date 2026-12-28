@@ -32,6 +32,8 @@ pub enum Screen {
     Cash,
     Customers,
     Users,
+    /// See [`ViewState::office`].
+    Office,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -144,6 +146,13 @@ pub enum Dialog {
     },
     StockCount,
     StockCard,
+    /// See [`ViewState::form`].
+    Form,
+    /// Goes ahead with Enter.
+    Confirm {
+        title: String,
+        accept: String,
+    },
     Error {
         message: String,
     },
@@ -396,6 +405,18 @@ pub enum Intent {
     /// Switches the user on the form off or on.
     ToggleUser,
     ToggleAccess(usize),
+    OpenOffice,
+    /// The page of a product in the back office.
+    OpenDetails(String),
+    OfficeMove(isize),
+    OfficeSelect(usize),
+    /// Opens the selected row, or looks for what was typed.
+    OfficeEnter(String),
+    /// Ctrl and a letter.
+    OfficeKey(String),
+    SubmitForm(Vec<String>),
+    /// Yes to [`Dialog::Confirm`].
+    Accept,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -451,6 +472,8 @@ pub struct Rights {
     pub cash_reports: bool,
     pub credit: bool,
     pub manage: bool,
+    /// Something in the back office.
+    pub office: bool,
 }
 
 /// Everything a screen needs, already formatted.
@@ -535,6 +558,10 @@ pub struct ViewState {
     pub staff: Option<UsersView>,
     /// Counts users put on the form.
     pub user_loads: u32,
+    pub office: Option<OfficeView>,
+    pub form: Option<FormView>,
+    /// Counts forms opened, so that typing is not overwritten.
+    pub form_loads: u32,
 }
 
 /// A product form as typed.
@@ -582,6 +609,8 @@ pub struct App {
     backup_dir: Option<PathBuf>,
     /// A backup that could not even be attempted.
     backup_failure: String,
+    /// The daily check could not be made.
+    check_failure: String,
     /// Why the last local and folder copies failed, from the attempt itself:
     /// on a full disk the stored status may not have been written.
     last_copies: (Option<String>, Option<String>),
@@ -629,6 +658,10 @@ pub struct App {
     unpriced: Option<SellableUnit>,
     terms: pricing::Terms,
     term_loads: u32,
+    office: office::Office,
+    office_opens: u32,
+    form: form::Form,
+    form_loads: u32,
 }
 
 fn refusal(right: Right) -> &'static str {
@@ -641,6 +674,7 @@ fn refusal(right: Right) -> &'static str {
         | Right::Discount => "Ini perlu supervisor, admin, atau pemilik.",
         Right::SeeCost => "Modal barang tidak ditampilkan untuk pengguna ini.",
         Right::ChangePrice => "Barang dan harganya hanya bisa diubah admin atau pemilik.",
+        Right::Purchase => "Pembelian dan biaya hanya untuk yang boleh melihat modal.",
         Right::Receive => "Pengguna ini tidak bisa mencatat barang masuk.",
         Right::Reports => "Laporan penjualan hanya untuk pemilik.",
         Right::Credit => "Batas kasbon dan penghapusan pelanggan perlu supervisor.",
@@ -716,6 +750,7 @@ impl App {
             Screen::Login
         };
         core.fail_pending_print_jobs()?;
+        let office = office::Office::new(core.today());
         let mut app = App {
             core,
             pdf_dir,
@@ -736,6 +771,7 @@ impl App {
             unconfirmed: None,
             backup_dir: None,
             backup_failure: String::new(),
+            check_failure: String::new(),
             last_copies: (None, None),
             restoring: None,
             just_added: None,
@@ -769,6 +805,10 @@ impl App {
             unpriced: None,
             terms: Default::default(),
             term_loads: 0,
+            office,
+            office_opens: 0,
+            form: Default::default(),
+            form_loads: 0,
         };
         app.reopen_note()?;
         Ok(app)
@@ -784,6 +824,7 @@ impl App {
             | Intent::CashMove { .. }
             | Intent::PayDebt { .. } => self.dialog == Dialog::None,
             Intent::Approve { .. } => self.dialog != Dialog::Approve,
+            Intent::SubmitForm(_) => self.dialog != Dialog::Form,
             Intent::CashCount(_) => self.dialog != Dialog::CashCount,
             Intent::CloseShift(_) => !matches!(self.dialog, Dialog::CashDiff { .. }),
             Intent::OpenShift(_) => matches!(self.core.shift(), Ok(Some(_))),
@@ -822,6 +863,7 @@ impl App {
             cash_reports: may(Right::CashReports),
             credit: may(Right::Credit),
             manage: may(Right::Manage),
+            office: self.has_office(s),
         }
     }
 
@@ -833,6 +875,13 @@ impl App {
     /// Backs up if it is time. Call now and then. `false` means a note is open
     /// and the call should be repeated soon.
     pub fn tick(&mut self) -> bool {
+        // Reads everything, so not while a customer waits.
+        if self.cart.lines().is_empty() && matches!(self.core.check_due(), Ok(true)) {
+            self.check_failure = match self.core.run_checks() {
+                Ok(_) => String::new(),
+                Err(e) => format!("Pemeriksaan harian gagal. {}", message(&e)),
+            };
+        }
         match self.core.backup_due() {
             Ok(false) => true,
             Ok(true) if !self.cart.lines().is_empty() => false,
@@ -866,6 +915,21 @@ impl App {
                 self.last_copies = (report.local.err(), report.external.and_then(Result::err));
             }
             Err(e) => self.backup_failure = format!("Backup gagal. {}", message(&e)),
+        }
+    }
+
+    /// What the daily check found, for those who can do something about it.
+    fn check_warning(&self) -> String {
+        if !self.rights().manage {
+            return String::new();
+        }
+        match self.core.check_result() {
+            Ok((found, _)) if !found.is_empty() => format!(
+                "Pemeriksaan harian menemukan data yang tidak cocok. {} Simpan backup lalu \
+                 hubungi pengembang.",
+                found.join(" ")
+            ),
+            _ => self.check_failure.clone(),
         }
     }
 
@@ -1116,7 +1180,10 @@ impl App {
                 .map(|d| d.display().to_string())
                 .unwrap_or_default(),
             backup_same_disk: self.same_disk(),
-            backup_warning: self.backup_warning(),
+            backup_warning: [self.backup_warning(), self.check_warning()]
+                .join(" ")
+                .trim()
+                .into(),
             editing: self.editing.as_ref().map(product_view),
             edits: self.edits,
             error: self.error.clone(),
@@ -1162,6 +1229,9 @@ impl App {
             balances: self.balances.clone(),
             staff: self.users_view(),
             user_loads: self.user_loads,
+            office: self.office_view(),
+            form: self.form_view(),
+            form_loads: self.form_loads,
         }
     }
 
@@ -1177,14 +1247,19 @@ impl App {
             | Screen::Report
             | Screen::Cash
             | Screen::Customers
-            | Screen::Users => {
+            | Screen::Users
+            | Screen::Office => {
                 let Some(session) = self.session.clone() else {
                     return Ok(Vec::new());
                 };
                 if matches!(self.dialog, Dialog::Ask { .. }) {
                     return self.ask_dialog(&session, intent);
                 }
+                if self.dialog == Dialog::Form {
+                    return self.form_dialog(&session, intent);
+                }
                 match self.screen {
+                    Screen::Office => self.office_screen(&session, intent),
                     Screen::Sale => self.sale(&session, intent),
                     Screen::Products => self.products_screen(&session, intent),
                     Screen::Report => self.report_screen(&session, intent),
@@ -1419,6 +1494,7 @@ impl App {
                 self.open_report(s)?;
                 self.dialog = Dialog::FindNote;
             }
+            Intent::OpenOffice if idle => self.open_office(s, Page::Menu)?,
             Intent::OpenCustomers if idle => self.open_customers()?,
             Intent::OpenCash if idle => self.open_cash(s)?,
             Intent::Logout if idle => self.log_out(),
@@ -1554,6 +1630,8 @@ impl App {
             }
             Intent::OpenUnits(id) => self.open_terms(&id, Dialog::Units)?,
             Intent::OpenOffers(id) => self.open_terms(&id, Dialog::Offers)?,
+            Intent::OpenOffice => self.open_office(s, Page::Menu)?,
+            Intent::OpenDetails(id) => self.open_office(s, Page::Product(id))?,
             Intent::OpenStockIn(id) => self.open_stock(&id, StockTask::In)?,
             Intent::OpenStockCount(id) => self.open_stock(&id, StockTask::Count)?,
             Intent::OpenStockCard(id) => self.open_stock(&id, StockTask::Card)?,
@@ -1783,8 +1861,10 @@ mod approval;
 mod cash;
 mod corrections;
 mod customers;
+mod form;
 mod import;
 mod notes;
+mod office;
 mod payment;
 mod pricing;
 mod report;
@@ -1797,8 +1877,11 @@ use approval::Asked;
 pub use cash::{BalanceView, CashMoveView, CashView, ShiftView, drawer_count};
 pub use corrections::{CorrectionView, ReturnRow};
 pub use customers::{CustomersView, DebtMoveView};
+pub use form::{Field, FormView};
 pub use import::ImportView;
 pub use notes::HeldView;
+use office::Page;
+pub use office::{ActionView, ColumnView, OfficeView};
 pub use payment::{CustomerRow, PayView};
 pub use pricing::{TermRow, TermsView, typed_qty};
 pub use report::{BestView, NoteView, ReportView};

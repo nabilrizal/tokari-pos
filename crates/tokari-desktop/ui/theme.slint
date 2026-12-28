@@ -116,6 +116,7 @@ export struct Rights {
     cash-reports: bool,
     credit: bool,
     manage: bool,
+    office: bool,
 }
 
 export struct HeldItem {
@@ -142,4 +143,27 @@ export struct TermItem {
     name: string,
     detail: string,
     price: string,
+}
+
+export struct ColumnItem {
+    /// Figures line up on the right.
+    figure: bool,
+    /// How many characters it needs.
+    chars: int,
+}
+
+export struct TableRow {
+    cells: [string],
+}
+
+export struct ActionItem {
+    key: string,
+    text: string,
+}
+
+/// A field of a form; one with options is chosen, not typed.
+export struct FormField {
+    label: string,
+    options: [string],
+    chosen: int,
 }

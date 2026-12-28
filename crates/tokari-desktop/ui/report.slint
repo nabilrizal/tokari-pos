@@ -58,7 +58,8 @@ export component ReportScreen inherits Rectangle {
             if !root.today: Btn { text: "→"; clicked => { root.act("report-day", ["1"]); } }
             Rectangle { horizontal-stretch: 1; }
             Btn { text: @tr("Ctrl+F Cari nota"); clicked => { root.act("open-find-note", []); } }
-            if root.full: Btn { text: @tr("Ctrl+E Ekspor CSV"); clicked => { root.act("export-report", []); } }
+            if root.full: Btn { text: @tr("Ctrl+O Lainnya"); clicked => { root.act("open-office", []); } }
+            if root.full: Btn { text: @tr("Ctrl+E Ekspor"); clicked => { root.act("export-report", []); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
         if root.notice != "" || root.error != "": Notice { text: root.error != "" ? root.error : root.notice; }

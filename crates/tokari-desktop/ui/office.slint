@@ -1,0 +1,265 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, ColumnItem, TableRow, ActionItem, FormField } from "theme.slint";
+import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+
+component Line inherits HorizontalLayout {
+    in property <[ColumnItem]> columns;
+    in property <[string]> cells;
+    in property <int> wide;
+    in property <bool> strong;
+    in property <color> ink: Theme.ink;
+    in property <length> size: 16px;
+    padding-left: 14px;
+    padding-right: 14px;
+    spacing: 14px;
+    for column[index] in root.columns: Text {
+        text: root.cells[index];
+        color: root.ink;
+        font-size: root.size;
+        font-weight: root.strong ? 700 : 400;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-alignment: column.figure ? right : left;
+        horizontal-stretch: index == root.wide ? 1 : 0;
+        min-width: index == root.wide ? 0px : column.chars * 8.6px + 4px;
+        preferred-width: self.min-width;
+        max-width: index == root.wide ? 100000px : self.min-width;
+    }
+}
+
+/// Any table of the back office.
+export component OfficeScreen inherits Rectangle {
+    in property <string> title;
+    in property <string> period;
+    in property <[ColumnItem]> columns;
+    in property <[string]> names;
+    in property <int> wide;
+    in property <[TableRow]> rows;
+    in property <[string]> total;
+    in property <string> note;
+    in property <int> selected;
+    in property <string> position;
+    in property <[ActionItem]> actions;
+    in property <string> search;
+    in property <int> opened;
+    in property <bool> want-focus;
+    in property <string> notice;
+    in property <string> error;
+    callback act(string, [string]);
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 14px;
+            Heading { text: root.title; overflow: elide; vertical-alignment: center; }
+            Cell { text: root.period; color: Theme.muted; horizontal-stretch: 1; min-width: 0px; }
+            if root.position != "": Label { text: root.position; vertical-alignment: center; }
+        }
+        if root.notice != "" || root.error != "": Notice { text: root.error != "" ? root.error : root.notice; }
+        if root.search != "": LineEdit {
+            property <bool> want: root.want-focus;
+            property <int> page: root.opened;
+            placeholder-text: root.search;
+            accessible-label: root.search;
+            font-size: Theme.body;
+            changed want => { if (self.want) { self.focus(); } }
+            changed page => { self.text = ""; self.focus(); }
+            init => { self.focus(); }
+            accepted(text) => {
+                root.act("office-enter", [text]);
+                self.select-all();
+            }
+        }
+        Panel {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 1px;
+                Line { height: 34px; columns: root.columns; cells: root.names; wide: root.wide; ink: Theme.muted; size: Theme.small; }
+                Rectangle { height: 1px; background: Theme.line; }
+                if root.rows.length == 0: Text {
+                    text: @tr("Belum ada isinya.");
+                    color: Theme.muted;
+                    font-size: Theme.body;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    vertical-stretch: 1;
+                }
+                if root.rows.length > 0: ListView {
+                    vertical-stretch: 1;
+                    property <int> follow: root.selected;
+                    property <int> page: root.opened;
+                    property <length> extent: self.content-height;
+                    property <length> room: self.visible-height;
+                    function show-selected() {
+                        if (self.follow * 36px + self.content-y < 0px) {
+                            self.content-y = -self.follow * 36px;
+                        } else if ((self.follow + 1) * 36px + self.content-y > self.visible-height) {
+                            self.content-y = self.visible-height - (self.follow + 1) * 36px;
+                        }
+                    }
+                    changed follow => { self.show-selected(); }
+                    changed page => { self.show-selected(); }
+                    changed extent => { self.show-selected(); }
+                    changed room => { self.show-selected(); }
+                    for row[index] in root.rows: Rectangle {
+                        height: 36px;
+                        background: index == root.selected ? Theme.selected : transparent;
+                        TouchArea {
+                            clicked => { root.act("office-select", ["" + index]); }
+                            double-clicked => { root.act("office-enter", [""]); }
+                        }
+                        Line { columns: root.columns; cells: row.cells; wide: root.wide; }
+                    }
+                }
+                if root.total.length > 0: Rectangle { height: 1px; background: Theme.line; }
+                if root.total.length > 0: Line { height: 40px; columns: root.columns; cells: root.total; wide: root.wide; strong: true; }
+            }
+        }
+        if root.note != "": Label { text: root.note; }
+        HorizontalLayout {
+            spacing: 8px;
+            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+            Rectangle { horizontal-stretch: 1; }
+            for action in root.actions: Btn {
+                text: action.text;
+                clicked => { root.act("office-key", [action.key]); }
+            }
+        }
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <[string]> options;
+    in property <int> start;
+    in property <string> label;
+    property <int> at: root.start;
+    callback chosen(string);
+    callback accepted();
+    callback entered();
+    public function take-focus() { keys.focus(); }
+    function turn(step: int) {
+        self.at = mod(self.at + step, max(1, self.options.length));
+        self.chosen(self.options[self.at]);
+    }
+
+    height: 34px;
+    border-radius: 4px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.accent : Theme.line;
+    background: Theme.paper;
+    accessible-role: combobox;
+    accessible-label: root.label;
+    accessible-value: root.options[root.at];
+    keys := FocusScope {
+        changed has-focus => { if (self.has-focus) { root.entered(); } }
+        key-pressed(event) => {
+            if (event.text == Key.LeftArrow) { root.turn(-1); return accept; }
+            if (event.text == Key.RightArrow || event.text == " ") { root.turn(1); return accept; }
+            if (event.text == Key.Return) { root.accepted(); return accept; }
+            return reject;
+        }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        Cell { text: "←"; color: Theme.muted; font-size: 16px; }
+        Cell { text: root.options[root.at]; horizontal-stretch: 1; min-width: 0px; horizontal-alignment: center; font-size: 16px; }
+        Cell { text: "→"; color: Theme.muted; font-size: 16px; }
+    }
+    TouchArea { clicked => { root.take-focus(); root.turn(1); } }
+}
+
+component Slot inherits VerticalLayout {
+    in property <FormField> field;
+    in property <string> value;
+    in property <bool> want-focus;
+    /// Raised to select what a refused form holds.
+    in property <int> again;
+    callback edited(string);
+    callback accepted();
+    callback entered();
+
+    spacing: 4px;
+    alignment: start;
+    Label { text: root.field.label; wrap: no-wrap; overflow: elide; }
+    if root.field.options.length == 0: LineEdit {
+        property <bool> want: root.want-focus;
+        property <int> again: root.again;
+        height: 34px;
+        text: root.value;
+        accessible-label: root.field.label;
+        changed want => { if (self.want) { self.focus(); } }
+        changed again => { if (self.want) { self.focus(); self.select-all(); } }
+        changed has-focus => { if (self.has-focus) { root.entered(); self.select-all(); } }
+        edited(text) => { root.edited(text); }
+        accepted => { root.accepted(); }
+        init => { if (root.want-focus) { self.focus(); } }
+    }
+    if root.field.options.length > 0: Choice {
+        property <bool> want: root.want-focus;
+        options: root.field.options;
+        start: root.field.chosen;
+        label: root.field.label;
+        changed want => { if (self.want) { self.take-focus(); } }
+        chosen(text) => { root.edited(text); }
+        accepted => { root.accepted(); }
+        entered => { root.entered(); }
+        init => { if (root.want-focus) { self.take-focus(); } }
+    }
+}
+
+export component FormDialog inherits Modal {
+    in property <string> title;
+    in property <string> hint;
+    in property <[FormField]> fields;
+    in-out property <[string]> values;
+    in property <string> accept-label;
+    in property <int> first;
+    in property <int> loads;
+    in property <int> submits;
+    in property <int> refusals;
+    in property <string> error;
+    callback act(string, [string]);
+    property <int> current: self.first;
+    property <int> columns: self.fields.length > 3 ? 2 : 1;
+    property <int> lines: ceil(self.fields.length / self.columns);
+
+    card-width: self.columns == 2 ? 760px : 600px;
+
+    function submit() { self.act("submit-form", self.values); }
+    changed submits => { self.submit(); }
+    // Another form took this one's place.
+    changed loads => { self.current = self.first; }
+
+    Text { text: root.title; font-size: Theme.large; color: Theme.ink; wrap: word-wrap; }
+    if root.hint != "": Label { text: root.hint; }
+    area := Rectangle {
+        height: root.lines * 64px;
+        for field[index] in root.fields: Slot {
+            width: (area.width - (root.columns - 1) * 16px) / root.columns;
+            x: mod(index, root.columns) * (self.width + 16px);
+            y: floor(index / root.columns) * 64px;
+            field: field;
+            value: root.values[index];
+            want-focus: root.current == index;
+            again: root.refusals;
+            edited(text) => { root.values[index] = text; }
+            entered => { root.current = index; }
+            accepted => {
+                if (index == root.fields.length - 1) { root.submit(); }
+                else { root.current = index + 1; }
+            }
+        }
+    }
+    if root.error != "": ErrorText { text: root.error; font-size: 16px; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Ctrl+S {}", root.accept-label); primary: true; clicked => { root.submit(); } }
+    }
+}

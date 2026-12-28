@@ -47,6 +47,7 @@ export component SaleScreen inherits Rectangle {
             Btn { text: root.rights.reports ? @tr("Ctrl+R Laporan") : @tr("Ctrl+R Nota"); clicked => { root.act("open-report", []); } }
             Btn { text: @tr("Ctrl+K Kas"); clicked => { root.act("open-cash", []); } }
             Btn { text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
+            if root.rights.office: Btn { text: @tr("Ctrl+O Toko"); clicked => { root.act("open-office", []); } }
             Btn { text: @tr("Ctrl+B Pelanggan"); clicked => { root.act("open-customers", []); } }
             if root.rights.manage: Btn { text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
             Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }

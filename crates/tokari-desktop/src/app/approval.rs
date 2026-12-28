@@ -4,6 +4,7 @@ use tokari_core::{CoreError, Right, Session};
 use tokari_domain::{Cart, Money, Qty, format_decimal, format_rupiah};
 
 use super::corrections::CorrectionView;
+use super::form::OfficeTask;
 use super::{App, BeepKind, Dialog, Effect, Intent, Unconfirmed};
 
 /// What waits for a reason or someone's PIN.
@@ -17,6 +18,7 @@ pub(super) enum Asked {
     /// Discounts above the limit. Holds the note without them, or nothing when
     /// it is about to be paid.
     Discount(Option<Cart>),
+    Office(OfficeTask),
 }
 
 pub(super) struct Asking {
@@ -60,6 +62,8 @@ impl App {
             ),
             Asked::Count { .. } => "Ubah stok menjadi hasil hitungan?".into(),
             Asked::Drawer => "Buka laci tanpa penjualan".into(),
+            Asked::Office(OfficeTask::Adjust { .. }) => "Sesuaikan stok barang ini?".into(),
+            Asked::Office(OfficeTask::Finish { .. }) => "Selesaikan opname?".into(),
             Asked::Discount(_) => {
                 let most = self.core.quote(&self.cart)?.highest_discount();
                 format!(
@@ -117,7 +121,7 @@ impl App {
                         return Err(e);
                     }
                 };
-                self.do_asked(&allowed, asking, &reason)
+                self.do_asked(s, &allowed, asking, &reason)
             }
             _ => {
                 self.asking = Some(asking);
@@ -128,6 +132,7 @@ impl App {
 
     fn do_asked(
         &mut self,
+        asker: &Session,
         s: &Session,
         asking: Asking,
         reason: &str,
@@ -149,6 +154,10 @@ impl App {
                 if before.is_none() {
                     self.dialog = Dialog::Pay;
                 }
+                Ok(Vec::new())
+            }
+            Asked::Office(task) => {
+                self.do_office_task(asker, s, task)?;
                 Ok(Vec::new())
             }
             Asked::Drawer => {

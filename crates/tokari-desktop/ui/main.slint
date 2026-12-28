@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem } from "theme.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem, ColumnItem, TableRow, ActionItem, FormField } from "theme.slint";
 import { SaleScreen } from "sale.slint";
 import { PayDialog, PayReferenceDialog, QtyDialog, ConfirmDialog } from "pay.slint";
 import { SearchDialog } from "search.slint";
@@ -20,9 +20,10 @@ import { CashScreen, CashMoveDialog, CashCountDialog, CashDiffDialog, BalancesDi
 import { AskDialog, HandOverDialog } from "approval.slint";
 import { HoldDialog, HeldDialog } from "held.slint";
 import { UsersScreen } from "users.slint";
+import { OfficeScreen, FormDialog } from "office.slint";
 import { DiscountDialog, OpenPriceDialog, UnitsDialog, OffersDialog } from "pricing.slint";
 
-export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem }
+export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem, ColumnItem, TableRow, ActionItem, FormField }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
@@ -241,6 +242,31 @@ export component MainWindow inherits Window {
     in property <bool> report-full;
     in property <bool> report-show-profit;
 
+    in property <string> office-title;
+    in property <string> office-period;
+    in property <[ColumnItem]> office-columns;
+    in property <[string]> office-names;
+    in property <int> office-wide;
+    in property <[TableRow]> office-rows;
+    in property <[string]> office-total;
+    in property <string> office-note;
+    in property <int> office-selected;
+    in property <string> office-position;
+    in property <[ActionItem]> office-actions;
+    in property <string> office-search;
+    in property <int> office-opened;
+    in property <string> form-title;
+    in property <string> form-hint;
+    in property <[FormField]> form-fields;
+    in-out property <[string]> form-values;
+    in property <string> form-accept;
+    in property <int> form-first;
+    in property <int> form-loads;
+    in property <int> refusals;
+    property <int> form-submits;
+    in property <string> confirm-title;
+    in property <string> confirm-accept;
+
     property <bool> scan-focused;
     /// A character arrived while a yes/no question was open, so it came from a
     /// scanner or a stray key and the next Enter must not count as "yes".
@@ -262,6 +288,8 @@ export component MainWindow inherits Window {
     pure callback change-for(string, string) -> string;
     callback sum-counts([string]) -> string;
     pure callback is-printable(string) -> bool;
+    /// The page offers this letter with Ctrl.
+    pure callback is-action([ActionItem], string) -> bool;
     pure callback is-listed([string], string) -> bool;
     /// The saved Windows printer is no longer installed.
     out property <bool> printer-missing: (self.printer-kind == 1 || self.printer-kind == 3) && self.printer-name != ""
@@ -270,12 +298,13 @@ export component MainWindow inherits Window {
     function confirming() -> bool {
         return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error"
             || self.dialog == "restore" || self.dialog == "import" || self.dialog == "erase"
-            || self.dialog == "discard";
+            || self.dialog == "discard" || self.dialog == "confirm";
     }
 
     function confirm() {
         if (self.dialog == "clear") { self.act("confirm-clear", []); }
         else if (self.dialog == "zero") { self.act("confirm-zero", []); }
+        else if (self.dialog == "confirm") { self.act("accept", []); }
         else if (self.dialog == "discard") { self.act("confirm-discard", []); }
         else if (self.dialog == "erase") { self.act("confirm-erase", []); }
         else if (self.dialog == "restore") { self.act("confirm-restore", []); }
@@ -292,12 +321,14 @@ export component MainWindow inherits Window {
     // The recovery button is not focused: it takes Tab or a click.
     /// Screens without an input field, once no dialog has one either.
     function focus-keys() {
-        if (self.dialog == "" && (self.screen == "report" || (self.screen == "cash" && self.cash-open))) {
+        if (self.dialog == "" && (self.screen == "report" || (self.screen == "cash" && self.cash-open) || (self.screen == "office" && self.office-search == ""))) {
             keys.focus();
         }
     }
 
     changed cash-open => { self.focus-keys(); }
+    changed office-opened => { self.typed = false; self.focus-keys(); }
+    changed office-search => { self.focus-keys(); }
 
     changed screen => {
         if (self.screen == "recovery") { keys.focus(); }
@@ -355,7 +386,7 @@ export component MainWindow inherits Window {
     function shortcut(event: KeyEvent) -> EventResult {
         if (self.busy) { return accept; }
         if (self.screen != "sale" && self.screen != "products" && self.screen != "settings"
-            && self.screen != "report" && self.screen != "cash" && self.screen != "customers" && self.screen != "users" && !self.confirming()) {
+            && self.screen != "report" && self.screen != "cash" && self.screen != "customers" && self.screen != "users" && self.screen != "office" && !self.confirming()) {
             return reject;
         }
         if (event.text == Key.Escape) { self.act("escape", []); return accept; }
@@ -385,6 +416,26 @@ export component MainWindow inherits Window {
             return accept;
         }
         if (self.dialog == "ask") { return reject; }
+        if (self.dialog == "form") {
+            if (event.modifiers.control && event.text.to-lowercase() == "s") { self.form-submits += 1; return accept; }
+            return reject;
+        }
+        if (self.screen == "office" && self.dialog == "") {
+            if (event.text == Key.UpArrow) { self.act("office-move", ["-1"]); return accept; }
+            if (event.text == Key.DownArrow) { self.act("office-move", ["1"]); return accept; }
+            if (event.text == Key.PageUp) { self.act("office-move", ["-10"]); return accept; }
+            if (event.text == Key.PageDown) { self.act("office-move", ["10"]); return accept; }
+            if (event.modifiers.control && self.is-action(self.office-actions, event.text.to-lowercase())) {
+                self.act("office-key", [event.text.to-lowercase()]);
+                return accept;
+            }
+            if (!keys.has-focus) { return reject; }
+            // The Enter that ends a scan does not open a row.
+            if (!event.modifiers.control && self.is-printable(event.text)) { self.typed = true; return accept; }
+            if (event.text == Key.Return && self.typed) { self.typed = false; return accept; }
+            if (event.text == Key.Return) { self.act("office-enter", [""]); return accept; }
+            return reject;
+        }
         if (self.screen == "users") {
             if (event.text == Key.UpArrow) { self.act("move-user", ["-1"]); return accept; }
             if (event.text == Key.DownArrow) { self.act("move-user", ["1"]); return accept; }
@@ -421,10 +472,12 @@ export component MainWindow inherits Window {
             }
             if (self.dialog != "") { return reject; }
             if (event.modifiers.control && event.text.to-lowercase() == "t") { self.act("toggle-low", []); return accept; }
+            if (event.modifiers.control && event.text.to-lowercase() == "o") { self.act("open-office", []); return accept; }
             if (event.modifiers.control && self.form-id != "") {
                 if (event.text.to-lowercase() == "m") { self.act("open-stock-in", [self.form-id]); return accept; }
                 if (event.text.to-lowercase() == "h") { self.act("open-stock-count", [self.form-id]); return accept; }
                 if (event.text.to-lowercase() == "k") { self.act("open-stock-card", [self.form-id]); return accept; }
+                if (event.text.to-lowercase() == "d") { self.act("open-details", [self.form-id]); return accept; }
                 if (event.text.to-lowercase() == "u") { self.act("open-units", [self.form-id]); return accept; }
                 if (event.text.to-lowercase() == "g") { self.act("open-offers", [self.form-id]); return accept; }
             }
@@ -439,7 +492,8 @@ export component MainWindow inherits Window {
             if (self.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "s") { self.save-settings(); return accept; }
             return reject;
         }
-        if (self.screen == "report") {
+        // Notes are opened from the back office as well.
+        if (self.screen == "report" || (self.screen == "office" && self.dialog != "search")) {
             if (self.dialog == "receipt") {
                 if (event.text == Key.F9) { self.act("reprint", []); return accept; }
                 if (event.modifiers.control && event.text.to-lowercase() == "s") { self.act("save-pdf", []); return accept; }
@@ -471,6 +525,7 @@ export component MainWindow inherits Window {
             }
             if (self.dialog != "") { return reject; }
             if (event.modifiers.control && event.text.to-lowercase() == "f") { self.act("open-find-note", []); return accept; }
+            if (event.modifiers.control && event.text.to-lowercase() == "o") { self.act("open-office", []); return accept; }
             if (event.text == Key.LeftArrow) { self.act("report-day", ["-1"]); return accept; }
             if (event.text == Key.RightArrow) { self.act("report-day", ["1"]); return accept; }
             if (event.text == Key.UpArrow) { self.act("move-sale", ["-1"]); return accept; }
@@ -586,6 +641,7 @@ export component MainWindow inherits Window {
             if (event.text.to-lowercase() == "l") { self.act("logout", []); return accept; }
             if (event.text.to-lowercase() == "p") { self.act("open-products", []); return accept; }
             if (event.text.to-lowercase() == "b") { self.act("open-customers", []); return accept; }
+            if (event.text.to-lowercase() == "o") { self.act("open-office", []); return accept; }
             if (event.text == ",") { self.act("open-settings", []); return accept; }
             if (event.text.to-lowercase() == "k") { self.act("open-cash", []); return accept; }
             if (event.text.to-lowercase() == "h") { self.act("open-hold", []); return accept; }
@@ -796,6 +852,25 @@ export component MainWindow inherits Window {
             name <=> root.form-user;
             role <=> root.form-role;
             pin <=> root.form-pin;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.screen == "office": OfficeScreen {
+            title: root.office-title;
+            period: root.office-period;
+            columns: root.office-columns;
+            names: root.office-names;
+            wide: root.office-wide;
+            rows: root.office-rows;
+            total: root.office-total;
+            note: root.office-note;
+            selected: root.office-selected;
+            position: root.office-position;
+            actions: root.office-actions;
+            search: root.office-search;
+            opened: root.office-opened;
+            want-focus: root.dialog == "";
+            notice: root.dialog == "" ? root.notice : "";
+            error: root.dialog == "" ? root.error : "";
             act(name, args) => { root.act(name, args); }
         }
         if root.screen == "fatal": Rectangle {
@@ -1108,6 +1183,25 @@ export component MainWindow inherits Window {
             now: root.stock-now;
             base: root.stock-unit;
             moves: root.stock-card;
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "form": FormDialog {
+            title: root.form-title;
+            hint: root.form-hint;
+            fields: root.form-fields;
+            values <=> root.form-values;
+            accept-label: root.form-accept;
+            first: root.form-first;
+            loads: root.form-loads;
+            submits: root.form-submits;
+            refusals: root.refusals;
+            error: root.error;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.dialog == "confirm": ConfirmDialog {
+            title: root.confirm-title;
+            accept-label: @tr("Enter {}", root.confirm-accept);
+            accept => { root.confirm(); }
             cancel => { root.act("escape", []); }
         }
         if root.dialog == "clear": ConfirmDialog {

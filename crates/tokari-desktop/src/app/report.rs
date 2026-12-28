@@ -234,6 +234,7 @@ impl App {
                     }
                 }
             }
+            Intent::OpenOffice => self.open_office(s, super::office::Page::Menu)?,
             Intent::OpenFindNote => self.dialog = Dialog::FindNote,
             Intent::ExportReport => {
                 let dir = self.output_dir().join("laporan");

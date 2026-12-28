@@ -174,6 +174,10 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
             .into()
     });
     ui.on_is_printable(|text| is_printable(&text));
+    ui.on_is_action(|actions, key| {
+        use slint::Model;
+        actions.iter().any(|a| a.key == key)
+    });
     ui.on_is_listed(|names, name| {
         use slint::Model;
         names.iter().any(|n| n == name)

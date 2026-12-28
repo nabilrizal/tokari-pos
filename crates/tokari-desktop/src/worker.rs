@@ -8,8 +8,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::app::{
-    App, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect, ImportView, Intent,
-    PayView, ProductView, ReportView, Screen, TermsView, UsersView, ViewState,
+    App, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect, FormView,
+    ImportView, Intent, OfficeView, PayView, ProductView, ReportView, Screen, TermsView, UsersView,
+    ViewState,
 };
 use crate::platform;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
@@ -19,9 +20,9 @@ use tokari_domain::{Method, format_decimal, format_rupiah};
 use tokari_print::Line;
 
 use crate::ui::{
-    BalanceItem, BestItem, CashMoveItem, CustomerItem, DebtItem, FailureItem, HeldItem, LineRow,
-    MainWindow, MoveItem, NoteItem, PartItem, ProductItem, ReceiptLine, ReturnItem, Rights,
-    ShiftItem, TermItem, UserItem,
+    ActionItem, BalanceItem, BestItem, CashMoveItem, ColumnItem, CustomerItem, DebtItem,
+    FailureItem, FormField, HeldItem, LineRow, MainWindow, MoveItem, NoteItem, PartItem,
+    ProductItem, ReceiptLine, ReturnItem, Rights, ShiftItem, TableRow, TermItem, UserItem,
 };
 
 pub enum Msg {
@@ -433,6 +434,7 @@ fn fill_team(ui: &MainWindow, view: &ViewState) {
         cash_reports: r.cash_reports,
         credit: r.credit,
         manage: r.manage,
+        office: r.office,
     });
     ui.set_times(view.times.as_str().into());
     ui.set_quick(strings(view.quick.iter().cloned()));
@@ -477,6 +479,53 @@ fn fill_users(ui: &MainWindow, view: &UsersView, loads: u32) {
     }
 }
 
+fn fill_office(ui: &MainWindow, view: &OfficeView) {
+    ui.set_office_title(view.title.as_str().into());
+    ui.set_office_period(view.period.as_str().into());
+    ui.set_office_columns(model(view.columns.iter().map(|c| ColumnItem {
+        figure: c.figure,
+        chars: c.chars as i32,
+    })));
+    ui.set_office_names(strings(view.columns.iter().map(|c| c.name.clone())));
+    ui.set_office_wide(view.wide as i32);
+    ui.set_office_rows(model(view.rows.iter().map(|row| TableRow {
+        cells: strings(row.iter().cloned()),
+    })));
+    ui.set_office_total(strings(view.total.iter().cloned()));
+    ui.set_office_note(view.note.as_str().into());
+    ui.set_office_selected(view.selected as i32);
+    ui.set_office_position(view.position.as_str().into());
+    ui.set_office_actions(model(view.actions.iter().map(|a| ActionItem {
+        key: a.key.as_str().into(),
+        text: format!("Ctrl+{} {}", a.key.to_uppercase(), a.label).into(),
+    })));
+    ui.set_office_search(view.search.as_str().into());
+    ui.set_office_opened(view.opened as i32);
+}
+
+fn fill_form(ui: &MainWindow, view: &FormView, loads: u32) {
+    if loads as i32 == ui.get_form_loads() {
+        // Refused: what was typed stays and is ready to be replaced.
+        if !ui.get_error().is_empty() {
+            ui.set_refusals(ui.get_refusals() + 1);
+        }
+        return;
+    }
+    ui.set_form_title(view.title.as_str().into());
+    ui.set_form_hint(view.hint.as_str().into());
+    ui.set_form_accept(view.accept.as_str().into());
+    ui.set_form_values(strings(view.fields.iter().map(|f| f.value.clone())));
+    ui.set_form_fields(model(view.fields.iter().map(|f| FormField {
+        label: f.label.as_str().into(),
+        options: strings(f.options.iter().cloned()),
+        chosen: f.options.iter().position(|o| *o == f.value).unwrap_or(0) as i32,
+    })));
+    // Typing comes first; what is chosen has a sensible start.
+    let first = view.fields.iter().position(|f| f.options.is_empty());
+    ui.set_form_first(first.unwrap_or(0) as i32);
+    ui.set_form_loads(loads as i32);
+}
+
 pub fn apply(ui: &MainWindow, frame: Frame) {
     let view = frame.view;
     let screen = match &view.screen {
@@ -493,6 +542,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Screen::Cash => "cash",
         Screen::Customers => "customers",
         Screen::Users => "users",
+        Screen::Office => "office",
     };
     let dialog = match &view.dialog {
         Dialog::None => "",
@@ -618,6 +668,12 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         }
         Dialog::StockCount => "stock-count",
         Dialog::StockCard => "stock-card",
+        Dialog::Form => "form",
+        Dialog::Confirm { title, accept } => {
+            ui.set_confirm_title(title.as_str().into());
+            ui.set_confirm_accept(accept.as_str().into());
+            "confirm"
+        }
         Dialog::Error { .. } => "error",
     };
     if screen == "settings" && ui.get_screen() != "settings" {
@@ -711,6 +767,12 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     }
     if let Some(import) = &view.import {
         fill_import(ui, import);
+    }
+    if let Some(office) = &view.office {
+        fill_office(ui, office);
+    }
+    if let Some(form) = &view.form {
+        fill_form(ui, form, view.form_loads);
     }
     fill_team(ui, &view);
     ui.set_busy(false);

@@ -65,7 +65,7 @@ pub fn drawer_count(typed: &[String]) -> Option<DrawerCount> {
 }
 
 impl App {
-    fn load_drawer(&mut self, s: &Session) -> Result<(), CoreError> {
+    pub(super) fn load_drawer(&mut self, s: &Session) -> Result<(), CoreError> {
         let shift = self.core.shift()?;
         self.drawer = Some(Drawer {
             moves: match &shift {
@@ -153,13 +153,19 @@ impl App {
                 self.load_drawer(s)?;
                 self.notice = "Kas dibuka.".into();
             }
+            (
+                Dialog::None,
+                Intent::OpenCashMove {
+                    kind: CashKind::Out,
+                },
+            ) if open => self.ask_form(super::form::Form::cash_out()),
             (Dialog::None, Intent::OpenCashMove { kind }) if open => {
                 self.dialog = Dialog::CashMove { kind };
             }
             (Dialog::CashMove { kind }, Intent::CashMove { amount, reason }) => {
                 let amount =
                     self.typed_amount(&amount, "Isi nominal dengan angka saja, contoh 50000.")?;
-                self.core.move_cash(s, kind, Money(amount), &reason)?;
+                self.core.move_cash(s, kind, Money(amount), &reason, None)?;
                 self.dialog = Dialog::None;
                 self.load_drawer(s)?;
                 let what = match kind {

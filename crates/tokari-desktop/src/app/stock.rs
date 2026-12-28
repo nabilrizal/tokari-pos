@@ -2,7 +2,6 @@
 
 use tokari_core::{CoreError, PackForm, Right, Session, unlikely_cost};
 use tokari_data::products::ProductRow;
-use tokari_data::stock::MoveKind;
 use tokari_domain::{
     Money, Qty, SellableUnit, UnitCost, format_qty, format_rupiah, format_stock, normalize_barcode,
 };
@@ -70,9 +69,19 @@ pub(super) struct SearchHit {
     pub unit: SellableUnit,
     row: ProductRow,
     size: u32,
+    codes: Vec<String>,
 }
 
 impl SearchHit {
+    pub fn product_id(&self) -> &str {
+        &self.row.product_id
+    }
+
+    /// Whether `text` is a barcode of this very unit.
+    pub fn is_code(&self, text: &str) -> bool {
+        normalize_barcode(text).is_some_and(|code| self.codes.contains(&code))
+    }
+
     pub fn view(&self) -> ProductView {
         let mut view = product_view(&self.row);
         view.price = match self.unit.open_price {
@@ -115,9 +124,10 @@ impl App {
                     unit: sold,
                     row: row.clone(),
                     size: unit.size,
+                    codes: unit.barcodes,
                 };
                 match &code {
-                    Some(code) if unit.barcodes.contains(code) => hits.insert(0, hit),
+                    Some(code) if hit.codes.contains(code) => hits.insert(0, hit),
                     _ => hits.push(hit),
                 }
             }
@@ -185,14 +195,7 @@ impl App {
                     .iter()
                     .map(|m| MoveView {
                         time: self.core.local_time(m.at),
-                        kind: match m.kind {
-                            MoveKind::Sale => "Terjual",
-                            MoveKind::Receive => "Barang masuk",
-                            MoveKind::Count => "Hitung stok",
-                            MoveKind::Void => "Nota batal",
-                            MoveKind::Return => "Retur",
-                        }
-                        .into(),
+                        kind: super::office::move_label(m.kind).into(),
                         qty: match m.qty.0 > 0 {
                             true => format!("+{}", format_qty(m.qty)),
                             false => format_qty(m.qty),

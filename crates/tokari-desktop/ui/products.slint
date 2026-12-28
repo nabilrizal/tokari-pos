@@ -127,6 +127,7 @@ export component ProductsScreen inherits Rectangle {
             }
             if root.rights.price: Btn { text: @tr("Unduh templat Excel"); clicked => { root.act("save-template", []); } }
             if root.rights.price: Btn { text: @tr("Ctrl+I Impor"); clicked => { root.pick-import(); } }
+            if !root.rights.sell && root.rights.office: Btn { text: @tr("Ctrl+O Toko"); clicked => { root.act("open-office", []); } }
             if root.rights.sell: Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
             if !root.rights.sell: Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
         }
@@ -251,6 +252,7 @@ export component ProductsScreen inherits Rectangle {
                     if root.id != "": HorizontalLayout {
                         spacing: 8px;
                         Btn { text: @tr("Ctrl+K Kartu stok"); height: 38px; clicked => { root.act("open-stock-card", [root.id]); } }
+                        if root.rights.office: Btn { text: @tr("Ctrl+D Rincian"); height: 38px; clicked => { root.act("open-details", [root.id]); } }
                         if root.rights.price: Btn {
                             text: root.confirm-archive ? @tr("Tekan lagi") : @tr("Arsipkan");
                             height: 38px;
