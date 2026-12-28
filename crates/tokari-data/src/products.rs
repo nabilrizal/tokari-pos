@@ -152,3 +152,10 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Produc
 pub fn price_of(conn: &Connection, product_id: &str) -> Result<Money, DataError> {
     Ok(get(conn, product_id)?.price)
 }
+
+/// Every product that has not been archived.
+pub fn all(conn: &Connection) -> Result<Vec<ProductRow>, DataError> {
+    let mut stmt = conn.prepare(SELECT)?;
+    let rows = stmt.query_map([], from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}

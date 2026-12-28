@@ -24,7 +24,11 @@ pub fn sellable(row: ProductRow) -> SellableUnit {
     }
 }
 
-fn product_input(name: &str, price: Money, barcode: &str) -> Result<ProductInput, CoreError> {
+pub(crate) fn product_input(
+    name: &str,
+    price: Money,
+    barcode: &str,
+) -> Result<ProductInput, CoreError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 100 {
         return Err(CoreError::InvalidInput(

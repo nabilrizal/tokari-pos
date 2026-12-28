@@ -10,6 +10,7 @@ tokari-domain.workspace = true
 tokari-data.workspace = true
 tokari-print.workspace = true
 tokari-devices.workspace = true
+tokari-sheet.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 argon2 = "0.6"
 getrandom = "0.3"

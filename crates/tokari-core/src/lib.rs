@@ -6,7 +6,10 @@ mod catalog;
 mod checkout;
 mod clock;
 mod config;
+mod files;
+mod import;
 mod printing;
+mod report;
 
 use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
@@ -17,7 +20,9 @@ pub use catalog::*;
 pub use checkout::Checkout;
 pub use clock::*;
 pub use config::*;
+pub use import::{ImportAction, ImportFailure, ImportItem, ImportPlan};
 pub use printing::PrintJob;
+pub use report::DayReport;
 
 #[derive(Debug)]
 pub enum CoreError {

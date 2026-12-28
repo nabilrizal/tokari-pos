@@ -220,21 +220,6 @@ pub struct App {
     saved: u32,
 }
 
-/// Rupiah typed by a person: digits, optionally grouped with dots.
-pub fn parse_amount(text: &str) -> Option<i64> {
-    let text = text.trim();
-    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
-    let mut groups = text.split('.');
-    let first = groups.next()?;
-    let rest: Vec<&str> = groups.collect();
-    let grouped_right =
-        rest.is_empty() || first.len() <= 3 && rest.iter().all(|g| g.len() == 3 && digits(g));
-    if !digits(first) || !grouped_right {
-        return None;
-    }
-    text.replace('.', "").parse().ok()
-}
-
 fn message(error: &CoreError) -> String {
     match error {
         CoreError::InvalidPin => "PIN harus 6 angka.".into(),

@@ -1,0 +1,68 @@
+use std::path::{Path, PathBuf};
+
+use chrono::NaiveDate;
+use tokari_data::reports::{self, BestSeller, DaySummary, SaleHead};
+use tokari_domain::Qty;
+use tokari_sheet::csv_bytes;
+
+use crate::files::write_new;
+use crate::{Core, CoreError};
+
+const BEST_SELLERS: usize = 50;
+
+#[derive(Debug, Clone)]
+pub struct DayReport {
+    pub date: NaiveDate,
+    pub summary: DaySummary,
+    pub best: Vec<BestSeller>,
+    /// Newest first.
+    pub sales: Vec<SaleHead>,
+}
+
+/// Without grouping, so a spreadsheet reads it as a number.
+fn plain_qty(qty: Qty) -> String {
+    match qty.0 % 1000 {
+        0 => (qty.0 / 1000).to_string(),
+        part => format!("{},{part:03}", qty.0 / 1000),
+    }
+}
+
+impl Core {
+    pub fn today(&self) -> NaiveDate {
+        self.clock.local(self.clock.now()).date()
+    }
+
+    pub fn day_report(&self, date: NaiveDate) -> Result<DayReport, CoreError> {
+        let conn = self.db.read();
+        Ok(DayReport {
+            date,
+            summary: reports::summary(conn, date)?,
+            best: reports::best_sellers(conn, date, BEST_SELLERS)?,
+            sales: reports::sales_on(conn, date)?,
+        })
+    }
+
+    /// Writes one row per item sold that day as CSV.
+    pub fn export_day(&self, date: NaiveDate, dir: &Path) -> Result<PathBuf, CoreError> {
+        let header = [
+            "nomor", "tanggal", "jam", "kasir", "nama", "qty", "harga", "subtotal",
+        ];
+        let mut rows = vec![header.map(String::from).to_vec()];
+        for line in reports::lines_on(self.db.read(), date)? {
+            rows.push(vec![
+                line.number,
+                date.to_string(),
+                self.clock
+                    .local(line.created_at)
+                    .format("%H:%M")
+                    .to_string(),
+                line.cashier,
+                line.name,
+                plain_qty(line.qty),
+                line.unit_price.0.to_string(),
+                line.subtotal.0.to_string(),
+            ]);
+        }
+        write_new(dir, &format!("penjualan-{date}"), "csv", &csv_bytes(&rows))
+    }
+}

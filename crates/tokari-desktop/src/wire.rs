@@ -5,9 +5,9 @@ use std::sync::mpsc::Sender;
 
 use slint::ComponentHandle;
 use tokari_core::{SetupInput, StoreProfile};
-use tokari_domain::{Money, format_rupiah};
+use tokari_domain::{Money, format_rupiah, parse_amount};
 
-use crate::app::{Intent, parse_amount};
+use crate::app::Intent;
 use crate::ui::MainWindow;
 use crate::ui_intent;
 use crate::worker::Msg;
