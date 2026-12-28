@@ -231,7 +231,7 @@ fn plan(existing: Vec<ProductRow>, rows: &[Row], update: bool) -> ImportPlan {
             None if names_in_file.contains(&input.name.to_lowercase()) => {
                 plan.failures.push(ImportFailure {
                     row: row.number,
-                    reason: "Nama sama dengan baris lain di berkas ini. Beri nama berbeda atau isi barcode.",
+                    reason: "Nama sama dengan baris lain. Ganti namanya atau isi barcode.",
                 });
                 continue;
             }
