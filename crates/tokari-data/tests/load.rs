@@ -66,9 +66,13 @@ fn day_report_under_1s_with_100k_sales() {
              WITH RECURSIVE k(j) AS (SELECT 1 UNION ALL SELECT j + 1 FROM k WHERE j < 3)
              INSERT INTO sale_item SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000, 2000
                FROM sale s, k;
+             INSERT INTO payment (id, sale_id, method, amount, tendered, change)
+               SELECT id || m, id, m, 4500, 4500, 0 FROM sale, (SELECT 'cash' m UNION SELECT 'qris');
              INSERT INTO sale_return
                SELECT 'r' || id, 'R-' || number, id, 'return', business_date, created_at, user_id, 'x', 3000, NULL
                FROM sale;
+             INSERT INTO return_payment (id, return_id, method, amount)
+               SELECT id, id, 'cash', total FROM sale_return;
              INSERT INTO sale_return_item
                SELECT 'r' || id, 'r' || sale_id, id, 1000, 3000, 2000, 1 FROM sale_item WHERE line_no = 1;",
         )?;
@@ -83,5 +87,6 @@ fn day_report_under_1s_with_100k_sales() {
     let took = start.elapsed();
     println!("day report {took:?}");
     assert_eq!((summary.sales, summary.profit), (300, Money(300_000 * 2)));
+    assert_eq!(summary.methods.total(), summary.total);
     assert!(took < Duration::from_secs(1), "{took:?}");
 }

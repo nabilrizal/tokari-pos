@@ -260,6 +260,9 @@ export component MainWindow inherits Window {
         self.highlight = 0;
     }
 
+    // The button that marked it goes away, and its focus with it.
+    changed pending => { if (self.dialog == "receipt") { keys.focus(); } }
+
     forward-focus: keys;
     init => { Palette.color-scheme = ColorScheme.light; }
 

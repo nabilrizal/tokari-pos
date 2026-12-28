@@ -35,7 +35,7 @@ export component SaleScreen inherits Rectangle {
 
         HorizontalLayout {
             spacing: 12px;
-            Text { text: @tr("Kasir: {}", root.user-name); font-size: Theme.body; color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; min-width: 0px; }
+            Text { text: root.user-name; accessible-label: @tr("Kasir: {}", root.user-name); font-size: Theme.body; color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; min-width: 0px; }
             Btn { text: @tr("Ctrl+R Laporan"); clicked => { root.act("open-report", []); } }
             Btn { text: @tr("Ctrl+K Kas"); clicked => { root.act("open-cash", []); } }
             Btn { text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }

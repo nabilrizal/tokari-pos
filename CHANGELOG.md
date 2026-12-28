@@ -1,5 +1,20 @@
 # Catatan perubahan
 
+## 0.6.0 - 2026-12-29
+
+- Cara bayar baru: QRIS statis, transfer, dan kartu lewat mesin EDC, dengan
+  nomor referensi. Satu nota bisa dibayar dengan beberapa cara
+- Transfer bisa dicatat menunggu, lalu ditandai masuk dari laporan
+- Pelanggan (Ctrl+B) dan kasbon: batas per pelanggan, jatuh tempo, umur utang,
+  cicilan, dan riwayat. Data pelanggan bisa dihapus setelah kasbonnya lunas
+- Retur mengurangi kasbon nota itu dulu. Sisanya kembali tunai atau lewat cara
+  bayar asalnya
+- Kas: setoran, laporan X tanpa menutup kas, dan rincian per cara bayar. Uang di
+  laci hanya menghitung tunai
+- Laporan harian menampilkan omzet per cara bayar dan cicilan yang masuk
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.5.0 tidak bisa membuka data 0.6.0
+
 ## 0.5.0 - 2026-12-29
 
 - Batalkan seluruh nota di hari yang sama, atau retur sebagian barang kapan

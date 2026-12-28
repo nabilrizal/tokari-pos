@@ -33,14 +33,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.5.0-setup.exe`.
+   unduh `tokari-pos-0.6.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.5.0-setup.exe
+   Get-FileHash .\tokari-pos-0.6.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -54,9 +54,11 @@ Butuh Windows 10 atau 11 64-bit.
 - Produk dengan nama, harga, barcode, dan satuan besar (misalnya dus isi 40)
 - Stok: barang masuk, hitung stok, kartu stok, dan daftar stok menipis
 - Modal rata-rata dan laba kotor harian
-- Jual tunai lewat scan atau pencarian, seluruhnya bisa lewat keyboard
+- Jual lewat scan atau pencarian, seluruhnya bisa lewat keyboard
+- Bayar tunai, QRIS statis, transfer, kartu (mesin EDC), atau campuran
+- Pelanggan dan kasbon: batas, jatuh tempo, cicilan, dan riwayat
 - Batalkan nota dan retur sebagian barang, dengan PIN dan alasan
-- Buka dan tutup kas, uang masuk dan keluar laci, dan selisih saat ditutup
+- Buka dan tutup kas, uang masuk dan keluar laci, setoran, laporan X, dan selisih saat ditutup
 - Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
 - Struk ke printer biasa, di pojok kertas A4
 - Peringatan bila Windows gagal mencetak struk
@@ -67,7 +69,7 @@ Butuh Windows 10 atau 11 64-bit.
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: bayar non-tunai, kasbon, diskon, supplier, dan katalog barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
+Belum ada: banyak kasir, diskon, supplier, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
 
 ## Tombol
 
@@ -79,6 +81,8 @@ Belum ada: bayar non-tunai, kasbon, diskon, supplier, dan katalog barang. Lihat 
 | F9 | Cetak ulang (yang gagal tercetak didahulukan) |
 | F10 | Cari nota untuk dibatalkan atau diretur |
 | F12 | Bayar |
+| F4 sampai F8 | Di layar bayar: tunai sebagian, QRIS, transfer, kartu, kasbon |
+| Ctrl+B | Pelanggan dan kasbon (di layar jual) |
 | Ctrl+Z | Batalkan penambahan terakhir |
 | Del | Hapus baris terpilih |
 | Esc | Tutup dialog, atau kosongkan nota |
@@ -155,13 +159,34 @@ yang terbuka:
 - **Ctrl+T** meretur sebagian barang, kapan saja. Barang masuk stok lagi, atau
   tandai rusak supaya tidak dijual lagi.
 
-Nota aslinya tetap tersimpan. Uang kembali selalu tunai, dan mengurangi laporan
+Bila nota itu kasbon, utangnya dikurangi dulu. Sisanya dikembalikan tunai, atau
+lewat cara bayar nota itu dengan **Ctrl+G**. Tokari hanya mencatat; uang QRIS,
+transfer, dan kartu Anda kembalikan sendiri.
+
+Nota aslinya tetap tersimpan. Retur mengurangi laporan
 di hari retur itu dibuat, bukan di hari barangnya terjual.
+
+## Bayar dan kasbon
+
+Tekan **F12**. Ketik uang tunai lalu Enter, atau kosongkan bila uangnya pas.
+Untuk cara lain, kosongkan nominalnya lalu tekan **F5** (QRIS), **F6**
+(transfer), **F7** (kartu), atau **F8** (kasbon). Untuk campuran, ketik nominal
+tiap bagian dulu; bagian tunai dengan **F4**. Esc menghapus bagian terakhir.
+
+Tokari tidak tersambung ke bank atau penyedia QRIS. Kasir yang memastikan
+uangnya sudah masuk. Transfer yang belum masuk bisa dicatat menunggu (Ctrl+B),
+lalu ditandai masuk dari notanya di Laporan (Ctrl+Y).
+
+Di layar Pelanggan (**Ctrl+B**), **Ctrl+T** menerima cicilan dan **Ctrl+O**
+membuka riwayat. Cicilan melunasi utang tertua dulu. Jatuh tempo diatur di
+Pengaturan, bawaannya 30 hari.
 
 ## Kas
 
 Tekan **Ctrl+K**, isi modal awal di laci, lalu mulai berjualan. Uang yang masuk
-atau keluar selain dari penjualan dicatat dengan Ctrl+M dan Ctrl+K di layar itu.
+atau keluar selain dari penjualan dicatat dengan Ctrl+M dan Ctrl+K di layar itu,
+dan setoran ke pemilik dengan Ctrl+S. **Ctrl+X** menampilkan laporan sementara.
+Hanya tunai yang dihitung sebagai isi laci.
 
 Saat tutup kas (Ctrl+T), isi dulu jumlah tiap pecahan. Uang yang seharusnya ada
 baru tampil setelah itu, dan selisihnya harus diberi alasan. Laporannya bisa
@@ -249,6 +274,8 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.4.0](docs/superpowers/specs/2026-12-28-tokari-0.4.0-design.md)
 - [Rancangan 0.4.1](docs/superpowers/specs/2026-12-29-tokari-0.4.1-design.md)
 - [Rancangan 0.5.0](docs/superpowers/specs/2026-12-29-tokari-0.5.0-design.md)
+- [Rancangan 0.6.0](docs/superpowers/specs/2026-12-29-tokari-0.6.0-design.md)
+- [Rencana sampai 1.0](docs/rencana-1.0.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)
 - [Catatan perubahan](CHANGELOG.md)

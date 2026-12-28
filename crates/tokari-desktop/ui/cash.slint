@@ -51,8 +51,8 @@ export component CashScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             Heading { text: @tr("Kas"); vertical-alignment: center; horizontal-stretch: 1; }
-            if root.open: Btn { text: @tr("Ctrl+M Uang masuk"); clicked => { root.act("open-cash-move", ["in"]); } }
-            if root.open: Btn { text: @tr("Ctrl+K Uang keluar"); clicked => { root.act("open-cash-move", ["out"]); } }
+            if root.open: Btn { text: @tr("Ctrl+M Masuk"); clicked => { root.act("open-cash-move", ["in"]); } }
+            if root.open: Btn { text: @tr("Ctrl+K Keluar"); clicked => { root.act("open-cash-move", ["out"]); } }
             if root.open: Btn { text: @tr("Ctrl+S Setor"); clicked => { root.act("open-cash-move", ["drop"]); } }
             if root.open: Btn { text: @tr("Ctrl+X Laporan X"); clicked => { root.act("open-x-report", []); } }
             if root.open: Btn { text: @tr("Ctrl+T Tutup kas"); primary: true; clicked => { root.act("open-cash-count", []); } }

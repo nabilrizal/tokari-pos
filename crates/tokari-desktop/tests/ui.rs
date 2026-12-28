@@ -1122,6 +1122,32 @@ fn a_note_is_split_over_qris_and_a_debt_from_the_keyboard() {
 }
 
 #[test]
+fn the_note_keeps_the_keys_after_a_transfer_is_marked_with_tab() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    ui.command(Key::F6);
+    ui.ctrl("b");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+    ui.advance(600);
+    ui.enter();
+    ui.ctrl("r");
+    ui.enter();
+    assert!(ui.ui.get_pending());
+    for _ in 0..5 {
+        if ui.ui.get_pending() {
+            ui.key(Key::Tab);
+            ui.enter();
+        }
+    }
+    assert!(!ui.ui.get_pending());
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.ui.get_screen(), "report");
+}
+
+#[test]
 fn a_customer_is_added_and_changed_from_the_keyboard() {
     let mut ui = Ui::selling(PrinterConfig::None);
     ui.ctrl("b");
