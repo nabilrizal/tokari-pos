@@ -13,10 +13,11 @@ export component PrinterForm inherits VerticalLayout {
 
     Label { text: @tr("Printer struk"); }
     ComboBox {
-        model: [@tr("Tanpa printer"), @tr("Printer Windows (USB)"), @tr("Printer jaringan (LAN)")];
+        model: [@tr("Tanpa printer"), @tr("Printer struk Windows (USB)"),
+            @tr("Printer struk jaringan (LAN)"), @tr("Printer biasa (A4)")];
         current-index <=> root.kind;
     }
-    if root.kind == 1: ComboBox {
+    if root.kind == 1 || root.kind == 3: ComboBox {
         model: root.printers;
         selected(value) => { root.printer-name = value; }
         // Shows the saved printer, or takes the first one so that what is on
@@ -46,7 +47,11 @@ export component PrinterForm inherits VerticalLayout {
         }
     }
     if root.kind != 0: ComboBox {
-        model: [@tr("Kertas 58 mm"), @tr("Kertas 80 mm")];
+        model: root.kind == 3 ? [@tr("Lebar struk 58 mm"), @tr("Lebar struk 80 mm")]
+            : [@tr("Kertas 58 mm"), @tr("Kertas 80 mm")];
         current-index <=> root.paper;
+    }
+    if root.kind == 3: Label {
+        text: @tr("Struk dicetak di kiri atas. Satu struk memakai satu lembar A4.");
     }
 }

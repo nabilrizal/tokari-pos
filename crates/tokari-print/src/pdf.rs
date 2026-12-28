@@ -10,10 +10,8 @@ use krilla::text::{Font, TextDirection};
 use crate::{Line, Paper};
 
 /// The NL variant has no ligatures, so rules such as `----` stay as typed.
-const REGULAR: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf");
-const BOLD: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Bold.ttf");
-/// Every glyph is this wide, as a fraction of the font size.
-const ADVANCE: f32 = 0.6;
+pub const REGULAR: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf");
+pub const BOLD: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Bold.ttf");
 const POINTS_PER_MM: f32 = 72.0 / 25.4;
 
 #[derive(Debug)]
@@ -28,14 +26,10 @@ impl fmt::Display for PrintError {
 impl std::error::Error for PrintError {}
 
 pub fn pdf(lines: &[Line], paper: Paper) -> Result<Vec<u8>, PrintError> {
-    let (page_mm, printable_mm) = match paper {
-        Paper::Mm58 => (58.0, 48.0),
-        Paper::Mm80 => (80.0, 72.0),
-    };
-    let width = page_mm * POINTS_PER_MM;
-    let size = printable_mm * POINTS_PER_MM / (paper.cols() as f32 * ADVANCE);
-    let left = (page_mm - printable_mm) / 2.0 * POINTS_PER_MM;
-    let line_height = size * 1.35;
+    let width = paper.width_mm() * POINTS_PER_MM;
+    let size = paper.font_mm() * POINTS_PER_MM;
+    let left = paper.margin_mm() * POINTS_PER_MM;
+    let line_height = paper.line_mm() * POINTS_PER_MM;
     let margin = 4.0 * POINTS_PER_MM;
     let height = margin * 2.0 + line_height * lines.len().max(1) as f32;
 

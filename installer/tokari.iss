@@ -7,7 +7,7 @@
 [Setup]
 AppId={{7E1B3C52-9C4F-4E55-9B0B-2E2C6A1D5F10}
 AppName=Tokari POS
-AppVersion=0.4.0
+AppVersion=0.4.1
 AppPublisher=Tokari POS
 DefaultDirName={autopf}\Tokari POS
 DefaultGroupName=Tokari POS

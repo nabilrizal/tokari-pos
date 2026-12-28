@@ -12,6 +12,11 @@ pub enum PrinterConfig {
         name: String,
         paper: Paper,
     },
+    /// An ordinary printer, with the receipt in the corner of an A4 page.
+    Sheet {
+        name: String,
+        paper: Paper,
+    },
     Lan {
         host: String,
         port: u16,
@@ -22,7 +27,9 @@ pub enum PrinterConfig {
 impl PrinterConfig {
     pub(crate) fn validated(&self) -> Result<(), CoreError> {
         match self {
-            PrinterConfig::Windows { name, .. } if name.trim().is_empty() => {
+            PrinterConfig::Windows { name, .. } | PrinterConfig::Sheet { name, .. }
+                if name.trim().is_empty() =>
+            {
                 Err(CoreError::InvalidInput("Pilih printer Windows."))
             }
             PrinterConfig::Lan { host, port, .. } if host.trim().is_empty() || *port == 0 => Err(

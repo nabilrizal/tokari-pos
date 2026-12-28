@@ -94,7 +94,7 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
     })
 }
 
-/// `kind`: 0 none, 1 Windows printer, 2 network. `paper`: 0 is 58 mm, 1 is 80 mm.
+/// `kind`: 0 none, 1 Windows receipt printer, 2 network, 3 ordinary printer. `paper`: 0 is 58 mm, 1 is 80 mm.
 pub fn printer_config(kind: i32, name: &str, host: &str, port: &str, paper: i32) -> PrinterConfig {
     let paper = if paper == 1 { Paper::Mm80 } else { Paper::Mm58 };
     match kind {
@@ -106,6 +106,10 @@ pub fn printer_config(kind: i32, name: &str, host: &str, port: &str, paper: i32)
             host: host.trim().to_string(),
             // 0 is refused when the settings are saved.
             port: port.trim().parse().unwrap_or(0),
+            paper,
+        },
+        3 => PrinterConfig::Sheet {
+            name: name.to_string(),
             paper,
         },
         _ => PrinterConfig::None,
@@ -148,6 +152,13 @@ mod tests {
             PrinterConfig::Windows {
                 name: "Struk".into(),
                 paper: Paper::Mm80
+            }
+        );
+        assert_eq!(
+            printer_config(3, "Epson", "", "", 0),
+            PrinterConfig::Sheet {
+                name: "Epson".into(),
+                paper: Paper::Mm58
             }
         );
         assert_eq!(

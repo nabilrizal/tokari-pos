@@ -41,6 +41,24 @@ fn joined(core: &Core, id: &str, copy: bool) -> String {
     lines.into_iter().map(|l| l.text + "\n").collect()
 }
 
+fn text_of(job: &PrintJob) -> String {
+    job.lines.iter().map(|l| l.text.clone() + "\n").collect()
+}
+
+#[test]
+fn an_ordinary_printer_is_kept_and_gets_the_receipt() {
+    let printer = PrinterConfig::Sheet {
+        name: "Epson".into(),
+        paper: Paper::Mm80,
+    };
+    let (mut core, s, id) = sold(printer.clone());
+    assert_eq!(core.printer().unwrap(), printer);
+    let job = core.prepare_print(&s, &id, false).unwrap().unwrap();
+    assert_eq!(job.target, printer);
+    assert!(text_of(&job).contains("Indomie"));
+    assert!(job.lines.iter().any(|l| l.text.len() == Paper::Mm80.cols()));
+}
+
 #[test]
 fn receipt_lines_come_from_the_saved_sale() {
     let (core, _, id) = sold(PrinterConfig::None);
@@ -91,7 +109,7 @@ fn failed_print_keeps_the_sale_and_allows_a_copy() {
     core.finish_print(&job.job_id, result).unwrap();
     assert_eq!(core.last_sale_id().unwrap(), Some(id.clone()));
     let copy = core.prepare_print(&s, &id, true).unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&copy.bytes).contains("SALINAN"));
+    assert!(text_of(&copy).contains("SALINAN"));
     assert!(audit_actions(&core).contains(&"sale.reprint".to_string()));
 }
 
@@ -123,5 +141,5 @@ fn test_print_reaches_the_printer() {
     assert!(core.test_print(&PrinterConfig::None).is_err());
     let job = core.test_print(&lan(9100)).unwrap();
     assert!(job.job_id.is_empty());
-    assert!(String::from_utf8_lossy(&job.bytes).contains("Tes cetak"));
+    assert!(text_of(&job).contains("Tes cetak"));
 }

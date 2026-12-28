@@ -168,6 +168,10 @@ fn incomplete_printer_settings_are_rejected() {
             name: " ".into(),
             paper,
         },
+        PrinterConfig::Sheet {
+            name: " ".into(),
+            paper,
+        },
         PrinterConfig::Lan {
             host: "".into(),
             port: 9100,

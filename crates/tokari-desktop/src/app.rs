@@ -569,7 +569,7 @@ impl App {
     pub fn print_finished(&mut self, job: &PrintJob, result: Result<(), String>) {
         if job.job_id.is_empty() {
             self.notice = match &result {
-                Ok(()) => "Tes cetak terkirim.".into(),
+                Ok(()) => "Tes cetak terkirim tanpa galat. Periksa hasilnya di kertas.".into(),
                 Err(e) => format!("Tes cetak gagal: {e}"),
             };
         } else if self.core.receipt_lines(&job.sale_id, false).is_ok() {
@@ -608,7 +608,7 @@ impl App {
             1 => "Struk tidak tercetak".into(),
             n => format!("{n} struk tidak tercetak"),
         };
-        format!("{what}: {reason}. Transaksi tersimpan. Tekan F9 untuk cetak ulang.")
+        format!("{what}: {reason}. Transaksi tersimpan. Tekan F9 bila perlu cetak ulang.")
     }
 
     pub fn view(&self) -> ViewState {
@@ -999,7 +999,9 @@ impl App {
                 self.notice = "Pengaturan disimpan.".into();
             }
             Intent::TestPrint(printer) => {
-                return Ok(vec![Effect::Print(self.core.test_print(&printer)?)]);
+                let job = self.core.test_print(&printer)?;
+                self.notice = "Mencetak tes, tunggu sebentar...".into();
+                return Ok(vec![Effect::Print(job)]);
             }
             _ => {}
         }

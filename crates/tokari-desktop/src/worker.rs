@@ -250,6 +250,11 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
             ui.set_printer_name(name.as_str().into());
             ui.set_printer_paper(paper_index(paper));
         }
+        PrinterConfig::Sheet { name, paper } => {
+            ui.set_printer_kind(3);
+            ui.set_printer_name(name.as_str().into());
+            ui.set_printer_paper(paper_index(paper));
+        }
         PrinterConfig::Lan { host, port, paper } => {
             ui.set_printer_kind(2);
             ui.set_printer_host(host.as_str().into());

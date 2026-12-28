@@ -1,5 +1,14 @@
 # Catatan perubahan
 
+## 0.4.1 - 2026-12-29
+
+- Jenis printer baru: Printer biasa (A4). Struk dicetak dengan ukuran asli di
+  pojok kiri atas kertas
+- Tokari memeriksa apakah Windows benar-benar mencetak struk, dan memberi
+  peringatan bila gagal, kertas habis, atau printer mati. Dulu cukup sampai di
+  antrean Windows lalu dianggap berhasil. Printer LAN tidak bisa diperiksa
+- Versi 0.4.0 tidak bisa membaca pengaturan Printer biasa (A4)
+
 ## 0.4.0 - 2026-12-28
 
 - Satuan besar per barang, misalnya dus isi 40, dengan harga dan barcode sendiri

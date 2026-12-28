@@ -153,7 +153,7 @@ export component MainWindow inherits Window {
     pure callback is-printable(string) -> bool;
     pure callback is-listed([string], string) -> bool;
     /// The saved Windows printer is no longer installed.
-    out property <bool> printer-missing: self.printer-kind == 1 && self.printer-name != ""
+    out property <bool> printer-missing: (self.printer-kind == 1 || self.printer-kind == 3) && self.printer-name != ""
         && !self.is-listed(self.printers, self.printer-name);
 
     function confirming() -> bool {

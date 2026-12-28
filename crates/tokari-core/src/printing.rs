@@ -10,7 +10,7 @@ use crate::{Core, CoreError, PrinterConfig, Session};
 
 const LAN_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Bytes ready for a printer. Holds no database access, so a slow printer can
+/// A receipt ready for a printer. Holds no database access, so a slow printer can
 /// be fed from another thread.
 #[derive(Debug, Clone)]
 pub struct PrintJob {
@@ -19,7 +19,7 @@ pub struct PrintJob {
     /// Empty for a test print.
     pub sale_id: String,
     pub target: PrinterConfig,
-    pub bytes: Vec<u8>,
+    pub lines: Vec<Line>,
 }
 
 impl PrintJob {
@@ -27,10 +27,13 @@ impl PrintJob {
         match &self.target {
             PrinterConfig::None => Err("Printer belum diatur.".into()),
             PrinterConfig::Windows { name, .. } => {
-                tokari_devices::send_windows(name, &self.bytes).map_err(|e| e.to_string())
+                tokari_devices::send_windows(name, &escpos(&self.lines)).map_err(|e| e.to_string())
+            }
+            PrinterConfig::Sheet { name, paper } => {
+                tokari_devices::send_page(name, &self.lines, *paper).map_err(|e| e.to_string())
             }
             PrinterConfig::Lan { host, port, .. } => {
-                tokari_devices::send_lan(host, *port, &self.bytes, LAN_TIMEOUT)
+                tokari_devices::send_lan(host, *port, &escpos(&self.lines), LAN_TIMEOUT)
                     .map_err(|e| e.to_string())
             }
         }
@@ -40,7 +43,9 @@ impl PrintJob {
 fn paper_of(printer: &PrinterConfig) -> Option<Paper> {
     match printer {
         PrinterConfig::None => None,
-        PrinterConfig::Windows { paper, .. } | PrinterConfig::Lan { paper, .. } => Some(*paper),
+        PrinterConfig::Windows { paper, .. }
+        | PrinterConfig::Sheet { paper, .. }
+        | PrinterConfig::Lan { paper, .. } => Some(*paper),
     }
 }
 
@@ -93,7 +98,7 @@ impl Core {
         if target == PrinterConfig::None {
             return Ok(None);
         }
-        let bytes = escpos(&self.receipt_lines(sale_id, copy)?);
+        let lines = self.receipt_lines(sale_id, copy)?;
         let queued = sales::load(self.db.read(), sale_id)?.print_job_id;
         let now = self.clock.now();
         let job_id = self.db.write(|c| {
@@ -109,7 +114,7 @@ impl Core {
             job_id,
             sale_id: sale_id.to_string(),
             target,
-            bytes,
+            lines,
         }))
     }
 
@@ -143,7 +148,7 @@ impl Core {
     pub fn test_print(&self, printer: &PrinterConfig) -> Result<PrintJob, CoreError> {
         let paper = paper_of(printer).ok_or(CoreError::InvalidInput("Pilih printer dulu."))?;
         let line = |text: String| Line { text, bold: false };
-        let lines = [
+        let lines = vec![
             line("Tes cetak Tokari".into()),
             line("-".repeat(paper.cols())),
             line(format!("Lebar {} huruf", paper.cols())),
@@ -152,7 +157,7 @@ impl Core {
             job_id: String::new(),
             sale_id: String::new(),
             target: printer.clone(),
-            bytes: escpos(&lines),
+            lines,
         })
     }
 

@@ -448,6 +448,19 @@ fn a_saved_printer_that_is_gone_is_not_swapped_for_another() {
 }
 
 #[test]
+fn an_ordinary_printer_comes_back_in_the_settings() {
+    let mut ui = Ui::selling(PrinterConfig::Sheet {
+        name: "Epson Lama".into(),
+        paper: tokari_print::Paper::Mm80,
+    });
+    ui.printers = vec!["Microsoft Print to PDF".into()];
+    ui.ctrl(",");
+    assert_eq!(ui.ui.get_printer_kind(), 3);
+    assert_eq!(ui.ui.get_printer_paper(), 1);
+    assert!(ui.ui.get_printer_missing());
+}
+
+#[test]
 fn quick_arrow_presses_all_count() {
     let mut ui = Ui::selling(PrinterConfig::None);
     for i in 0..5 {

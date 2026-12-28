@@ -881,7 +881,7 @@ fn a_note_in_the_report_can_be_read_and_reprinted() {
     };
     assert!(preview.iter().any(|l| l.text.contains("0001")));
     let job = job_of(app.handle(Intent::Reprint));
-    assert!(String::from_utf8_lossy(&job.bytes).contains("0001"));
+    assert!(job.lines.iter().any(|l| l.text.contains("0001")));
     app.handle(Intent::SavePdf);
     assert!(
         app.view().notice.contains("0001.pdf"),

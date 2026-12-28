@@ -1,24 +1,69 @@
 use std::io;
 use std::ptr::{null, null_mut};
+use std::time::Instant;
 
 use windows_sys::Win32::Graphics::Printing::{
-    ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW, OpenPrinterW,
-    PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W,
+    ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW, GetJobW, JOB_INFO_1W,
+    OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W,
     StartDocPrinterW, StartPagePrinter, WritePrinter,
 };
 
 use crate::DeviceError;
+use crate::failure::recorded;
+use crate::watch::{PATIENCE, watch};
 
-fn wide(text: &str) -> Vec<u16> {
+/// Name of the job in the Windows queue.
+pub(crate) const DOCUMENT: &str = "Tokari struk";
+
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(Some(0)).collect()
 }
 
-fn failed(call: &'static str) -> DeviceError {
+pub(crate) fn failed(call: &'static str) -> DeviceError {
     DeviceError::Spooler(call, io::Error::last_os_error())
 }
 
 /// Closes the printer however the function returns.
-struct Printer(PRINTER_HANDLE);
+pub(crate) struct Printer(pub PRINTER_HANDLE);
+
+impl Printer {
+    pub(crate) fn open(name: &str) -> Result<Printer, DeviceError> {
+        let name = wide(name);
+        let mut handle = PRINTER_HANDLE::default();
+        // SAFETY: `name` is NUL-terminated and `handle` is a valid out pointer.
+        if unsafe { OpenPrinterW(name.as_ptr(), &mut handle, null()) } == 0 {
+            return Err(failed("OpenPrinter"));
+        }
+        Ok(Printer(handle))
+    }
+
+    /// Flags of a job, or `None` once it is no longer in the queue.
+    fn job_status(&self, job: u32) -> Option<u32> {
+        let mut needed = 0;
+        // SAFETY: a null buffer of size 0 only asks for the size needed.
+        unsafe { GetJobW(self.0, job, 1, null_mut(), 0, &mut needed) };
+        if (needed as usize) < size_of::<JOB_INFO_1W>() {
+            return None;
+        }
+        // The strings can grow between the two calls.
+        let size = needed + 1024;
+        // u64 elements keep the buffer aligned for the struct written into it.
+        let mut buffer = vec![0u64; (size as usize).div_ceil(8)];
+        // SAFETY: the buffer holds at least `size` bytes, and on success starts
+        // with a JOB_INFO_1W.
+        unsafe {
+            let ok = GetJobW(
+                self.0,
+                job,
+                1,
+                buffer.as_mut_ptr().cast(),
+                size,
+                &mut needed,
+            );
+            (ok != 0).then(|| (*buffer.as_ptr().cast::<JOB_INFO_1W>()).Status)
+        }
+    }
+}
 
 impl Drop for Printer {
     fn drop(&mut self) {
@@ -27,19 +72,30 @@ impl Drop for Printer {
     }
 }
 
-/// Sends `bytes` unchanged (datatype RAW) to a printer installed in Windows.
-pub fn send_windows(printer: &str, bytes: &[u8]) -> Result<(), DeviceError> {
-    let name = wide(printer);
-    let mut doc_name = wide("Tokari struk");
+/// Waits until the job is printed, or for as long as is reasonable.
+pub(crate) fn follow(
+    printer: &Printer,
+    name: &str,
+    job: u32,
+    started: Instant,
+) -> Result<(), DeviceError> {
+    watch(
+        &PATIENCE,
+        || printer.job_status(job),
+        || recorded(name, started.elapsed()),
+    )
+    .map_err(DeviceError::NotPrinted)
+}
+
+/// Sends `bytes` unchanged (datatype RAW) to a printer installed in Windows,
+/// and waits to see whether Windows managed to print them.
+pub fn send_windows(name: &str, bytes: &[u8]) -> Result<(), DeviceError> {
+    let started = Instant::now();
+    let mut doc_name = wide(DOCUMENT);
     let mut datatype = wide("RAW");
     let length = u32::try_from(bytes.len()).map_err(|_| failed("WritePrinter"))?;
 
-    let mut handle = PRINTER_HANDLE::default();
-    // SAFETY: `name` is NUL-terminated and `handle` is a valid out pointer.
-    if unsafe { OpenPrinterW(name.as_ptr(), &mut handle, null()) } == 0 {
-        return Err(failed("OpenPrinter"));
-    }
-    let printer = Printer(handle);
+    let printer = Printer::open(name)?;
     let info = DOC_INFO_1W {
         pDocName: doc_name.as_mut_ptr(),
         pOutputFile: null_mut(),
@@ -47,8 +103,9 @@ pub fn send_windows(printer: &str, bytes: &[u8]) -> Result<(), DeviceError> {
     };
     // SAFETY: `info` and the strings it points to outlive these calls, and
     // WritePrinter reads exactly `length` bytes from `bytes`.
-    unsafe {
-        if StartDocPrinterW(printer.0, 1, &info) == 0 {
+    let job = unsafe {
+        let job = StartDocPrinterW(printer.0, 1, &info);
+        if job == 0 {
             return Err(failed("StartDocPrinter"));
         }
         let mut written = 0;
@@ -58,8 +115,12 @@ pub fn send_windows(printer: &str, bytes: &[u8]) -> Result<(), DeviceError> {
         let error = (!ok).then(|| failed("WritePrinter"));
         EndPagePrinter(printer.0);
         EndDocPrinter(printer.0);
-        error.map_or(Ok(()), Err)
-    }
+        if let Some(error) = error {
+            return Err(error);
+        }
+        job
+    };
+    follow(&printer, name, job, started)
 }
 
 /// Names of the printers installed for this user.

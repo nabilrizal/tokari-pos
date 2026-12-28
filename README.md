@@ -11,7 +11,7 @@ Satu installer berisi semuanya: aplikasi, database, dan pembuat struk. Tidak
 perlu server, browser, atau runtime tambahan.
 
 > **Status: pre-release.** Belum pernah dipakai di toko sungguhan dan belum
-> diuji dengan printer atau scanner fisik. Jangan dipakai untuk uang asli
+> diuji dengan printer struk atau scanner fisik. Jangan dipakai untuk uang asli
 > tanpa mencobanya dulu.
 
 ![Layar jual](docs/screenshots/jual.png)
@@ -29,14 +29,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.4.0-setup.exe`.
+   unduh `tokari-pos-0.4.1-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.4.0-setup.exe
+   Get-FileHash .\tokari-pos-0.4.1-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -52,6 +52,8 @@ Butuh Windows 10 atau 11 64-bit.
 - Modal rata-rata dan laba kotor harian
 - Jual tunai lewat scan atau pencarian, seluruhnya bisa lewat keyboard
 - Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
+- Struk ke printer biasa, di pojok kertas A4
+- Peringatan bila Windows gagal mencetak struk
 - Struk PDF, pratinjau, dan cetak ulang bertanda SALINAN
 - Log audit berantai (SHA-256)
 - Laporan penjualan harian, dengan ekspor CSV
@@ -159,8 +161,8 @@ Berkas backup tidak terenkripsi.
 Daftar masalah yang sudah diketahui ada di
 [Issues](https://github.com/nabilrizal/tokari-pos/issues). Yang **belum diuji**:
 
-- Printer struk fisik, termasuk pengiriman lewat spooler Windows yang berhasil
-  (jalur LAN baru diuji dengan printer tiruan)
+- Printer struk fisik lewat USB atau LAN (jalur LAN baru diuji dengan printer
+  tiruan). Printer biasa sudah diuji dengan Epson L3210
 - Scanner barcode fisik dan layar sentuh
 - Pemasangan di Windows bersih (di PC pengembang: pasang, jual, dan copot sudah lulus)
 - PC dengan RAM 4 GB
@@ -212,6 +214,7 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.1.0](docs/superpowers/specs/2026-12-27-tokari-0.1.0-design.md)
 - [Rancangan 0.3.0](docs/superpowers/specs/2026-12-28-tokari-0.3.0-design.md)
 - [Rancangan 0.4.0](docs/superpowers/specs/2026-12-28-tokari-0.4.0-design.md)
+- [Rancangan 0.4.1](docs/superpowers/specs/2026-12-29-tokari-0.4.1-design.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)
 - [Catatan perubahan](CHANGELOG.md)
