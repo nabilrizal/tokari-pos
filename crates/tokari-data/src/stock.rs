@@ -13,6 +13,10 @@ pub enum MoveKind {
     Sale,
     Receive,
     Count,
+    /// Goods of a cancelled sale.
+    Void,
+    /// Goods brought back.
+    Return,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,6 +174,30 @@ pub(crate) fn sell(
     })
 }
 
+/// Puts back goods from a sale. The average cost stays as it is.
+pub(crate) fn put_back(
+    conn: &Connection,
+    unit_id: &str,
+    base: Qty,
+    sale_id: &str,
+    kind: &str,
+    by: By,
+) -> Result<(), DataError> {
+    let Some((product_id, before)) = on_hand(conn, unit_id)? else {
+        return Err(DataError::NotFound);
+    };
+    if before.tracked {
+        let change = Change {
+            kind,
+            qty: base,
+            cost: None,
+            sale_id: Some(sale_id),
+        };
+        record(conn, &product_id, before, change, by)?;
+    }
+    Ok(())
+}
+
 /// Newest first.
 pub fn history(conn: &Connection, product_id: &str, limit: usize) -> Result<Vec<Move>, DataError> {
     let mut stmt = conn.prepare(
@@ -187,6 +215,8 @@ pub fn history(conn: &Connection, product_id: &str, limit: usize) -> Result<Vec<
             kind: match r.get::<_, String>(1)?.as_str() {
                 "sale" => MoveKind::Sale,
                 "receive" => MoveKind::Receive,
+                "void" => MoveKind::Void,
+                "return" => MoveKind::Return,
                 _ => MoveKind::Count,
             },
             qty: Qty(r.get(2)?),

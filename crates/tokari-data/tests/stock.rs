@@ -388,7 +388,7 @@ fn a_backup_that_cannot_be_brought_up_to_date_replaces_nothing() {
         .read()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 2);
+    assert_eq!(version, tokari_data::SCHEMA_VERSION);
 }
 
 #[test]

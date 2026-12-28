@@ -3,7 +3,7 @@ use rusqlite::{Connection, OptionalExtension};
 use tokari_domain::{CartLine, DomainError, Money, Qty, base_qty, check_cash, line_subtotal};
 use uuid::Uuid;
 
-use crate::{DataError, Db, audit, stock};
+use crate::{DataError, Db, audit, shifts, stock};
 
 pub struct NewSale<'a> {
     pub terminal: &'a str,
@@ -20,6 +20,7 @@ pub struct NewSale<'a> {
 pub struct SaleRecord {
     pub id: String,
     pub number: String,
+    pub business_date: NaiveDate,
     pub created_at: DateTime<Utc>,
     pub cashier: String,
     pub items: Vec<SaleItem>,
@@ -39,8 +40,14 @@ pub struct SaleItem {
     pub subtotal: Money,
 }
 
-fn stamp(at: DateTime<Utc>) -> String {
+pub(crate) fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+pub(crate) fn parse_time(stored: &str) -> Result<DateTime<Utc>, DataError> {
+    Ok(DateTime::parse_from_rfc3339(stored)
+        .map_err(|_| DataError::Corrupt)?
+        .with_timezone(&Utc))
 }
 
 /// Writes number, sale, items, payment, audit entry, and print job in one
@@ -58,10 +65,16 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
 
     let id = Uuid::now_v7().to_string();
     db.write(|c| {
-        let number = next_number(c, sale.terminal, sale.business_date)?;
+        let number = next_number(
+            c,
+            "sale",
+            &format!("{}-{}-", sale.terminal, sale.business_date.format("%y%m%d")),
+            4,
+        )?;
         c.execute(
-            "INSERT INTO sale (id, number, business_date, created_at, user_id, currency, total)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO sale (id, number, business_date, created_at, user_id, currency, total,
+                               shift_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             (
                 &id,
                 &number,
@@ -70,6 +83,7 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
                 sale.user_id,
                 sale.currency,
                 total.0,
+                shifts::open_id(c)?,
             ),
         )?;
         let by = stock::By {
@@ -124,19 +138,28 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
 }
 
 /// A range on `number` lets the index skip every other day and terminal.
-const LAST_SEQUENCE: &str = "SELECT max(CAST(substr(number, length(?1) + 1) AS INTEGER)) FROM sale
-     WHERE number >= ?1 AND number < ?1 || ':'";
+fn last_sequence(table: &str) -> String {
+    format!(
+        "SELECT max(CAST(substr(number, length(?1) + 1) AS INTEGER)) FROM {table}
+         WHERE number >= ?1 AND number < ?1 || ':'"
+    )
+}
 
-fn next_number(conn: &Connection, terminal: &str, date: NaiveDate) -> Result<String, DataError> {
-    let prefix = format!("{terminal}-{}-", date.format("%y%m%d"));
-    let last: Option<i64> = conn.query_row(LAST_SEQUENCE, [&prefix], |r| r.get(0))?;
-    Ok(format!("{prefix}{:04}", last.unwrap_or(0) + 1))
+/// The number after the last one in `table` that starts with `prefix`.
+pub(crate) fn next_number(
+    conn: &Connection,
+    table: &str,
+    prefix: &str,
+    digits: usize,
+) -> Result<String, DataError> {
+    let last: Option<i64> = conn.query_row(&last_sequence(table), [prefix], |r| r.get(0))?;
+    Ok(format!("{prefix}{:0digits$}", last.unwrap_or(0) + 1))
 }
 
 pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
-    let (number, created, cashier, total, tendered, change) = conn
+    let (number, date, created, cashier, total, tendered, change) = conn
         .query_row(
-            "SELECT s.number, s.created_at, u.name, s.total, p.tendered, p.change
+            "SELECT s.number, s.business_date, s.created_at, u.name, s.total, p.tendered, p.change
              FROM sale s
              JOIN user u ON u.id = s.user_id
              JOIN payment p ON p.sale_id = s.id
@@ -147,9 +170,10 @@ pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
-                    r.get::<_, i64>(3)?,
+                    r.get::<_, String>(3)?,
                     r.get::<_, i64>(4)?,
                     r.get::<_, i64>(5)?,
+                    r.get::<_, i64>(6)?,
                 ))
             },
         )
@@ -181,9 +205,9 @@ pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
     Ok(SaleRecord {
         id: id.to_string(),
         number,
-        created_at: DateTime::parse_from_rfc3339(&created)
-            .map_err(|_| DataError::Corrupt)?
-            .with_timezone(&Utc),
+        business_date: NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+            .map_err(|_| DataError::Corrupt)?,
+        created_at: parse_time(&created)?,
         cashier,
         items,
         total: Money(total),
@@ -201,6 +225,17 @@ pub fn last(conn: &Connection) -> Result<Option<SaleRecord>, DataError> {
         })
         .optional()?;
     id.map(|id| load(conn, &id)).transpose()
+}
+
+/// The sale with this number, whatever the case it was typed in.
+pub fn find(conn: &Connection, number: &str) -> Result<Option<String>, DataError> {
+    Ok(conn
+        .query_row(
+            "SELECT id FROM sale WHERE number = ?1",
+            [number.to_uppercase()],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub fn add_print_job(
@@ -262,7 +297,7 @@ mod tests {
         let db = Db::open_in_memory().unwrap();
         let mut plan = db
             .read()
-            .prepare(&format!("EXPLAIN QUERY PLAN {LAST_SEQUENCE}"))
+            .prepare(&format!("EXPLAIN QUERY PLAN {}", last_sequence("sale")))
             .unwrap();
         let steps: Vec<String> = plan
             .query_map(["K01-261227-"], |r| r.get(3))

@@ -5,16 +5,24 @@ use rusqlite::Connection;
 use tokari_domain::{Money, Qty};
 
 use crate::DataError;
+use crate::returns::ReturnKind;
+use crate::sales::parse_time;
 
+/// Net of what was cancelled or returned that day, whenever it was sold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DaySummary {
     pub total: Money,
+    /// Without the cancelled ones.
     pub sales: i64,
     pub qty: Qty,
     /// Turnover less cost, of the lines whose cost is known.
     pub profit: Money,
     /// Turnover of the lines whose cost is not.
     pub without_cost: Money,
+    /// Already taken off the total.
+    pub refunds: Money,
+    pub voids: i64,
+    pub returns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,10 +40,16 @@ pub struct SaleHead {
     pub created_at: DateTime<Utc>,
     pub cashier: String,
     pub total: Money,
+    pub voided: bool,
+    /// Paid back so far.
+    pub refunded: Money,
 }
 
+/// Goods sold, or brought back with a negative quantity and amount.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoldLine {
+    /// `None` for a sale, otherwise the reason it came back.
+    pub correction: Option<(ReturnKind, String)>,
     pub number: String,
     pub created_at: DateTime<Utc>,
     pub cashier: String,
@@ -44,7 +58,8 @@ pub struct SoldLine {
     pub qty: Qty,
     pub unit_price: Money,
     pub subtotal: Money,
-    /// `None` if it was not known when sold.
+    /// `None` if it was not known when sold. Goods written off keep their cost,
+    /// so it is zero for them.
     pub cost: Option<Money>,
 }
 
@@ -52,33 +67,48 @@ fn key(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
 
-fn time(stored: &str) -> Result<DateTime<Utc>, DataError> {
-    Ok(DateTime::parse_from_rfc3339(stored)
-        .map_err(|_| DataError::Corrupt)?
-        .with_timezone(&Utc))
-}
-
 pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataError> {
-    let (total, sales) = conn.query_row(
+    let (total, sales): (i64, i64) = conn.query_row(
         "SELECT coalesce(sum(total), 0), count(*) FROM sale WHERE business_date = ?1",
         [key(date)],
-        |r| Ok((Money(r.get(0)?), r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let (qty, profit, without_cost) = conn.query_row(
+    let (qty, profit, without_cost): (i64, i64, i64) = conn.query_row(
         "SELECT coalesce(sum(i.qty_milli * i.factor_milli / 1000), 0),
                 coalesce(sum(i.subtotal - i.cost), 0),
                 coalesce(sum(CASE WHEN i.cost IS NULL THEN i.subtotal END), 0)
          FROM sale s
          JOIN sale_item i ON i.sale_id = s.id WHERE s.business_date = ?1",
         [key(date)],
-        |r| Ok((Qty(r.get(0)?), Money(r.get(1)?), Money(r.get(2)?))),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let (refunds, voids, returns) = conn.query_row(
+        "SELECT coalesce(sum(total), 0), count(CASE WHEN kind = 'void' THEN 1 END),
+                count(CASE WHEN kind = 'return' THEN 1 END)
+         FROM sale_return WHERE business_date = ?1",
+        [key(date)],
+        |r| Ok((Money(r.get(0)?), r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+    )?;
+    let (qty_back, profit_back, without_cost_back): (i64, i64, i64) = conn.query_row(
+        "SELECT coalesce(sum(r.qty_milli * i.factor_milli / 1000), 0),
+                coalesce(sum(r.amount - CASE WHEN r.restocked THEN r.cost
+                                             WHEN r.cost IS NOT NULL THEN 0 END), 0),
+                coalesce(sum(CASE WHEN r.cost IS NULL THEN r.amount END), 0)
+         FROM sale_return b
+         JOIN sale_return_item r ON r.return_id = b.id
+         JOIN sale_item i ON i.id = r.sale_item_id WHERE b.business_date = ?1",
+        [key(date)],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
     Ok(DaySummary {
-        total,
-        sales,
-        qty,
-        profit,
-        without_cost,
+        total: Money(total - refunds.0),
+        sales: sales - voids,
+        qty: Qty(qty - qty_back),
+        profit: Money(profit - profit_back),
+        without_cost: Money(without_cost - without_cost_back),
+        refunds,
+        voids,
+        returns,
     })
 }
 
@@ -91,12 +121,20 @@ pub fn best_sellers(
     // With max(), SQLite takes the other columns from the row holding it, which
     // here is the latest sale and so the latest name.
     let mut stmt = conn.prepare(
-        "SELECT i.name, i.unit_name, sum(i.qty_milli) AS qty, sum(i.subtotal) AS total,
-                max(s.rowid)
-         FROM sale s JOIN sale_item i ON i.sale_id = s.id
-         WHERE s.business_date = ?1
-         GROUP BY i.product_unit_id
-         ORDER BY sum(i.qty_milli * i.factor_milli) DESC, total DESC, i.name LIMIT ?2",
+        "SELECT name, unit_name, sum(qty), sum(amount), max(latest) FROM (
+           SELECT i.product_unit_id AS unit, i.name, i.unit_name, i.qty_milli AS qty,
+                  i.qty_milli * i.factor_milli AS pieces, i.subtotal AS amount, s.rowid AS latest
+           FROM sale s JOIN sale_item i ON i.sale_id = s.id
+           WHERE s.business_date = ?1
+           UNION ALL
+           SELECT i.product_unit_id, i.name, i.unit_name, -r.qty_milli,
+                  -r.qty_milli * i.factor_milli, -r.amount, 0
+           FROM sale_return b
+           JOIN sale_return_item r ON r.return_id = b.id
+           JOIN sale_item i ON i.id = r.sale_item_id
+           WHERE b.business_date = ?1)
+         GROUP BY unit HAVING sum(qty) > 0
+         ORDER BY sum(pieces) DESC, sum(amount) DESC, name LIMIT ?2",
     )?;
     let rows = stmt.query_map((key(date), limit as i64), |r| {
         Ok(BestSeller {
@@ -112,7 +150,9 @@ pub fn best_sellers(
 /// Newest first, in the order they were saved whatever the PC clock said.
 pub fn sales_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SaleHead>, DataError> {
     let mut stmt = conn.prepare(
-        "SELECT s.id, s.number, s.created_at, u.name, s.total
+        "SELECT s.id, s.number, s.created_at, u.name, s.total,
+                EXISTS (SELECT 1 FROM sale_return b WHERE b.sale_id = s.id AND b.kind = 'void'),
+                (SELECT coalesce(sum(b.total), 0) FROM sale_return b WHERE b.sale_id = s.id)
          FROM sale s JOIN user u ON u.id = s.user_id
          WHERE s.business_date = ?1 ORDER BY s.rowid DESC",
     )?;
@@ -122,35 +162,55 @@ pub fn sales_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SaleHead>, Dat
         found.push(SaleHead {
             id: r.get(0)?,
             number: r.get(1)?,
-            created_at: time(&r.get::<_, String>(2)?)?,
+            created_at: parse_time(&r.get::<_, String>(2)?)?,
             cashier: r.get(3)?,
             total: Money(r.get(4)?),
+            voided: r.get(5)?,
+            refunded: Money(r.get(6)?),
         });
     }
     Ok(found)
 }
 
+/// Goods sold, then goods that came back.
 pub fn lines_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SoldLine>, DataError> {
-    let mut stmt = conn.prepare(
+    let mut found = Vec::new();
+    for query in [
         "SELECT s.number, s.created_at, u.name, i.name, i.unit_name, i.qty_milli,
-                i.unit_price, i.subtotal, i.cost
+                i.unit_price, i.subtotal, i.cost, NULL, NULL
          FROM sale s JOIN user u ON u.id = s.user_id JOIN sale_item i ON i.sale_id = s.id
          WHERE s.business_date = ?1 ORDER BY s.rowid, i.line_no",
-    )?;
-    let mut rows = stmt.query([key(date)])?;
-    let mut found = Vec::new();
-    while let Some(r) = rows.next()? {
-        found.push(SoldLine {
-            number: r.get(0)?,
-            created_at: time(&r.get::<_, String>(1)?)?,
-            cashier: r.get(2)?,
-            name: r.get(3)?,
-            unit_name: r.get(4)?,
-            qty: Qty(r.get(5)?),
-            unit_price: Money(r.get(6)?),
-            subtotal: Money(r.get(7)?),
-            cost: r.get::<_, Option<i64>>(8)?.map(Money),
-        });
+        "SELECT b.number, b.created_at, u.name, i.name, i.unit_name, -r.qty_milli,
+                i.unit_price, -r.amount,
+                CASE WHEN r.restocked THEN -r.cost WHEN r.cost IS NOT NULL THEN 0 END,
+                b.kind, b.reason
+         FROM sale_return b
+         JOIN user u ON u.id = b.user_id
+         JOIN sale_return_item r ON r.return_id = b.id
+         JOIN sale_item i ON i.id = r.sale_item_id
+         WHERE b.business_date = ?1 ORDER BY b.rowid, i.line_no",
+    ] {
+        let mut stmt = conn.prepare(query)?;
+        let mut rows = stmt.query([key(date)])?;
+        while let Some(r) = rows.next()? {
+            let kind: Option<String> = r.get(9)?;
+            found.push(SoldLine {
+                correction: match kind.as_deref() {
+                    None => None,
+                    Some("void") => Some((ReturnKind::Void, r.get(10)?)),
+                    Some(_) => Some((ReturnKind::Return, r.get(10)?)),
+                },
+                number: r.get(0)?,
+                created_at: parse_time(&r.get::<_, String>(1)?)?,
+                cashier: r.get(2)?,
+                name: r.get(3)?,
+                unit_name: r.get(4)?,
+                qty: Qty(r.get(5)?),
+                unit_price: Money(r.get(6)?),
+                subtotal: Money(r.get(7)?),
+                cost: r.get::<_, Option<i64>>(8)?.map(Money),
+            });
+        }
     }
     Ok(found)
 }

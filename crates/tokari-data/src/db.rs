@@ -6,11 +6,14 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tokari_domain::DomainError;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Step `n` takes the database from version `n` to `n + 1`.
-const MIGRATIONS: [&str; SCHEMA_VERSION as usize] =
-    [include_str!("schema.sql"), include_str!("schema_v2.sql")];
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
+    include_str!("schema.sql"),
+    include_str!("schema_v2.sql"),
+    include_str!("schema_v3.sql"),
+];
 
 #[derive(Debug)]
 pub enum DataError {
@@ -23,6 +26,8 @@ pub enum DataError {
     DuplicateBarcode,
     NotFound,
     EmptySale,
+    /// What was asked no longer fits what is stored, such as goods returned twice.
+    Stale,
     Invalid(DomainError),
     Sqlite(rusqlite::Error),
 }

@@ -45,6 +45,14 @@ pub fn line_cost(cost: UnitCost, base: Qty) -> Result<Money, DomainError> {
     to_i64((e7 + 5_000_000).div_euclid(10_000_000)).map(Money)
 }
 
+/// The part of `whole` that belongs to the `qty` units after the first `before`
+/// of `all`. Taking every unit in any number of steps adds up to `whole`.
+pub fn share(whole: Money, before: Qty, qty: Qty, all: Qty) -> Money {
+    let upto = |n: i64| i128::from(whole.0) * i128::from(n) / i128::from(all.0.max(1));
+    // Between zero and `whole`, so it fits.
+    Money((upto(before.0 + qty.0) - upto(before.0)) as i64)
+}
+
 /// `qty` of a unit holding `factor_milli` thousandths of the base unit.
 pub fn base_qty(qty: Qty, factor_milli: i64) -> Result<Qty, DomainError> {
     to_i64(i128::from(qty.0) * i128::from(factor_milli) / 1000).map(Qty)
@@ -131,6 +139,16 @@ mod tests {
         assert_eq!(format_stock(Qty::units(39), dus), "39 pcs");
         assert_eq!(format_stock(Qty(-45_000), dus), "-45 pcs");
         assert_eq!(format_stock(Qty(0), None), "0 pcs");
+    }
+
+    #[test]
+    fn shares_add_up_to_the_whole() {
+        let all = Qty::units(3);
+        let parts: Vec<i64> = (0..3)
+            .map(|i| share(Money(10_000), Qty::units(i), Qty::units(1), all).0)
+            .collect();
+        assert_eq!(parts, [3333, 3333, 3334]);
+        assert_eq!(share(Money(10_000), Qty(0), all, all), Money(10_000));
     }
 
     #[test]

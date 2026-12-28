@@ -5,8 +5,10 @@ pub mod backup;
 mod db;
 pub mod products;
 pub mod reports;
+pub mod returns;
 pub mod sales;
 pub mod settings;
+pub mod shifts;
 pub mod stock;
 pub mod users;
 
