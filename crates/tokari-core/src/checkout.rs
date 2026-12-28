@@ -82,6 +82,10 @@ impl Core {
     ) -> Result<Checkout, CoreError> {
         self.allow(s, Right::Sell)?;
         self.check_drawer()?;
+        // Goods coming back in an exchange may be what is sold again.
+        if exchange.is_none() {
+            self.check_stock(cart)?;
+        }
         let store = self.store()?;
         let discount_by = self.check_discount(s, cart)?;
         let mut tenders = checked(tenders)?;

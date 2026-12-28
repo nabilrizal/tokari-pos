@@ -134,6 +134,7 @@ impl Team {
                 let id = self.goods();
                 self.core.count_stock(s, &id, 0, Qty::units(5)).map(drop)
             }
+            Right::Purchase => self.core.add_expense(s, "Sewa", Money(1_000), ""),
             Right::Reports => {
                 let dir = tempfile::tempdir().unwrap();
                 let today = self.core.today();
@@ -161,12 +162,13 @@ impl Team {
 }
 
 /// Owner, admin, supervisor, stock, cashier, with nothing optional on.
-const TABLE: [(Right, [bool; 5]); 12] = [
+const TABLE: [(Right, [bool; 5]); 13] = [
     (Right::Sell, [true, true, true, false, true]),
     (Right::Correct, [true, true, true, false, false]),
     (Right::Discount, [true, true, true, false, false]),
     (Right::OpenDrawer, [true, true, true, false, false]),
     (Right::SeeCost, [true, false, false, false, false]),
+    (Right::Purchase, [true, false, false, false, false]),
     (Right::ChangePrice, [true, true, false, false, false]),
     (Right::Receive, [true, true, true, true, false]),
     (Right::Count, [true, true, true, false, false]),

@@ -1,11 +1,13 @@
 //! Opening, using, and closing the cash drawer.
 
 use tokari_data::audit;
+use tokari_data::expenses::{self, NewExpense};
 use tokari_data::shifts::{self, Balance, CashKind, CashMove, Count, Shift, Totals};
 use tokari_data::stock::By;
 use tokari_domain::{ByMethod, MAX_PRICE, Money, format_rupiah};
 use tokari_print::{Line, Row, slip};
 
+use crate::expenses::checked_category;
 use crate::{Core, CoreError, PrintJob, PrinterConfig, Right, Session};
 
 /// Notes and coins, largest first.
@@ -102,24 +104,47 @@ impl Core {
         Ok(())
     }
 
+    /// `expense` is the kind of expense money taken out was for, if it was one.
     pub fn move_cash(
         &mut self,
         s: &Session,
         kind: CashKind,
         amount: Money,
         reason: &str,
+        expense: Option<&str>,
     ) -> Result<(), CoreError> {
         self.allow(s, Right::Sell)?;
         if !(1..=MAX_PRICE).contains(&amount.0) {
             return Err(CoreError::InvalidInput("Isi nominal lebih dari 0."));
         }
-        let reason = checked_reason(reason)?;
+        let category = expense
+            .filter(|_| kind == CashKind::Out)
+            .map(checked_category)
+            .transpose()?;
+        let reason = match (reason.trim(), category) {
+            ("", Some(category)) => category,
+            _ => checked_reason(reason)?,
+        };
+        let business_date = self.today();
         let by = By {
             user_id: &s.user_id,
             now: self.clock.now(),
         };
-        self.db
-            .write(|c| shifts::move_cash(c, kind, amount, reason, by))?;
+        self.db.write(|c| {
+            let id = shifts::move_cash(c, kind, amount, reason, by)?;
+            let Some(category) = category else {
+                return Ok(());
+            };
+            let new = NewExpense {
+                category,
+                amount,
+                note: if reason == category { "" } else { reason },
+                business_date,
+                cash_move_id: Some(&id),
+                undoes: None,
+            };
+            expenses::insert(c, &new, by)
+        })?;
         Ok(())
     }
 
@@ -284,6 +309,7 @@ impl Core {
             cash_in,
             cash_out,
             drops,
+            suppliers,
         } = shifts::totals(conn, shift_id)?;
         let store = self.store()?;
         let title = match shift.closed {
@@ -332,6 +358,9 @@ impl Core {
             pair("Uang keluar", signed_rupiah(Money(-cash_out.0))),
             pair("Setoran", signed_rupiah(Money(-drops.0))),
         ]);
+        if suppliers.0 != 0 {
+            rows.push(pair("Bayar supplier", signed_rupiah(Money(-suppliers.0))));
+        }
         if let Some(end) = &shift.closed {
             rows.extend([
                 Row::Rule,

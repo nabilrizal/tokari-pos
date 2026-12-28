@@ -236,8 +236,14 @@ impl Core {
             input.name, input.size, input.price.0
         );
         let now = self.clock.now();
+        let by = By {
+            user_id: &s.user_id,
+            now,
+        };
         self.db.write(|c| {
-            products::save_unit(c, product_id, unit_id, &input)?;
+            prices::tracked(c, product_id, by, || {
+                products::save_unit(c, product_id, unit_id, &input)
+            })?;
             audit::append(c, now, Some(&s.user_id), "unit.saved", Some(&detail))
         })?;
         Ok(())

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use tokari_data::prices;
 use tokari_data::products::{self, ProductInput, ProductRow};
 use tokari_data::stock::{self, By};
 use tokari_data::{DataError, audit};
@@ -362,13 +363,15 @@ impl Core {
                             (Some(n), cost) => {
                                 stock::receive(c, &id, Qty::units(n), cost, by)?;
                             }
-                            (None, Some(cost)) => stock::set_cost(c, &id, cost)?,
+                            (None, Some(cost)) => stock::set_cost(c, &id, cost, "Impor", by)?,
                             (None, None) => {}
                         }
                     }
                     ImportAction::Update { product_id, .. } => {
                         let old = products::price_of(c, product_id)?.0;
-                        products::update(c, product_id, &input, now)?;
+                        prices::tracked(c, product_id, by, || {
+                            products::update(c, product_id, &input, now)
+                        })?;
                         let detail =
                             format!("{product_id} {} price={old} -> {}", item.name, item.price.0);
                         audit::append(c, now, Some(&s.user_id), "product.updated", Some(&detail))?;

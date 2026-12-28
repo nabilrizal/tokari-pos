@@ -5,17 +5,21 @@ mod auth;
 mod backup;
 mod cash;
 mod catalog;
+mod check;
 mod checkout;
 mod clock;
 mod config;
 mod corrections;
 mod customers;
+mod expenses;
 mod files;
 mod import;
 mod notes;
 mod pricing;
 mod printing;
+mod purchases;
 mod report;
+mod reports;
 mod stock;
 
 use tokari_data::{DataError, Db};
@@ -31,10 +35,16 @@ pub use clock::*;
 pub use config::*;
 pub use corrections::{Correctable, Correction, Exchange};
 pub use customers::Account;
+pub use expenses::EXPENSES;
 pub use import::{ImportAction, ImportFailure, ImportItem, ImportPlan, unlikely_cost};
 pub use pricing::{Due, UnitForm};
 pub use printing::PrintJob;
+pub use purchases::{BuyForm, BuyItem, SupplierAccount};
 pub use report::DayReport;
+pub use reports::{
+    Drill, Format, Period, Report, ReportKind, SHOWN, SortBy, day_name, period_name,
+};
+pub use stock::{Reason, StocktakeSheet};
 
 #[derive(Debug)]
 pub enum CoreError {

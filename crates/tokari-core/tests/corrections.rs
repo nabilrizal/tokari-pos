@@ -194,11 +194,11 @@ fn a_difference_is_explained_and_printed() {
     let one = shop.some(&sale, 1);
     shop.correct(&sale, &one).unwrap();
     shop.core
-        .move_cash(&shop.s, CashKind::Out, Money(10_000), "beli galon")
+        .move_cash(&shop.s, CashKind::Out, Money(10_000), "beli galon", None)
         .unwrap();
     assert!(
         shop.core
-            .move_cash(&shop.s, CashKind::Out, Money(10_000), " ")
+            .move_cash(&shop.s, CashKind::Out, Money(10_000), " ", None)
             .is_err()
     );
     // 50.000 + 14.000 - 3.500 - 10.000 = 50.500; 50.000 is there.

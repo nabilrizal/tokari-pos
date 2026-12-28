@@ -1,5 +1,7 @@
 use tokari_data::audit;
-use tokari_data::products::{self, PackInput, ProductInput, ProductRow, UnitRow};
+use tokari_data::prices;
+use tokari_data::products::{self, Details, Label, PackInput, ProductInput, ProductRow, UnitRow};
+use tokari_data::stock::By;
 use tokari_domain::{DomainError, MAX_PRICE, Money, Qty, SellableUnit, normalize_barcode};
 
 use crate::{Core, CoreError, Right, Session};
@@ -221,22 +223,24 @@ impl Core {
         let pack = form.pack.as_ref();
         let pack = pack.map(|p| pack_input(p, &base)).transpose()?;
         let now = self.clock.now();
+        let by = By {
+            user_id: &s.user_id,
+            now,
+        };
         let row = self.db.write(|c| {
             let (action, id, old) = match id {
                 Some(id) => {
                     let old = products::price_of(c, id)?.0;
-                    // Out of the way first, so the two barcodes can be swapped.
-                    products::update(
-                        c,
-                        id,
-                        &ProductInput {
+                    prices::tracked(c, id, by, || {
+                        // Out of the way first, so the two barcodes can be swapped.
+                        let bare = ProductInput {
                             barcode: None,
                             ..input.clone()
-                        },
-                        now,
-                    )?;
-                    products::set_pack(c, id, pack.as_ref())?;
-                    products::update(c, id, &input, now)?;
+                        };
+                        products::update(c, id, &bare, now)?;
+                        products::set_pack(c, id, pack.as_ref())?;
+                        products::update(c, id, &input, now)
+                    })?;
                     ("product.updated", id.to_string(), format!("{old} -> "))
                 }
                 None => {
@@ -289,11 +293,63 @@ impl Core {
         self.allow(s, Right::ChangePrice)?;
         let input = product_input(name, price, barcode)?;
         let now = self.clock.now();
+        let by = By {
+            user_id: &s.user_id,
+            now,
+        };
         self.db.write(|c| {
             let old = products::price_of(c, product_id)?.0;
-            let row = products::update(c, product_id, &input, now)?;
+            let row = prices::tracked(c, product_id, by, || {
+                products::update(c, product_id, &input, now)
+            })?;
             let detail = format!("{product_id} {} price={old} -> {}", row.name, row.price.0);
             audit::append(c, now, Some(&s.user_id), "product.updated", Some(&detail))
+        })?;
+        Ok(())
+    }
+
+    /// Categories, brands, or shelves in use.
+    pub fn labels(&self, label: Label) -> Result<Vec<String>, CoreError> {
+        Ok(products::labels(self.db.read(), label)?)
+    }
+
+    /// Changes where a product belongs. A label already in use keeps its
+    /// spelling.
+    pub fn set_details(
+        &mut self,
+        s: &Session,
+        product_id: &str,
+        details: &Details,
+    ) -> Result<(), CoreError> {
+        self.allow(s, Right::ChangePrice)?;
+        let tidy = |text: &str, label| -> Result<String, CoreError> {
+            let text = text.trim();
+            if text.chars().count() > 40 {
+                return Err(CoreError::InvalidInput(
+                    "Kategori, merek, dan rak paling banyak 40 huruf.",
+                ));
+            }
+            let same = |known: &String| known.to_lowercase() == text.to_lowercase();
+            Ok(self
+                .labels(label)?
+                .into_iter()
+                .find(same)
+                .unwrap_or(text.into()))
+        };
+        let details = Details {
+            category: tidy(&details.category, Label::Category)?,
+            brand: tidy(&details.brand, Label::Brand)?,
+            shelf: tidy(&details.shelf, Label::Shelf)?,
+            when_short: details.when_short,
+        };
+        let text = format!(
+            "{product_id} kategori={} merek={} rak={} minus={:?}",
+            details.category, details.brand, details.shelf, details.when_short
+        );
+        let now = self.clock.now();
+        self.db.write(|c| {
+            products::set_details(c, product_id, &details)?;
+            audit::append(c, now, Some(&s.user_id), "product.updated", Some(&text))
         })?;
         Ok(())
     }

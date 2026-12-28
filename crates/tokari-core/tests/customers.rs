@@ -182,7 +182,7 @@ fn the_running_report_hides_what_should_be_there() {
         .checkout_with(&shop.s, &shop.cart, &parts, None)
         .unwrap();
     shop.core
-        .move_cash(&shop.s, CashKind::Drop, Money(20_000), "bos")
+        .move_cash(&shop.s, CashKind::Drop, Money(20_000), "bos", None)
         .unwrap();
     let lines: Vec<String> = shop
         .core

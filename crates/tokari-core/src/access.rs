@@ -73,6 +73,9 @@ pub enum Right {
     Receive,
     /// Set the stock to what was counted.
     Count,
+    /// Buy from suppliers, pay them, and note expenses. All of it shows costs,
+    /// so it goes to those who may see them.
+    Purchase,
     /// See and export turnover.
     Reports,
     /// See running and past shifts of everyone.
@@ -99,12 +102,12 @@ impl Access {
         match role {
             Role::Owner => true,
             Role::Admin => match right {
-                SeeCost => self.admin_cost,
+                SeeCost | Purchase => self.admin_cost,
                 Reports => self.admin_reports,
                 _ => true,
             },
             Role::Supervisor => match right {
-                SeeCost => self.supervisor_cost,
+                SeeCost | Purchase => self.supervisor_cost,
                 ChangePrice => self.supervisor_price,
                 Reports | Manage => false,
                 _ => true,
