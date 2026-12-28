@@ -161,7 +161,7 @@ fn read_csv(path: &Path) -> Result<Vec<Row>, SheetError> {
     // Excel's own hint about the separator. Blanked, so rows keep their numbers.
     let (hint, text) = match text.split_once('\n') {
         Some((first, rest)) if first.to_lowercase().starts_with("sep=") => {
-            (first.bytes().nth(4), format!("\n{rest}"))
+            (first.as_bytes().get(4).copied(), format!("\n{rest}"))
         }
         _ => (None, text),
     };
