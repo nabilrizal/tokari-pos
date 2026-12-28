@@ -12,6 +12,10 @@ pub(crate) struct Patience {
     pub step: Duration,
     /// How long a problem must last, so a passing one is not reported.
     pub blocked: Duration,
+    /// For a job the printer has not started on.
+    pub idle: Duration,
+    /// For a job it is working on. A network printer can take nine seconds to
+    /// report that it failed.
     pub total: Duration,
     /// Windows can record a failure just after the job leaves the queue.
     pub settle: Duration,
@@ -20,7 +24,8 @@ pub(crate) struct Patience {
 pub(crate) const PATIENCE: Patience = Patience {
     step: Duration::from_millis(200),
     blocked: Duration::from_secs(2),
-    total: Duration::from_secs(10),
+    idle: Duration::from_secs(10),
+    total: Duration::from_secs(30),
     settle: Duration::from_secs(1),
 };
 
@@ -61,11 +66,17 @@ pub(crate) fn watch(
             }
             None => trouble = None,
         }
-        if start.elapsed() >= patience.total {
+        let printing = flags & JOB_STATUS_PRINTING != 0;
+        let limit = if printing {
+            patience.total
+        } else {
+            patience.idle
+        };
+        if start.elapsed() >= limit {
             return match failure() {
                 Some(reason) => Err(reason),
                 // A slow printer that is at work is not a failure.
-                None if flags & JOB_STATUS_PRINTING != 0 => Ok(()),
+                None if printing => Ok(()),
                 None => Err(queued("printer belum memproses")),
             };
         }
@@ -90,7 +101,8 @@ mod tests {
     const QUICK: Patience = Patience {
         step: Duration::from_millis(1),
         blocked: Duration::from_millis(20),
-        total: Duration::from_millis(80),
+        idle: Duration::from_millis(40),
+        total: Duration::from_millis(160),
         settle: Duration::from_millis(10),
     };
 
@@ -130,6 +142,21 @@ mod tests {
             }
         };
         assert_eq!(watch(&QUICK, status, || None), Ok(()));
+    }
+
+    #[test]
+    fn a_failure_that_comes_late_is_still_seen() {
+        let start = Instant::now();
+        let late = || start.elapsed() > QUICK.idle * 2;
+        let status = || {
+            Some(if late() {
+                JOB_STATUS_COMPLETE
+            } else {
+                JOB_STATUS_PRINTING
+            })
+        };
+        let result = watch(&QUICK, status, || late().then(|| "gagal".into()));
+        assert_eq!(result, Err("gagal".into()));
     }
 
     #[test]
