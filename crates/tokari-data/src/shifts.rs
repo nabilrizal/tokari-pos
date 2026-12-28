@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::sales::{parse_time, stamp};
 use crate::stock::By;
-use crate::{DataError, audit, customers, returns, sales};
+use crate::{DataError, audit, customers, purchases, returns, sales};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shift {
@@ -69,6 +69,8 @@ pub struct Totals {
     pub cash_in: Money,
     pub cash_out: Money,
     pub drops: Money,
+    /// Cash paid to suppliers, less what they gave back.
+    pub suppliers: Money,
 }
 
 /// What was counted when closing.
@@ -191,19 +193,21 @@ pub fn open(conn: &Connection, opening: Money, by: By) -> Result<(), DataError> 
 }
 
 /// Puts money in the drawer or takes it out for something other than a sale.
+/// Returns the id of the move.
 pub fn move_cash(
     conn: &Connection,
     kind: CashKind,
     amount: Money,
     reason: &str,
     by: By,
-) -> Result<(), DataError> {
+) -> Result<String, DataError> {
     let shift = open_id(conn)?.ok_or(DataError::Stale)?;
+    let id = Uuid::now_v7().to_string();
     conn.execute(
         "INSERT INTO cash_move (id, shift_id, at, user_id, kind, amount, reason)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         (
-            Uuid::now_v7().to_string(),
+            &id,
             shift,
             stamp(by.now),
             by.user_id,
@@ -214,7 +218,8 @@ pub fn move_cash(
     )?;
     let detail = format!("{} {reason}", amount.0);
     let action = format!("cash.{}", kind.code());
-    audit::append(conn, by.now, Some(by.user_id), &action, Some(&detail))
+    audit::append(conn, by.now, Some(by.user_id), &action, Some(&detail))?;
+    Ok(id)
 }
 
 /// Newest first.
@@ -252,14 +257,15 @@ pub fn totals(conn: &Connection, shift_id: &str) -> Result<Totals, DataError> {
         )
     };
     Ok(Totals {
-        sales: sales::by_method(conn, "shift_id", shift_id)?,
+        sales: sales::by_method(conn, "shift_id", (shift_id, shift_id))?,
         notes: count("SELECT count(*) FROM sale WHERE shift_id = ?1")?,
-        refunds: returns::by_method(conn, "shift_id", shift_id)?,
+        refunds: returns::by_method(conn, "shift_id", (shift_id, shift_id))?,
         returns: count("SELECT count(*) FROM sale_return WHERE shift_id = ?1")?,
-        debts: customers::paid_by_method(conn, "shift_id", shift_id)?,
+        debts: customers::paid_by_method(conn, "shift_id", (shift_id, shift_id))?,
         cash_in: moved("in")?,
         cash_out: moved("out")?,
         drops: moved("drop")?,
+        suppliers: purchases::from_drawer(conn, shift_id)?,
     })
 }
 
@@ -274,6 +280,7 @@ pub fn expected(conn: &Connection, shift: &Shift) -> Result<Money, DataError> {
         t.cash_in.0,
         -t.cash_out.0,
         -t.drops.0,
+        -t.suppliers.0,
     ]
     .into_iter()
     .try_fold(shift.opening.0, i64::checked_add)

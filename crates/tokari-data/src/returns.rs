@@ -219,14 +219,19 @@ pub fn split_refund(conn: &Connection, sale_id: &str, total: Money) -> Result<Re
 }
 
 /// Paid back between days or in a shift, by method.
-pub(crate) fn by_method(conn: &Connection, column: &str, key: &str) -> Result<ByMethod, DataError> {
+pub(crate) fn by_method(
+    conn: &Connection,
+    column: &str,
+    keys: (&str, &str),
+) -> Result<ByMethod, DataError> {
     crate::sales::sum_by_method(
         conn,
         &format!(
             "SELECT p.method, sum(p.amount) FROM sale_return b
-             JOIN return_payment p ON p.return_id = b.id WHERE b.{column} = ?1 GROUP BY 1"
+             JOIN return_payment p ON p.return_id = b.id WHERE b.{column} BETWEEN ?1 AND ?2
+             GROUP BY 1"
         ),
-        key,
+        keys,
     )
 }
 

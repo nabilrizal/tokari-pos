@@ -1,12 +1,13 @@
 //! Prices besides the normal one, and the VAT rate by date.
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension, Row};
 use tokari_domain::{Money, Offer, PriceReason, Qty};
 use uuid::Uuid;
 
-use crate::DataError;
-use crate::sales::parse_date;
+use crate::sales::{parse_date, parse_time, stamp};
+use crate::stock::By;
+use crate::{DataError, products};
 
 /// What kind of customer someone is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -221,4 +222,70 @@ pub fn set_tax(conn: &Connection, new: &TaxRate) -> Result<(), DataError> {
         ),
     )?;
     Ok(())
+}
+
+/// Runs `change` on a product and keeps the old price of each unit it alters.
+pub fn tracked<T>(
+    conn: &Connection,
+    product_id: &str,
+    by: By,
+    change: impl FnOnce() -> Result<T, DataError>,
+) -> Result<T, DataError> {
+    let before = products::units(conn, product_id)?;
+    let done = change()?;
+    for unit in products::units(conn, product_id)? {
+        let Some(old) = before.iter().find(|u| u.id == unit.id) else {
+            continue;
+        };
+        if old.price != unit.price {
+            conn.execute(
+                "INSERT INTO price_change (id, product_unit_id, at, user_id, old, new)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                (
+                    Uuid::now_v7().to_string(),
+                    &unit.id,
+                    stamp(by.now),
+                    by.user_id,
+                    old.price.0,
+                    unit.price.0,
+                ),
+            )?;
+        }
+    }
+    Ok(done)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PriceChange {
+    pub at: DateTime<Utc>,
+    pub user: String,
+    pub unit_name: String,
+    pub old: Money,
+    pub new: Money,
+}
+
+/// How the prices of a product's units changed, newest first.
+pub fn changes(
+    conn: &Connection,
+    product_id: &str,
+    limit: usize,
+) -> Result<Vec<PriceChange>, DataError> {
+    let mut stmt = conn.prepare(
+        "SELECT c.at, w.name, u.name, c.old, c.new
+         FROM price_change c JOIN product_unit u ON u.id = c.product_unit_id
+         JOIN user w ON w.id = c.user_id
+         WHERE u.product_id = ?1 ORDER BY c.rowid DESC LIMIT ?2",
+    )?;
+    let mut rows = stmt.query((product_id, limit as i64))?;
+    let mut found = Vec::new();
+    while let Some(r) = rows.next()? {
+        found.push(PriceChange {
+            at: parse_time(&r.get::<_, String>(0)?)?,
+            user: r.get(1)?,
+            unit_name: r.get(2)?,
+            old: Money(r.get(3)?),
+            new: Money(r.get(4)?),
+        });
+    }
+    Ok(found)
 }

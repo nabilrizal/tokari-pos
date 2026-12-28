@@ -52,6 +52,44 @@ pub struct ProductRow {
     /// Name of the base unit.
     pub unit_name: String,
     pub traits: Traits,
+    pub details: Details,
+}
+
+/// What happens when more is sold than is on record.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WhenShort {
+    Allow,
+    #[default]
+    Warn,
+    Block,
+}
+
+impl WhenShort {
+    pub const ALL: [WhenShort; 3] = [WhenShort::Warn, WhenShort::Allow, WhenShort::Block];
+
+    fn code(self) -> &'static str {
+        match self {
+            WhenShort::Allow => "allow",
+            WhenShort::Warn => "warn",
+            WhenShort::Block => "block",
+        }
+    }
+
+    fn from_code(code: &str) -> WhenShort {
+        WhenShort::ALL
+            .into_iter()
+            .find(|w| w.code() == code)
+            .unwrap_or_default()
+    }
+}
+
+/// Where a product belongs. Empty is nowhere in particular.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Details {
+    pub category: String,
+    pub brand: String,
+    pub shelf: String,
+    pub when_short: WhenShort,
 }
 
 /// How a product is sold.
@@ -99,7 +137,8 @@ const SELECT: &str = "SELECT p.id, u.id, p.name, u.sell_price,
            k.id, k.name, k.factor_milli, k.sell_price,
            (SELECT barcode FROM product_barcode WHERE product_unit_id = k.id AND extra = 0),
            p.track_stock, p.stock_milli, p.min_stock_milli, p.avg_cost_e4,
-           p.alias, p.quick_pos IS NOT NULL, u.name, p.weighed, p.open_price, p.tax_free
+           p.alias, p.quick_pos IS NOT NULL, u.name, p.weighed, p.open_price, p.tax_free,
+           p.category, p.brand, p.shelf, p.when_short
     FROM product p
     JOIN product_unit u ON u.product_id = p.id AND u.is_base = 1
     LEFT JOIN product_unit k ON k.rowid = (SELECT min(x.rowid) FROM product_unit x
@@ -135,6 +174,12 @@ fn from_row(row: &Row) -> rusqlite::Result<ProductRow> {
             weighed: row.get(17)?,
             open_price: row.get(18)?,
             tax_free: row.get(19)?,
+        },
+        details: Details {
+            category: row.get(20)?,
+            brand: row.get(21)?,
+            shelf: row.get(22)?,
+            when_short: WhenShort::from_code(&row.get::<_, String>(23)?),
         },
     })
 }
@@ -303,6 +348,55 @@ pub fn set_traits(conn: &Connection, product_id: &str, traits: Traits) -> Result
         ),
     )?;
     Ok(())
+}
+
+pub fn set_details(
+    conn: &Connection,
+    product_id: &str,
+    details: &Details,
+) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE product SET category = ?2, brand = ?3, shelf = ?4, when_short = ?5 WHERE id = ?1",
+        (
+            product_id,
+            &details.category,
+            &details.brand,
+            &details.shelf,
+            details.when_short.code(),
+        ),
+    )?;
+    Ok(())
+}
+
+pub fn when_short(conn: &Connection, product_id: &str) -> Result<WhenShort, DataError> {
+    Ok(conn.query_row(
+        "SELECT when_short FROM product WHERE id = ?1",
+        [product_id],
+        |r| Ok(WhenShort::from_code(&r.get::<_, String>(0)?)),
+    )?)
+}
+
+/// A column of [`Details`] that products are grouped by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Label {
+    Category,
+    Brand,
+    Shelf,
+}
+
+/// Those in use, by name.
+pub fn labels(conn: &Connection, label: Label) -> Result<Vec<String>, DataError> {
+    let column = match label {
+        Label::Category => "category",
+        Label::Brand => "brand",
+        Label::Shelf => "shelf",
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT DISTINCT {column} FROM product WHERE archived = 0 AND {column} <> ''
+         ORDER BY {column} COLLATE NOCASE"
+    ))?;
+    let rows = stmt.query_map([], |r| r.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn set_unit_name(conn: &Connection, product_id: &str, name: &str) -> Result<(), DataError> {

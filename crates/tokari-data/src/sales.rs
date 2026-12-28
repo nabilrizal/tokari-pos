@@ -262,10 +262,10 @@ pub fn insert(c: &Connection, sale: &NewSale) -> Result<String, DataError> {
 pub(crate) fn sum_by_method(
     conn: &Connection,
     sql: &str,
-    key: &str,
+    (from, to): (&str, &str),
 ) -> Result<ByMethod, DataError> {
     let mut stmt = conn.prepare(sql)?;
-    let mut rows = stmt.query([key])?;
+    let mut rows = stmt.query([from, to])?;
     let mut sums = ByMethod::default();
     while let Some(r) = rows.next()? {
         let method = Method::from_code(&r.get::<_, String>(0)?).ok_or(DataError::Corrupt)?;
@@ -274,15 +274,19 @@ pub(crate) fn sum_by_method(
     Ok(sums)
 }
 
-/// Payments of sales whose `column` is `key`.
-pub(crate) fn by_method(conn: &Connection, column: &str, key: &str) -> Result<ByMethod, DataError> {
+/// Payments of sales whose `column` is within `keys`.
+pub(crate) fn by_method(
+    conn: &Connection,
+    column: &str,
+    keys: (&str, &str),
+) -> Result<ByMethod, DataError> {
     sum_by_method(
         conn,
         &format!(
             "SELECT p.method, sum(p.amount) FROM sale s JOIN payment p ON p.sale_id = s.id
-             WHERE s.{column} = ?1 GROUP BY 1"
+             WHERE s.{column} BETWEEN ?1 AND ?2 GROUP BY 1"
         ),
-        key,
+        keys,
     )
 }
 

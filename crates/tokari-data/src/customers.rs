@@ -228,19 +228,19 @@ pub fn pay(conn: &Connection, new: &DebtPayment, by: By) -> Result<(), DataError
     audit::append(conn, by.now, Some(by.user_id), "debt.paid", Some(&detail))
 }
 
-/// Instalments whose `column` is `key`.
+/// Instalments whose `column` is within `keys`.
 pub(crate) fn paid_by_method(
     conn: &Connection,
     column: &str,
-    key: &str,
+    keys: (&str, &str),
 ) -> Result<ByMethod, DataError> {
     crate::sales::sum_by_method(
         conn,
         &format!(
             "SELECT method, -sum(amount) FROM debt_move
-             WHERE {column} = ?1 AND kind = 'payment' GROUP BY 1"
+             WHERE {column} BETWEEN ?1 AND ?2 AND kind = 'payment' GROUP BY 1"
         ),
-        key,
+        keys,
     )
 }
 
