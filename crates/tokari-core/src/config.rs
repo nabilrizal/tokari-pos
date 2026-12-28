@@ -41,24 +41,46 @@ impl PrinterConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StoreProfile {
     pub name: String,
     pub address: String,
     /// Prefix of receipt numbers, such as `K01`.
     pub terminal: String,
     /// Nothing is sold until the cash drawer has been opened.
-    #[serde(default)]
     pub require_shift: bool,
     /// Days until a debt is due.
-    #[serde(default = "default_credit_days")]
     pub credit_days: u16,
     /// Open the drawer when a sale takes in cash.
-    #[serde(default)]
     pub auto_drawer: bool,
+    /// The highest discount a cashier may give alone, in hundredths of a percent.
+    pub cashier_discount: u32,
+    /// What is paid in cash is rounded to a multiple of this; 0 for not at all.
+    pub round_to: i64,
+    /// Registered for VAT, so that it is charged.
+    pub pkp: bool,
+    /// Prices already hold the VAT.
+    pub tax_inclusive: bool,
 }
 
-pub fn default_credit_days() -> u16 {
-    30
+/// What cash may be rounded to.
+pub const ROUND_TO: [i64; 4] = [0, 100, 500, 1000];
+
+impl Default for StoreProfile {
+    fn default() -> StoreProfile {
+        StoreProfile {
+            name: String::new(),
+            address: String::new(),
+            terminal: String::new(),
+            require_shift: false,
+            credit_days: 30,
+            auto_drawer: false,
+            cashier_discount: 500,
+            round_to: 0,
+            pkp: false,
+            tax_inclusive: true,
+        }
+    }
 }
 
 impl StoreProfile {
@@ -78,6 +100,14 @@ impl StoreProfile {
         if !(1..=365).contains(&self.credit_days) {
             return Err(CoreError::InvalidInput(
                 "Jatuh tempo kasbon 1 sampai 365 hari.",
+            ));
+        }
+        if self.cashier_discount > 10_000 {
+            return Err(CoreError::InvalidInput("Batas diskon 0 sampai 100%."));
+        }
+        if !ROUND_TO.contains(&self.round_to) {
+            return Err(CoreError::InvalidInput(
+                "Pembulatan 0, 100, 500, atau 1.000.",
             ));
         }
         if !(1..=4).contains(&self.terminal.len())

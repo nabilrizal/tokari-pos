@@ -3,7 +3,7 @@
 use tokari_data::drafts::{self, Held};
 use tokari_data::returns::{self, BlindReturn, ReturnRecord};
 use tokari_data::stock::By;
-use tokari_domain::{Cart, format_rupiah};
+use tokari_domain::{Cart, format_qty, format_rupiah};
 use tokari_print::{Line, Row, slip};
 
 use crate::cash::checked_reason;
@@ -23,12 +23,12 @@ impl Core {
     /// Writes the note down as it is now, so that a power cut does not lose it.
     pub fn keep_note(&mut self, s: &Session, cart: &Cart) -> Result<(), CoreError> {
         let by = self.by(s);
-        Ok(self.db.write(|c| drafts::save_open(c, cart.lines(), by))?)
+        Ok(self.db.write(|c| drafts::save_open(c, cart, by))?)
     }
 
     /// The note that was on screen when the program stopped.
     pub fn open_note(&self) -> Result<Cart, CoreError> {
-        Ok(Cart::from_lines(drafts::open(self.db.read())?))
+        Ok(drafts::open(self.db.read())?)
     }
 
     pub fn hold_note(&mut self, s: &Session, label: &str, cart: &Cart) -> Result<(), CoreError> {
@@ -43,9 +43,7 @@ impl Core {
             ));
         }
         let by = self.by(s);
-        Ok(self
-            .db
-            .write(|c| drafts::hold(c, label, cart.lines(), by))?)
+        Ok(self.db.write(|c| drafts::hold(c, label, cart, by))?)
     }
 
     pub fn held_count(&self) -> Result<i64, CoreError> {
@@ -62,7 +60,7 @@ impl Core {
     pub fn recall_note(&mut self, s: &Session, id: &str) -> Result<(Cart, bool), CoreError> {
         self.allow(s, Right::Sell)?;
         let by = self.by(s);
-        let mut cart = Cart::from_lines(self.db.write(|c| drafts::recall(c, id, by))?);
+        let mut cart = self.db.write(|c| drafts::recall(c, id, by))?;
         let changed = self.refresh_cart(&mut cart)?;
         if changed {
             self.keep_note(s, &cart)?;
@@ -98,6 +96,7 @@ impl Core {
             approved_by: approved_by.as_deref(),
             reason,
             lines: cart.lines(),
+            priced: &self.quote(cart)?,
             restocked,
         };
         Ok(self.db.write(|c| returns::save_blind(c, &new))?)
@@ -124,7 +123,7 @@ impl Core {
             rows.push(Row::Pair(
                 format!(
                     "  {} {} x {}",
-                    item.qty.0 / 1000,
+                    format_qty(item.qty),
                     item.unit_name,
                     format_rupiah(item.unit_price)
                 ),

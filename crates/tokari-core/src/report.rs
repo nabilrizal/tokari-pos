@@ -4,7 +4,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use tokari_data::reports::{self, BestSeller, DaySummary, SaleHead};
 use tokari_data::returns::ReturnKind;
 use tokari_data::shifts;
-use tokari_domain::Qty;
+use tokari_domain::format_qty;
 use tokari_sheet::csv_bytes;
 
 use crate::files::write_new;
@@ -24,14 +24,6 @@ pub struct DayReport {
     pub best: Vec<BestSeller>,
     /// Newest first.
     pub sales: Vec<SaleHead>,
-}
-
-/// Without grouping, so a spreadsheet reads it as a number.
-fn plain_qty(qty: Qty) -> String {
-    match qty.0 % 1000 {
-        0 => (qty.0 / 1000).to_string(),
-        part => format!("{},{:03}", qty.0 / 1000, part.abs()),
-    }
 }
 
 impl Core {
@@ -87,7 +79,7 @@ impl Core {
         let costs = self.may(s, Right::SeeCost);
         let header = [
             "nomor", "tanggal", "jam", "kasir", "nama", "satuan", "qty", "harga", "subtotal",
-            "modal", "laba", "jenis", "alasan",
+            "modal", "laba", "jenis", "alasan", "diskon", "ppn",
         ];
         let mut rows = vec![header.map(String::from).to_vec()];
         // Corrections come last, with negative amounts, so that columns add up.
@@ -100,11 +92,11 @@ impl Core {
                 line.cashier,
                 line.name,
                 line.unit_name,
-                plain_qty(line.qty),
+                format_qty(line.qty),
                 line.unit_price.0.to_string(),
                 line.subtotal.0.to_string(),
                 cost.map(|c| c.0.to_string()).unwrap_or_default(),
-                cost.map(|c| (line.subtotal.0 - c.0).to_string())
+                cost.map(|c| (line.subtotal.0 - line.tax.0 - c.0).to_string())
                     .unwrap_or_default(),
                 match &line.correction {
                     None => "jual",
@@ -113,6 +105,8 @@ impl Core {
                 }
                 .into(),
                 line.correction.map(|(_, why)| why).unwrap_or_default(),
+                line.discount.0.to_string(),
+                line.tax.0.to_string(),
             ]);
         }
         write_new(dir, &format!("penjualan-{date}"), "csv", &csv_bytes(&rows))

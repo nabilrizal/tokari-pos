@@ -94,27 +94,32 @@ fn a_pack_needs_a_name_and_a_sensible_size() {
 fn receiving_boxes_sets_stock_and_cost_per_piece() {
     let (mut core, s, id) = shop();
     let row = core
-        .receive_stock(&s, &id, 3, true, Some(Money(110_000)))
+        .receive_stock(&s, &id, Qty::units(3), true, Some(Money(110_000)))
         .unwrap();
     assert_eq!(
         (row.stock, row.average),
         (Qty::units(120), Some(UnitCost(27_500_000)))
     );
-    let row = core.receive_stock(&s, &id, 5, false, None).unwrap();
+    let row = core
+        .receive_stock(&s, &id, Qty::units(5), false, None)
+        .unwrap();
     assert_eq!(
         (row.stock, row.average),
         (Qty::units(125), Some(UnitCost(27_500_000)))
     );
     assert!(audit_actions(&core).contains(&"stock.received".to_string()));
     for count in [0, 100_000] {
-        assert!(core.receive_stock(&s, &id, count, false, None).is_err());
+        assert!(
+            core.receive_stock(&s, &id, Qty::units(count), false, None)
+                .is_err()
+        );
     }
 }
 
 #[test]
 fn counting_adds_boxes_and_pieces() {
     let (mut core, s, id) = shop();
-    let row = core.count_stock(&s, &id, 2, 39).unwrap();
+    let row = core.count_stock(&s, &id, 2, Qty::units(39)).unwrap();
     assert_eq!(row.stock, Qty::units(119));
     let card = core.stock_card(&id).unwrap();
     assert_eq!((card.len(), card[0].balance), (1, Qty::units(119)));
@@ -127,7 +132,7 @@ fn lines_that_exceed_the_stock_are_known_before_paying() {
     let mut cart = Cart::default();
     cart.add(scanned(&core, "222")).unwrap();
     assert_eq!(core.short_lines(&cart).unwrap(), [None], "not counted yet");
-    core.count_stock(&s, &id, 1, 1).unwrap();
+    core.count_stock(&s, &id, 1, Qty::units(1)).unwrap();
     cart.add(scanned(&core, "111")).unwrap();
     assert_eq!(core.short_lines(&cart).unwrap(), [None, None]);
     // Forty-one on the shelf, forty-two asked for across both units.
@@ -213,7 +218,7 @@ fn a_product_without_barcode_is_not_doubled_when_the_file_has_one() {
 #[test]
 fn the_export_has_cost_and_profit_where_known() {
     let (mut core, s, id) = shop();
-    core.receive_stock(&s, &id, 1, true, Some(Money(110_000)))
+    core.receive_stock(&s, &id, Qty::units(1), true, Some(Money(110_000)))
         .unwrap();
     core.save_product(&s, None, &form("Teh", "333", None))
         .unwrap();
@@ -225,14 +230,16 @@ fn the_export_has_cost_and_profit_where_known() {
     let path = core.export_day(&s, core.today(), dir.path()).unwrap();
     let text = std::fs::read_to_string(path).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[0].ends_with("nama;satuan;qty;harga;subtotal;modal;laba;jenis;alasan"));
     assert!(
-        lines[1].ends_with("Indomie;pcs;1;3500;3500;2750;750;jual;"),
+        lines[0].ends_with("nama;satuan;qty;harga;subtotal;modal;laba;jenis;alasan;diskon;ppn")
+    );
+    assert!(
+        lines[1].ends_with("Indomie;pcs;1;3500;3500;2750;750;jual;;0;0"),
         "{}",
         lines[1]
     );
     assert!(
-        lines[2].ends_with("Teh;pcs;1;3500;3500;;;jual;"),
+        lines[2].ends_with("Teh;pcs;1;3500;3500;;;jual;;0;0"),
         "{}",
         lines[2]
     );
@@ -248,7 +255,7 @@ fn a_barcode_is_not_a_pack_name_and_a_carton_code_not_a_price() {
             .is_err()
     );
     assert!(
-        core.receive_stock(&s, &id, 1, false, Some(Money(1_234_567_890)))
+        core.receive_stock(&s, &id, Qty::units(1), false, Some(Money(1_234_567_890)))
             .is_err()
     );
 }

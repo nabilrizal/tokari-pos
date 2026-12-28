@@ -1,12 +1,12 @@
 use chrono::Days;
 use tokari_data::audit;
+use tokari_data::returns;
 use tokari_data::sales::{self, NewSale, SaleRecord};
 use tokari_data::stock::By;
 use tokari_domain::{Cart, Method, Money, Tender, settle};
 
 use crate::customers::{checked_reference, looks_like_card};
-
-use crate::{Core, CoreError, PrinterConfig, Right, Session};
+use crate::{Core, CoreError, Exchange, PrinterConfig, Right, Session};
 
 const CURRENCY: &str = "IDR";
 
@@ -56,11 +56,45 @@ impl Core {
         tenders: &[Tender],
         customer_id: Option<&str>,
     ) -> Result<Checkout, CoreError> {
+        self.sell(s, cart, tenders, customer_id, None)
+    }
+
+    /// Sells goods for those of `exchange`, which come back with it. What they
+    /// were worth and is not used is handed over in cash.
+    pub fn checkout_exchange(
+        &mut self,
+        s: &Session,
+        cart: &Cart,
+        tenders: &[Tender],
+        customer_id: Option<&str>,
+        exchange: &Exchange,
+    ) -> Result<Checkout, CoreError> {
+        self.sell(s, cart, tenders, customer_id, Some(exchange))
+    }
+
+    fn sell(
+        &mut self,
+        s: &Session,
+        cart: &Cart,
+        tenders: &[Tender],
+        customer_id: Option<&str>,
+        exchange: Option<&Exchange>,
+    ) -> Result<Checkout, CoreError> {
         self.allow(s, Right::Sell)?;
         self.check_drawer()?;
         let store = self.store()?;
-        let tenders = checked(tenders)?;
-        let owed: i64 = settle(cart.total()?, &tenders)?
+        let discount_by = self.check_discount(s, cart)?;
+        let mut tenders = checked(tenders)?;
+        if tenders.iter().any(|t| t.method == Method::Exchange) {
+            return Err(CoreError::InvalidInput(
+                "Tukar barang dimulai dari nota asalnya.",
+            ));
+        }
+        let swapped = self.exchange_tender(cart, exchange)?;
+        let used = swapped.as_ref().map_or(Money(0), |t| t.amount);
+        tenders.extend(swapped);
+        let customer_id = customer_id.or(cart.buyer.as_ref().map(|b| b.id.as_str()));
+        let owed: i64 = settle(self.due(cart, &tenders)?.total, &tenders)?
             .iter()
             .filter(|p| p.tender.method == Method::Credit)
             .map(|p| p.amount.0)
@@ -76,20 +110,29 @@ impl Core {
         let queue_print = self.printer()? != PrinterConfig::None;
         let now = self.clock.now();
         let clock_rolled_back = sales::last(self.db.read())?.is_some_and(|l| l.created_at > now);
-        let sale = sales::save(
-            &mut self.db,
-            &NewSale {
-                terminal: &store.terminal,
-                business_date,
-                created_at: now,
-                user_id: &s.user_id,
-                currency: CURRENCY,
-                lines: cart.lines(),
-                tenders: &tenders,
-                customer: customer_id.map(|id| (id, due)),
-                queue_print,
-            },
-        )?;
+        let new = NewSale {
+            terminal: &store.terminal,
+            business_date,
+            created_at: now,
+            user_id: &s.user_id,
+            currency: CURRENCY,
+            lines: cart.lines(),
+            tenders: &tenders,
+            terms: self.terms(cart, discount_by.as_deref())?,
+            customer: customer_id.map(|id| (id, due)),
+            queue_print,
+        };
+        let id = self.db.write(|c| {
+            if let Some(exchange) = exchange {
+                let by = By {
+                    user_id: &s.user_id,
+                    now,
+                };
+                returns::save(c, &exchange.to_return(&store, business_date, by, used))?;
+            }
+            sales::insert(c, &new)
+        })?;
+        let sale = sales::load(self.db.read(), &id)?;
         if clock_rolled_back {
             // The sale is already saved; a failed log entry must not undo that.
             let _ = self.log(s, "clock.rollback", &sale.number);

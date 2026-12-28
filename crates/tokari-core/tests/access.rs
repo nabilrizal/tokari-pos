@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use tokari_core::*;
 use tokari_data::customers::CustomerInput;
-use tokari_domain::{Cart, Money};
+use tokari_domain::{Cart, Discount, Money, Qty};
 
 const PIN: &str = "123456";
 
@@ -87,6 +87,11 @@ impl Team {
                 let cart = self.cart();
                 self.core.checkout(s, &cart, Money(3000)).map(drop)
             }
+            Right::Discount => {
+                let mut cart = self.cart();
+                cart.discount = Discount::Percent(5_000);
+                self.core.check_discount(s, &cart).map(drop)
+            }
             Right::Correct => {
                 let sale = self.sale();
                 self.core
@@ -121,11 +126,13 @@ impl Team {
             }
             Right::Receive => {
                 let id = self.goods();
-                self.core.receive_stock(s, &id, 1, false, None).map(drop)
+                self.core
+                    .receive_stock(s, &id, Qty::units(1), false, None)
+                    .map(drop)
             }
             Right::Count => {
                 let id = self.goods();
-                self.core.count_stock(s, &id, 0, 5).map(drop)
+                self.core.count_stock(s, &id, 0, Qty::units(5)).map(drop)
             }
             Right::Reports => {
                 let dir = tempfile::tempdir().unwrap();
@@ -154,9 +161,10 @@ impl Team {
 }
 
 /// Owner, admin, supervisor, stock, cashier, with nothing optional on.
-const TABLE: [(Right, [bool; 5]); 11] = [
+const TABLE: [(Right, [bool; 5]); 12] = [
     (Right::Sell, [true, true, true, false, true]),
     (Right::Correct, [true, true, true, false, false]),
+    (Right::Discount, [true, true, true, false, false]),
     (Right::OpenDrawer, [true, true, true, false, false]),
     (Right::SeeCost, [true, false, false, false, false]),
     (Right::ChangePrice, [true, true, false, false, false]),

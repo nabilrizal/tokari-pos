@@ -4,11 +4,11 @@ use chrono::NaiveDate;
 use tokari_data::returns::{self, Goods, NewReturn, Refund, ReturnHead, ReturnKind, Returnable};
 use tokari_data::sales;
 use tokari_data::stock::By;
-use tokari_domain::{Method, Money, Qty, format_rupiah, line_subtotal};
+use tokari_domain::{Cart, Method, Money, Qty, Tender, format_qty, format_rupiah};
 use tokari_print::{Row, slip};
 
 use crate::cash::checked_reason;
-use crate::{Core, CoreError, PrintJob, Right, Session};
+use crate::{Core, CoreError, PrintJob, Right, Session, StoreProfile};
 
 /// What is to be undone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +20,46 @@ pub enum Correction {
         lines: Vec<(String, Qty)>,
         restocked: bool,
     },
+}
+
+/// Goods allowed to come back in exchange for others. Nothing is recorded
+/// until those are paid for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Exchange {
+    sale_id: String,
+    /// Number of the note the goods are from.
+    pub number: String,
+    lines: Vec<(String, Qty)>,
+    restocked: bool,
+    reason: String,
+    approved_by: Option<String>,
+    /// What they count for.
+    pub worth: Money,
+}
+
+impl Exchange {
+    pub(crate) fn to_return<'a>(
+        &'a self,
+        store: &'a StoreProfile,
+        business_date: NaiveDate,
+        by: By<'a>,
+        used: Money,
+    ) -> NewReturn<'a> {
+        NewReturn {
+            terminal: &store.terminal,
+            business_date,
+            by,
+            approved_by: self.approved_by.as_deref(),
+            sale_id: &self.sale_id,
+            reason: &self.reason,
+            goods: Goods::Some {
+                lines: &self.lines,
+                restocked: self.restocked,
+            },
+            method: Method::Cash,
+            exchange: used,
+        }
+    }
 }
 
 /// What can still be done to a sale.
@@ -59,7 +99,10 @@ impl Core {
     pub fn refund_methods(&self, sale_id: &str) -> Result<Vec<Method>, CoreError> {
         let mut found = vec![Method::Cash];
         for p in sales::load(self.db.read(), sale_id)?.payments {
-            if p.method != Method::Credit && !p.pending && !found.contains(&p.method) {
+            if !matches!(p.method, Method::Credit | Method::Exchange)
+                && !p.pending
+                && !found.contains(&p.method)
+            {
                 found.push(p.method);
             }
         }
@@ -72,15 +115,69 @@ impl Core {
             Correction::Void => Ok(sales::load(self.db.read(), sale_id)?.total),
             Correction::Return { lines, .. } => {
                 let sold = self.returnable(sale_id)?;
-                let mut total = Money(0);
-                for (id, qty) in lines {
-                    if let Some(line) = sold.iter().find(|l| l.item_id == *id) {
-                        total.0 += line_subtotal(line.unit_price, *qty)?.0;
-                    }
-                }
-                Ok(total)
+                let chosen: Vec<_> = lines
+                    .iter()
+                    .filter_map(|(id, qty)| {
+                        let line = sold.iter().find(|l| l.item_id == *id)?;
+                        Some((line, *qty))
+                    })
+                    .collect();
+                let (goods, rounding) = returns::worth(self.db.read(), sale_id, &chosen)?;
+                Ok(Money(goods.0 + rounding.0))
             }
         }
+    }
+
+    /// Lets goods of a sale go back for others, if the approver may.
+    pub fn begin_exchange(
+        &mut self,
+        s: &Session,
+        (approver_id, pin): (&str, &str),
+        sale_id: &str,
+        what: &Correction,
+        reason: &str,
+    ) -> Result<Exchange, CoreError> {
+        let Correction::Return { lines, restocked } = what else {
+            return Err(CoreError::InvalidInput("Pilih barang yang ditukar."));
+        };
+        let reason = checked_reason(reason)?;
+        self.check_drawer()?;
+        let worth = self
+            .split_refund(sale_id, self.refund(sale_id, what)?)?
+            .money;
+        if worth.0 <= 0 {
+            return Err(CoreError::InvalidInput(
+                "Nilai barang ini memotong kasbon, jadi tidak ada yang bisa ditukar. Pakai retur biasa.",
+            ));
+        }
+        let s = self.approve(s, Right::Correct, approver_id, pin)?;
+        let approved_by = self.allow(&s, Right::Correct)?;
+        Ok(Exchange {
+            sale_id: sale_id.into(),
+            number: sales::load(self.db.read(), sale_id)?.number,
+            lines: lines.clone(),
+            restocked: *restocked,
+            reason: reason.into(),
+            approved_by,
+            worth,
+        })
+    }
+
+    /// How much of the goods brought back pays for `cart`.
+    pub fn exchange_tender(
+        &self,
+        cart: &Cart,
+        exchange: Option<&Exchange>,
+    ) -> Result<Option<Tender>, CoreError> {
+        let Some(exchange) = exchange else {
+            return Ok(None);
+        };
+        Ok(Some(Tender {
+            method: Method::Exchange,
+            reference: exchange.number.clone(),
+            ..Tender::cash(self.quote(cart)?.total.min(exchange.worth))
+        })
+        .filter(|t| t.amount.0 > 0))
     }
 
     /// Undoes a sale or part of it, if `pin` is the user's own. Money goes
@@ -147,6 +244,7 @@ impl Core {
                 },
             },
             method,
+            exchange: Money(0),
         };
         Ok(self.db.write(|c| returns::save(c, &new))?)
     }
@@ -186,15 +284,20 @@ impl Core {
                     }
                 }
             };
+            // As it was before this return.
+            let before = Returnable {
+                returned: Qty(line.returned.0 - qty.0),
+                ..line.clone()
+            };
             rows.push(Row::Left(line.name.clone()));
             rows.push(Row::Pair(
                 format!(
                     "  {} {} x {}",
-                    qty.0 / 1000,
+                    format_qty(qty),
                     line.unit_name,
                     format_rupiah(line.unit_price)
                 ),
-                format_rupiah(line_subtotal(line.unit_price, qty)?),
+                format_rupiah(before.value(qty)),
                 false,
             ));
         }

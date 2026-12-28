@@ -5,9 +5,10 @@ use std::time::Duration;
 
 use tokari_data::returns::{self, ReturnKind};
 use tokari_data::{audit, sales};
-use tokari_domain::Method;
+use tokari_domain::{Method, Money, format_decimal};
 use tokari_print::{
-    Line, OPEN_DRAWER, Paper, ReceiptData, ReceiptItem, ReceiptPayment, escpos, layout, pdf,
+    Line, OPEN_DRAWER, Paper, ReceiptData, ReceiptItem, ReceiptPayment, ReceiptTax, escpos, layout,
+    pdf,
 };
 
 use crate::corrections::return_label;
@@ -101,6 +102,20 @@ impl Core {
         let sale = sales::load(self.db.read(), sale_id)?;
         let store = self.store()?;
         let corrections = returns::of_sale(self.db.read(), sale_id)?;
+        let note_discount = sale.items.iter().map(|i| i.note_discount.0).sum();
+        let tax = sale.tax.map(|rule| ReceiptTax {
+            label: match rule.inclusive {
+                true => format!("Termasuk PPN {}%", format_decimal(rule.rate.into(), 2)),
+                false => format!("PPN {}%", format_decimal(rule.rate.into(), 2)),
+            },
+            amount: Money(sale.items.iter().map(|i| i.tax.0).sum()),
+            base: rule.is_partial().then(|| {
+                let taxed = sale.items.iter().filter(|i| i.tax.0 > 0);
+                let net = taxed.map(|i| i.subtotal.0 - i.tax.0).sum();
+                Money((rule.base(Money(net)) + 50) / 100)
+            }),
+            inclusive: rule.inclusive,
+        });
         Ok(ReceiptData {
             voided: corrections.iter().any(|r| r.kind == ReturnKind::Void),
             returns: corrections
@@ -120,13 +135,19 @@ impl Core {
                 .items
                 .into_iter()
                 .map(|i| ReceiptItem {
+                    amount: i.gross(),
                     name: i.name,
                     qty: i.qty,
                     unit_name: i.unit_name,
                     unit_price: i.unit_price,
-                    subtotal: i.subtotal,
+                    discount: i.discount,
+                    discount_label: i.discount_label,
                 })
                 .collect(),
+            discount: Money(note_discount),
+            discount_label: sale.discount.label(),
+            tax,
+            rounding: sale.rounding,
             total: sale.total,
             customer: sale.customer.unwrap_or_default(),
             due: sale

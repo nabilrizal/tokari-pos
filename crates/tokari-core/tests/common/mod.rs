@@ -39,6 +39,7 @@ pub fn setup_input() -> SetupInput {
             require_shift: false,
             credit_days: 30,
             auto_drawer: false,
+            ..Default::default()
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),

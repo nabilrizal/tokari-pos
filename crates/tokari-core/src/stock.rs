@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 
-use tokari_data::DataError;
 use tokari_data::audit;
 use tokari_data::products::{self, ProductRow};
 use tokari_data::stock::{self, By, Move};
-use tokari_domain::{Cart, DomainError, MAX_PRICE, Money, Qty, UnitCost, base_qty};
+use tokari_domain::{Cart, DomainError, MAX_PRICE, Money, Qty, UnitCost, base_qty, format_qty};
 
-use crate::{Core, CoreError, Right, Session, sellable, sellable_pack};
+use crate::{Core, CoreError, Right, Session};
 
 const MAX_COUNT: u32 = 99_999;
 const CARD_LENGTH: usize = 100;
@@ -19,12 +18,12 @@ impl Core {
         &mut self,
         s: &Session,
         product_id: &str,
-        count: u32,
+        count: Qty,
         in_pack: bool,
         price: Option<Money>,
     ) -> Result<ProductRow, CoreError> {
         self.allow(s, Right::Receive)?;
-        if !(1..=MAX_COUNT).contains(&count) {
+        if count.0 <= 0 || count > Qty::units(MAX_COUNT) {
             return Err(CoreError::InvalidInput("Jumlah harus 1 sampai 99.999."));
         }
         if price.is_some_and(|p| !(0..=MAX_PRICE).contains(&p.0)) {
@@ -35,7 +34,10 @@ impl Core {
             (Some(pack), true) => pack.size,
             _ => 1,
         };
-        let qty = base_qty(Qty::units(count), i64::from(size) * 1000)?;
+        if (size > 1 || !row.traits.weighed) && count.0 % 1000 != 0 {
+            return Err(DomainError::QtyNotWhole.into());
+        }
+        let qty = base_qty(count, i64::from(size) * 1000)?;
         let cost = price.map(|p| UnitCost::per_base(p, size)).transpose()?;
         let now = self.clock.now();
         let by = By {
@@ -48,8 +50,8 @@ impl Core {
             let detail = format!(
                 "{product_id} {} +{} at {paid}/{size} balance={}",
                 row.name,
-                qty.0 / 1000,
-                balance.0 / 1000
+                format_qty(qty),
+                format_qty(balance)
             );
             audit::append(c, now, Some(&s.user_id), "stock.received", Some(&detail))?;
             products::get(c, product_id)
@@ -63,15 +65,18 @@ impl Core {
         s: &Session,
         product_id: &str,
         packs: u32,
-        pieces: u32,
+        pieces: Qty,
     ) -> Result<ProductRow, CoreError> {
         let approver = self.allow(s, Right::Count)?;
-        if packs > MAX_COUNT || pieces > MAX_COUNT {
+        if packs > MAX_COUNT || !(Qty(0)..=Qty::units(MAX_COUNT)).contains(&pieces) {
             return Err(CoreError::InvalidInput("Jumlah paling banyak 99.999."));
         }
         let row = products::get(self.db.read(), product_id)?;
+        if !row.traits.weighed && pieces.0 % 1000 != 0 {
+            return Err(DomainError::QtyNotWhole.into());
+        }
         let size = row.pack.as_ref().map_or(0, |p| i64::from(p.size));
-        let actual = Qty((i64::from(packs) * size + i64::from(pieces)) * 1000);
+        let actual = Qty(i64::from(packs) * size * 1000 + pieces.0);
         let now = self.clock.now();
         let by = By {
             user_id: &s.user_id,
@@ -82,8 +87,8 @@ impl Core {
             let detail = format!(
                 "{product_id} {} {} -> {}{}",
                 row.name,
-                row.stock.0 / 1000,
-                actual.0 / 1000,
+                format_qty(row.stock),
+                format_qty(actual),
                 approver.map_or(String::new(), |id| format!(" disetujui={id}"))
             );
             audit::append(c, now, Some(&s.user_id), "stock.counted", Some(&detail))?;
@@ -99,32 +104,6 @@ impl Core {
 
     pub fn low_stock(&self) -> Result<Vec<ProductRow>, CoreError> {
         Ok(products::low_stock(self.db.read(), LOW_LIMIT)?)
-    }
-
-    /// Brings an open note in line with products changed since. Returns whether
-    /// anything on it changed. What is no longer sold stays as it was.
-    pub fn refresh_cart(&self, cart: &mut Cart) -> Result<bool, CoreError> {
-        let mut changed = false;
-        for index in 0..cart.lines().len() {
-            let old = &cart.lines()[index].unit;
-            let Some((product, _)) = stock::on_hand(self.db.read(), &old.unit_id)? else {
-                continue;
-            };
-            let row = match products::get(self.db.read(), &product) {
-                Err(DataError::NotFound) => continue,
-                row => row?,
-            };
-            let units = [sellable_pack(row.clone()), Some(sellable(row))];
-            let now = units
-                .into_iter()
-                .flatten()
-                .find(|u| u.unit_id == old.unit_id);
-            if let Some(unit) = now.filter(|u| u != old) {
-                cart.set_unit(index, unit);
-                changed = true;
-            }
-        }
-        Ok(changed)
     }
 
     /// For each line, what is left on record if the note asks for more of that

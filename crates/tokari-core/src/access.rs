@@ -63,6 +63,8 @@ pub enum Right {
     Correct,
     /// Open the drawer without a sale.
     OpenDrawer,
+    /// Give discounts above the cashier's limit.
+    Discount,
     /// See what goods cost and what they earn.
     SeeCost,
     /// Add products and change them, price included.

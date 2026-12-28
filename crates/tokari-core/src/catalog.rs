@@ -1,5 +1,5 @@
 use tokari_data::audit;
-use tokari_data::products::{self, PackInput, ProductInput, ProductRow};
+use tokari_data::products::{self, PackInput, ProductInput, ProductRow, UnitRow};
 use tokari_domain::{DomainError, MAX_PRICE, Money, Qty, SellableUnit, normalize_barcode};
 
 use crate::{Core, CoreError, Right, Session};
@@ -14,18 +14,21 @@ pub enum Scan {
     Empty,
 }
 
-/// The product sold by the piece.
+/// The product sold by its smallest unit.
 pub fn sellable(row: ProductRow) -> SellableUnit {
     SellableUnit {
         unit_id: row.unit_id,
         name: row.name,
-        unit_name: "pcs".into(),
+        unit_name: row.unit_name,
         factor_milli: 1000,
         price: row.price,
+        weighed: row.traits.weighed,
+        open_price: row.traits.open_price,
+        tax_free: row.traits.tax_free,
     }
 }
 
-/// The product sold by its larger unit, if it has one.
+/// The product sold by its first larger unit, if it has one.
 pub fn sellable_pack(row: ProductRow) -> Option<SellableUnit> {
     let pack = row.pack?;
     Some(SellableUnit {
@@ -34,7 +37,25 @@ pub fn sellable_pack(row: ProductRow) -> Option<SellableUnit> {
         unit_name: pack.name,
         factor_milli: i64::from(pack.size) * 1000,
         price: pack.price,
+        // Boxes are counted, whatever is in them.
+        weighed: false,
+        open_price: row.traits.open_price,
+        tax_free: row.traits.tax_free,
     })
+}
+
+/// The product sold by any of its units.
+pub(crate) fn sellable_unit(row: &ProductRow, unit: &UnitRow) -> SellableUnit {
+    SellableUnit {
+        unit_id: unit.id.clone(),
+        name: row.name.clone(),
+        unit_name: unit.name.clone(),
+        factor_milli: i64::from(unit.size) * 1000,
+        price: unit.price,
+        weighed: unit.is_base && row.traits.weighed,
+        open_price: row.traits.open_price,
+        tax_free: row.traits.tax_free,
+    }
 }
 
 /// A larger unit as typed on the products screen.
@@ -47,7 +68,7 @@ pub struct PackForm {
 }
 
 /// A product as typed on the products screen.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProductForm {
     pub name: String,
     pub price: Money,
@@ -61,15 +82,15 @@ pub struct ProductForm {
     pub quick: bool,
 }
 
-const MAX_PACK_SIZE: u32 = 10_000;
+pub(crate) const MAX_PACK_SIZE: u32 = 10_000;
 /// Buttons on the sale screen.
 const MAX_QUICK: usize = 20;
 
-fn pack_input(pack: &PackForm) -> Result<PackInput, CoreError> {
-    let name = pack.name.trim();
+pub(crate) fn unit_name(name: &str) -> Result<&str, CoreError> {
+    let name = name.trim();
     if name.is_empty() || name.chars().count() > 12 {
         return Err(CoreError::InvalidInput(
-            "Isi nama satuan besar, contoh dus, paling banyak 12 huruf.",
+            "Isi nama satuan, contoh dus, paling banyak 12 huruf.",
         ));
     }
     if holds_barcode(name) {
@@ -77,9 +98,14 @@ fn pack_input(pack: &PackForm) -> Result<PackInput, CoreError> {
             "Nama satuan memuat barcode. Ketik namanya saja, contoh dus.",
         ));
     }
-    if name.eq_ignore_ascii_case("pcs") {
+    Ok(name)
+}
+
+fn pack_input(pack: &PackForm, base: &str) -> Result<PackInput, CoreError> {
+    let name = unit_name(&pack.name)?;
+    if name.eq_ignore_ascii_case(base) {
         return Err(CoreError::InvalidInput(
-            "Satuan besar tidak boleh bernama pcs.",
+            "Satuan besar tidak boleh bernama sama dengan satuan dasar.",
         ));
     }
     if !(2..=MAX_PACK_SIZE).contains(&pack.size) {
@@ -136,10 +162,7 @@ impl Core {
             return Ok(Scan::Empty);
         };
         Ok(match products::find_unit(self.db.read(), &code)? {
-            Some((row, is_pack)) => match sellable_pack(row.clone()) {
-                Some(unit) if is_pack => Scan::Found(unit),
-                _ => Scan::Found(sellable(row)),
-            },
+            Some((row, unit)) => Scan::Found(sellable_unit(&row, &unit)),
             None => Scan::Unknown(code),
         })
     }
@@ -155,6 +178,10 @@ impl Core {
             rows.truncate(SEARCH_LIMIT);
         }
         Ok(rows)
+    }
+
+    pub fn product(&self, id: &str) -> Result<ProductRow, CoreError> {
+        Ok(products::get(self.db.read(), id)?)
     }
 
     /// Products with a button on the sale screen.
@@ -187,7 +214,12 @@ impl Core {
                 "Tombol cepat sudah 20. Lepas salah satu dulu.",
             ));
         }
-        let pack = form.pack.as_ref().map(pack_input).transpose()?;
+        let base = match id {
+            Some(id) => products::get(self.db.read(), id)?.unit_name,
+            None => "pcs".into(),
+        };
+        let pack = form.pack.as_ref();
+        let pack = pack.map(|p| pack_input(p, &base)).transpose()?;
         let now = self.clock.now();
         let row = self.db.write(|c| {
             let (action, id, old) = match id {
