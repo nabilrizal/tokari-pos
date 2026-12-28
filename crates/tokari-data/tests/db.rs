@@ -15,22 +15,21 @@ fn pragma(db: &Db, name: &str) -> String {
 }
 
 #[test]
-fn creates_schema_with_version_1() {
+fn creates_the_current_schema() {
     let dir = tempfile::tempdir().unwrap();
     let db = Db::open(&dir.path().join("tokari.db")).unwrap();
-    assert_eq!(SCHEMA_VERSION, 1);
-    assert_eq!(pragma(&db, "user_version"), "1");
+    assert_eq!(pragma(&db, "user_version"), SCHEMA_VERSION.to_string());
     let tables: i64 = db
         .read()
         .query_row(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
              ('setting','user','product','product_unit','product_barcode','sale',
-              'sale_item','payment','print_job','audit_log')",
+              'sale_item','payment','print_job','audit_log','stock_move')",
             [],
             |r| r.get(0),
         )
         .unwrap();
-    assert_eq!(tables, 10);
+    assert_eq!(tables, 11);
 }
 
 #[test]
@@ -48,10 +47,10 @@ fn rejects_newer_schema() {
     let path = dir.path().join("tokari.db");
     Connection::open(&path)
         .unwrap()
-        .pragma_update(None, "user_version", 2)
+        .pragma_update(None, "user_version", SCHEMA_VERSION + 1)
         .unwrap();
     let before = std::fs::read(&path).unwrap();
-    assert!(matches!(Db::open(&path), Err(DataError::NewerSchema(2))));
+    assert!(matches!(Db::open(&path), Err(DataError::NewerSchema(v)) if v == SCHEMA_VERSION + 1));
     assert_eq!(std::fs::read(&path).unwrap(), before);
 }
 

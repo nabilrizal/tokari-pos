@@ -1,0 +1,140 @@
+use crate::{DomainError, Money, Qty};
+
+/// Cost of one base unit, in ten-thousandths of a rupiah.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnitCost(pub i64);
+
+impl UnitCost {
+    /// `price` paid for a unit holding `size` base units.
+    pub fn per_base(price: Money, size: u32) -> Result<UnitCost, DomainError> {
+        let e4 = i128::from(price.0) * 10_000;
+        let size = i128::from(size.max(1));
+        to_i64((e4 + size / 2) / size).map(UnitCost)
+    }
+
+    /// Rounded to whole rupiah, for showing.
+    pub fn rupiah(self) -> Money {
+        Money((self.0 + 5_000).div_euclid(10_000))
+    }
+}
+
+fn to_i64(n: i128) -> Result<i64, DomainError> {
+    i64::try_from(n).map_err(|_| DomainError::Overflow)
+}
+
+/// The average after `received` arrives at `cost`. Nothing on hand, or less,
+/// carries no value to average with, so the new cost stands alone.
+pub fn moving_average(
+    on_hand: Qty,
+    average: Option<UnitCost>,
+    received: Qty,
+    cost: UnitCost,
+) -> Result<UnitCost, DomainError> {
+    let Some(average) = average.filter(|_| on_hand.0 > 0) else {
+        return Ok(cost);
+    };
+    let units = i128::from(on_hand.0) + i128::from(received.0);
+    let value =
+        i128::from(on_hand.0) * i128::from(average.0) + i128::from(received.0) * i128::from(cost.0);
+    to_i64((value + units / 2) / units).map(UnitCost)
+}
+
+/// Cost of `base` units in whole rupiah.
+pub fn line_cost(cost: UnitCost, base: Qty) -> Result<Money, DomainError> {
+    let e7 = i128::from(cost.0) * i128::from(base.0);
+    to_i64((e7 + 5_000_000).div_euclid(10_000_000)).map(Money)
+}
+
+/// `qty` of a unit holding `factor_milli` thousandths of the base unit.
+pub fn base_qty(qty: Qty, factor_milli: i64) -> Result<Qty, DomainError> {
+    to_i64(i128::from(qty.0) * i128::from(factor_milli) / 1000).map(Qty)
+}
+
+/// `2 dus 39 pcs`. Less than nothing is shown in base units only, since minus
+/// one box and five pieces is hard to read.
+pub fn format_stock(stock: Qty, pack: Option<(&str, u32)>) -> String {
+    let units = stock.0 / 1000;
+    match pack {
+        Some((name, size)) if units >= i64::from(size) && size > 0 => {
+            let (packs, rest) = (units / i64::from(size), units % i64::from(size));
+            match rest {
+                0 => format!("{packs} {name}"),
+                _ => format!("{packs} {name} {rest} pcs"),
+            }
+        }
+        _ => format!("{units} pcs"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::*;
+
+    #[test]
+    fn cost_of_a_box_is_spread_over_its_pieces() {
+        assert_eq!(
+            UnitCost::per_base(Money(110_000), 40),
+            Ok(UnitCost(27_500_000))
+        );
+        assert_eq!(
+            UnitCost::per_base(Money(10_000), 3),
+            Ok(UnitCost(33_333_333))
+        );
+        assert_eq!(UnitCost(27_500_000).rupiah(), Money(2_750));
+    }
+
+    #[test]
+    fn average_weighs_what_was_there() {
+        // 10 at 2.000 and 30 at 3.000
+        assert_eq!(
+            moving_average(
+                Qty::units(10),
+                Some(UnitCost(20_000_000)),
+                Qty::units(30),
+                UnitCost(30_000_000)
+            ),
+            Ok(UnitCost(27_500_000))
+        );
+    }
+
+    #[test]
+    fn nothing_on_hand_takes_the_new_cost() {
+        for on_hand in [Qty(0), Qty(-5_000)] {
+            assert_eq!(
+                moving_average(on_hand, Some(UnitCost(1)), Qty::units(3), UnitCost(7)),
+                Ok(UnitCost(7))
+            );
+        }
+        assert_eq!(
+            moving_average(Qty::units(9), None, Qty::units(3), UnitCost(7)),
+            Ok(UnitCost(7))
+        );
+    }
+
+    #[test]
+    fn line_cost_rounds_to_rupiah_and_reports_overflow() {
+        assert_eq!(
+            line_cost(UnitCost(33_333_333), Qty::units(3)),
+            Ok(Money(10_000))
+        );
+        assert_eq!(
+            line_cost(UnitCost(i64::MAX), Qty(i64::MAX)),
+            Err(DomainError::Overflow)
+        );
+    }
+
+    #[test]
+    fn stock_reads_as_boxes_and_pieces() {
+        let dus = Some(("dus", 40));
+        assert_eq!(format_stock(Qty::units(120), dus), "3 dus");
+        assert_eq!(format_stock(Qty::units(119), dus), "2 dus 39 pcs");
+        assert_eq!(format_stock(Qty::units(39), dus), "39 pcs");
+        assert_eq!(format_stock(Qty(-45_000), dus), "-45 pcs");
+        assert_eq!(format_stock(Qty(0), None), "0 pcs");
+    }
+
+    #[test]
+    fn a_box_counts_as_its_pieces() {
+        assert_eq!(base_qty(Qty::units(2), 40_000), Ok(Qty::units(80)));
+    }
+}

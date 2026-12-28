@@ -1,9 +1,9 @@
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension};
-use tokari_domain::{CartLine, DomainError, Money, Qty, check_cash, line_subtotal};
+use tokari_domain::{CartLine, DomainError, Money, Qty, base_qty, check_cash, line_subtotal};
 use uuid::Uuid;
 
-use crate::{DataError, Db, audit};
+use crate::{DataError, Db, audit, stock};
 
 pub struct NewSale<'a> {
     pub terminal: &'a str,
@@ -72,11 +72,17 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
                 total.0,
             ),
         )?;
+        let by = stock::By {
+            user_id: sale.user_id,
+            now: sale.created_at,
+        };
         for (line_no, line) in sale.lines.iter().enumerate() {
+            let base = base_qty(line.qty, line.unit.factor_milli)?;
+            let cost = stock::sell(c, &line.unit.unit_id, base, &id, by)?;
             c.execute(
                 "INSERT INTO sale_item (id, sale_id, line_no, product_unit_id, name, unit_name,
-                                        factor_milli, qty_milli, unit_price, subtotal)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                        factor_milli, qty_milli, unit_price, subtotal, cost)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                 (
                     Uuid::now_v7().to_string(),
                     &id,
@@ -88,6 +94,7 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
                     line.qty.0,
                     line.unit.price.0,
                     line_subtotal(line.unit.price, line.qty)?.0,
+                    cost.map(|c| c.0),
                 ),
             )?;
         }

@@ -6,7 +6,11 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tokari_domain::DomainError;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// Step `n` takes the database from version `n` to `n + 1`.
+const MIGRATIONS: [&str; SCHEMA_VERSION as usize] =
+    [include_str!("schema.sql"), include_str!("schema_v2.sql")];
 
 #[derive(Debug)]
 pub enum DataError {
@@ -89,6 +93,13 @@ impl Db {
         let _ = self
             .conn
             .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
+        // A backup from an older version is brought up to date at once.
+        let version: i64 = self
+            .conn
+            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < SCHEMA_VERSION {
+            self.apply_migrations(version)?;
+        }
         Ok(())
     }
 
@@ -131,8 +142,14 @@ impl Db {
                 None::<fn(rusqlite::backup::Progress)>,
             )?;
         }
+        self.apply_migrations(from)
+    }
+
+    fn apply_migrations(&mut self, from: i64) -> Result<(), DataError> {
         self.write(|c| {
-            c.execute_batch(include_str!("schema.sql"))?;
+            for step in &MIGRATIONS[from.max(0) as usize..] {
+                c.execute_batch(step)?;
+            }
             c.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
         })

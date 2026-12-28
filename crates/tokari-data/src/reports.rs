@@ -11,6 +11,10 @@ pub struct DaySummary {
     pub total: Money,
     pub sales: i64,
     pub qty: Qty,
+    /// Turnover less cost, of the lines whose cost is known.
+    pub profit: Money,
+    /// Turnover of the lines whose cost is not.
+    pub without_cost: Money,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +44,8 @@ pub struct SoldLine {
     pub qty: Qty,
     pub unit_price: Money,
     pub subtotal: Money,
+    /// `None` if it was not known when sold.
+    pub cost: Option<Money>,
 }
 
 fn key(date: NaiveDate) -> String {
@@ -58,13 +64,22 @@ pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataErr
         [key(date)],
         |r| Ok((Money(r.get(0)?), r.get(1)?)),
     )?;
-    let qty = conn.query_row(
-        "SELECT coalesce(sum(i.qty_milli), 0) FROM sale s
+    let (qty, profit, without_cost) = conn.query_row(
+        "SELECT coalesce(sum(i.qty_milli * i.factor_milli / 1000), 0),
+                coalesce(sum(i.subtotal - i.cost), 0),
+                coalesce(sum(CASE WHEN i.cost IS NULL THEN i.subtotal END), 0)
+         FROM sale s
          JOIN sale_item i ON i.sale_id = s.id WHERE s.business_date = ?1",
         [key(date)],
-        |r| Ok(Qty(r.get(0)?)),
+        |r| Ok((Qty(r.get(0)?), Money(r.get(1)?), Money(r.get(2)?))),
     )?;
-    Ok(DaySummary { total, sales, qty })
+    Ok(DaySummary {
+        total,
+        sales,
+        qty,
+        profit,
+        without_cost,
+    })
 }
 
 /// Most sold first; the larger turnover wins a tie.
@@ -118,7 +133,7 @@ pub fn sales_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SaleHead>, Dat
 pub fn lines_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SoldLine>, DataError> {
     let mut stmt = conn.prepare(
         "SELECT s.number, s.created_at, u.name, i.name, i.unit_name, i.qty_milli,
-                i.unit_price, i.subtotal
+                i.unit_price, i.subtotal, i.cost
          FROM sale s JOIN user u ON u.id = s.user_id JOIN sale_item i ON i.sale_id = s.id
          WHERE s.business_date = ?1 ORDER BY s.rowid, i.line_no",
     )?;
@@ -134,6 +149,7 @@ pub fn lines_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SoldLine>, Dat
             qty: Qty(r.get(5)?),
             unit_price: Money(r.get(6)?),
             subtotal: Money(r.get(7)?),
+            cost: r.get::<_, Option<i64>>(8)?.map(Money),
         });
     }
     Ok(found)

@@ -1,6 +1,6 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row};
-use tokari_domain::Money;
+use tokari_domain::{Money, Qty, UnitCost};
 use uuid::Uuid;
 
 use crate::DataError;
@@ -13,7 +13,25 @@ pub struct ProductInput {
     pub barcode: Option<String>,
 }
 
-/// A product with its base unit.
+/// A larger unit holding `size` base units, such as a box of 40.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackInput {
+    pub name: String,
+    pub size: u32,
+    pub price: Money,
+    pub barcode: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackRow {
+    pub unit_id: String,
+    pub name: String,
+    pub size: u32,
+    pub price: Money,
+    pub barcode: Option<String>,
+}
+
+/// A product with its base unit, its larger unit if any, and its stock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProductRow {
     pub product_id: String,
@@ -21,21 +39,53 @@ pub struct ProductRow {
     pub name: String,
     pub price: Money,
     pub barcode: Option<String>,
+    pub pack: Option<PackRow>,
+    /// Whether stock is being counted; until then `stock` means nothing.
+    pub tracked: bool,
+    pub stock: Qty,
+    pub min_stock: Qty,
+    pub average: Option<UnitCost>,
 }
 
-const SELECT: &str = "SELECT p.id, u.id, p.name, u.sell_price, b.barcode
+impl ProductRow {
+    /// At or under the minimum, or sold below zero.
+    pub fn is_low(&self) -> bool {
+        self.tracked && (self.stock.0 < 0 || self.min_stock.0 > 0 && self.stock <= self.min_stock)
+    }
+}
+
+const SELECT: &str = "SELECT p.id, u.id, p.name, u.sell_price, b.barcode,
+           k.id, k.name, k.factor_milli, k.sell_price, kb.barcode,
+           p.track_stock, p.stock_milli, p.min_stock_milli, p.avg_cost_e4
     FROM product p
     JOIN product_unit u ON u.product_id = p.id AND u.is_base = 1
     LEFT JOIN product_barcode b ON b.product_unit_id = u.id
+    LEFT JOIN product_unit k ON k.product_id = p.id AND k.is_base = 0 AND k.archived = 0
+    LEFT JOIN product_barcode kb ON kb.product_unit_id = k.id
     WHERE p.archived = 0";
 
 fn from_row(row: &Row) -> rusqlite::Result<ProductRow> {
+    let pack = match row.get::<_, Option<String>>(5)? {
+        Some(unit_id) => Some(PackRow {
+            unit_id,
+            name: row.get(6)?,
+            size: (row.get::<_, i64>(7)? / 1000) as u32,
+            price: Money(row.get(8)?),
+            barcode: row.get(9)?,
+        }),
+        None => None,
+    };
     Ok(ProductRow {
         product_id: row.get(0)?,
         unit_id: row.get(1)?,
         name: row.get(2)?,
         price: Money(row.get(3)?),
         barcode: row.get(4)?,
+        pack,
+        tracked: row.get(10)?,
+        stock: Qty(row.get(11)?),
+        min_stock: Qty(row.get(12)?),
+        average: row.get::<_, Option<i64>>(13)?.map(UnitCost),
     })
 }
 
@@ -43,7 +93,7 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
-fn get(conn: &Connection, product_id: &str) -> Result<ProductRow, DataError> {
+pub fn get(conn: &Connection, product_id: &str) -> Result<ProductRow, DataError> {
     conn.query_row(&format!("{SELECT} AND p.id = ?1"), [product_id], from_row)
         .optional()?
         .ok_or(DataError::NotFound)
@@ -105,6 +155,12 @@ pub fn update(
 ) -> Result<ProductRow, DataError> {
     let current = get(conn, product_id)?;
     ensure_barcode_free(conn, input.barcode.as_deref(), product_id)?;
+    if let Some(pack) = &current.pack
+        && input.barcode.is_some()
+        && input.barcode == pack.barcode
+    {
+        return Err(DataError::DuplicateBarcode);
+    }
     conn.execute(
         "UPDATE product SET name = ?2, updated_at = ?3 WHERE id = ?1",
         (product_id, &input.name, stamp(now)),
@@ -128,10 +184,90 @@ pub fn archive(conn: &Connection, product_id: &str, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
+/// Sets, replaces, or removes the larger unit. A unit that has been sold is
+/// kept, so old notes stay whole.
+pub fn set_pack(
+    conn: &Connection,
+    product_id: &str,
+    pack: Option<&PackInput>,
+) -> Result<(), DataError> {
+    let current = get(conn, product_id)?;
+    let Some(pack) = pack else {
+        if let Some(old) = &current.pack {
+            set_barcode(conn, &old.unit_id, None)?;
+            conn.execute(
+                "UPDATE product_unit SET archived = 1 WHERE id = ?1",
+                [&old.unit_id],
+            )?;
+        }
+        return Ok(());
+    };
+    let code = pack.barcode.as_deref();
+    ensure_barcode_free(conn, code, product_id)?;
+    if code.is_some() && code == current.barcode.as_deref() {
+        return Err(DataError::DuplicateBarcode);
+    }
+    let factor = i64::from(pack.size) * 1000;
+    let unit_id = match current.pack {
+        Some(old) => {
+            conn.execute(
+                "UPDATE product_unit SET name = ?2, factor_milli = ?3, sell_price = ?4
+                 WHERE id = ?1",
+                (&old.unit_id, &pack.name, factor, pack.price.0),
+            )?;
+            old.unit_id
+        }
+        None => {
+            let id = Uuid::now_v7().to_string();
+            conn.execute(
+                "INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)
+                 VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+                (&id, product_id, &pack.name, factor, pack.price.0),
+            )?;
+            id
+        }
+    };
+    set_barcode(conn, &unit_id, code)
+}
+
+pub fn set_min_stock(conn: &Connection, product_id: &str, min: Qty) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE product SET min_stock_milli = ?2 WHERE id = ?1",
+        (product_id, min.0),
+    )?;
+    Ok(())
+}
+
+/// The product a barcode belongs to, and whether it is that of the larger unit.
+pub fn find_unit(conn: &Connection, code: &str) -> Result<Option<(ProductRow, bool)>, DataError> {
+    let found: Option<(String, bool)> = conn
+        .query_row(
+            "SELECT p.id, u.is_base = 0 FROM product_barcode b
+             JOIN product_unit u ON u.id = b.product_unit_id AND u.archived = 0
+             JOIN product p ON p.id = u.product_id AND p.archived = 0
+             WHERE b.barcode = ?1",
+            [code],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    found
+        .map(|(id, is_pack)| get(conn, &id).map(|row| (row, is_pack)))
+        .transpose()
+}
+
 pub fn find_by_barcode(conn: &Connection, code: &str) -> Result<Option<ProductRow>, DataError> {
-    Ok(conn
-        .query_row(&format!("{SELECT} AND b.barcode = ?1"), [code], from_row)
-        .optional()?)
+    Ok(find_unit(conn, code)?.map(|(row, _)| row))
+}
+
+/// Tracked products that need buying, the shortest first.
+pub fn low_stock(conn: &Connection, limit: usize) -> Result<Vec<ProductRow>, DataError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT} AND p.track_stock = 1 AND (p.stock_milli < 0
+           OR p.min_stock_milli > 0 AND p.stock_milli <= p.min_stock_milli)
+         ORDER BY p.stock_milli, p.name COLLATE NOCASE LIMIT ?1"
+    ))?;
+    let rows = stmt.query_map([limit as i64], from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<ProductRow>, DataError> {
@@ -141,7 +277,8 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Produc
         .replace('_', "\\_");
     let pattern = format!("%{escaped}%");
     let mut stmt = conn.prepare(&format!(
-        "{SELECT} AND (p.name LIKE ?1 ESCAPE '\\' OR b.barcode LIKE ?1 ESCAPE '\\')
+        "{SELECT} AND (p.name LIKE ?1 ESCAPE '\\' OR b.barcode LIKE ?1 ESCAPE '\\'
+           OR kb.barcode LIKE ?1 ESCAPE '\\')
          ORDER BY p.name COLLATE NOCASE LIMIT ?2"
     ))?;
     let rows = stmt.query_map((pattern, limit as i64), from_row)?;
