@@ -5299,6 +5299,7 @@ dependencies = [
  "encoding_rs",
  "rust_xlsxwriter",
  "tempfile",
+ "tokari-domain",
 ]
 
 [[package]]

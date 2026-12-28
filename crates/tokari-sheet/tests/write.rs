@@ -32,13 +32,13 @@ fn quotes_keep_columns_in_place() {
 
 #[test]
 fn formula_like_cells_are_defused() {
-    let rows = [row(&["=1+1", "+62", "-5", "@x", "\t=1", "Teh - manis"])];
+    let rows = [row(&["=1+1", "+62", "-5+1", "@x", "\t=1", "Teh - manis"])];
     assert_eq!(
         read_back(&csv_bytes(&rows)),
         [row(&[
             "'=1+1",
             "'+62",
-            "'-5",
+            "'-5+1",
             "'@x",
             "'\t=1",
             "Teh - manis"

@@ -16,7 +16,11 @@ pub fn csv_bytes(rows: &[Vec<String>]) -> Vec<u8> {
 
 fn push_cell(out: &mut String, cell: &str) {
     // A name such as `=cmd()` must be shown by the spreadsheet, not run.
-    let defused = cell.trim_start().starts_with(['=', '+', '-', '@']);
+    // Negative figures are safe and have to stay figures.
+    let number = cell
+        .strip_prefix('-')
+        .is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()) && !n.contains(is_not_figure));
+    let defused = !number && cell.trim_start().starts_with(['=', '+', '-', '@']);
     let prefix = if defused { "'" } else { "" };
     if cell.contains([';', ',', '"', '\n', '\r']) {
         out.push('"');
@@ -27,4 +31,8 @@ fn push_cell(out: &mut String, cell: &str) {
         out.push_str(prefix);
         out.push_str(cell);
     }
+}
+
+fn is_not_figure(c: char) -> bool {
+    !c.is_ascii_digit() && c != ',' && c != '.'
 }

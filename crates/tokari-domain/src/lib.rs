@@ -6,7 +6,9 @@ mod debt;
 mod money;
 mod payment;
 mod price;
+mod purchase;
 mod stock;
+mod table;
 mod text;
 
 pub use barcode::*;
@@ -15,5 +17,7 @@ pub use debt::*;
 pub use money::*;
 pub use payment::*;
 pub use price::*;
+pub use purchase::*;
 pub use stock::*;
+pub use table::*;
 pub use text::*;

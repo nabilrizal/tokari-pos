@@ -12,6 +12,13 @@ impl UnitCost {
         to_i64((e4 + size / 2) / size).map(UnitCost)
     }
 
+    /// `total` spread over `base` units.
+    pub fn of(total: Money, base: Qty) -> Result<UnitCost, DomainError> {
+        let e7 = i128::from(total.0) * 10_000_000;
+        let base = i128::from(base.0.max(1));
+        to_i64((e7 + base / 2) / base).map(UnitCost)
+    }
+
     /// Rounded to whole rupiah, for showing.
     pub fn rupiah(self) -> Money {
         Money((self.0 + 5_000).div_euclid(10_000))

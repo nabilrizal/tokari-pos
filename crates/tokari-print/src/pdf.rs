@@ -12,10 +12,10 @@ use crate::{Line, Paper};
 /// The NL variant has no ligatures, so rules such as `----` stay as typed.
 pub const REGULAR: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf");
 pub const BOLD: &[u8] = include_bytes!("../fonts/JetBrainsMonoNL-Bold.ttf");
-const POINTS_PER_MM: f32 = 72.0 / 25.4;
+pub(crate) const POINTS_PER_MM: f32 = 72.0 / 25.4;
 
 #[derive(Debug)]
-pub struct PrintError(String);
+pub struct PrintError(pub(crate) String);
 
 impl fmt::Display for PrintError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
