@@ -1,8 +1,8 @@
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use tokari_data::Db;
 use tokari_data::products::{self, ProductInput};
+use tokari_data::{Db, reports};
 use tokari_domain::Money;
 
 /// Run with `cargo test --release -p tokari-data --test load -- --ignored --nocapture`.
@@ -45,4 +45,35 @@ fn barcode_lookup_under_100ms_with_100k_products() {
     let search = start.elapsed();
     println!("slowest barcode lookup {slowest:?}, name search {search:?}");
     assert!(slowest < Duration::from_millis(100), "{slowest:?}");
+}
+
+#[test]
+#[ignore = "slow: inserts 100 000 sales"]
+fn day_report_under_1s_with_100k_sales() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Db::open(&dir.path().join("load.db")).unwrap();
+    db.write(|c| {
+        c.execute_batch(
+            "INSERT INTO user (id, name, role, pin_hash) VALUES ('u', 'Admin', 'admin', 'h');
+             INSERT INTO product VALUES ('p', 'Teh', 0, '', '');
+             INSERT INTO product_unit VALUES ('pu', 'p', 'pcs', 1000, 1, 3000);
+             WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99999)
+             INSERT INTO sale SELECT 's' || i, 'K01-' || i, date('2026-01-01', '+' || (i / 300) || ' days'),
+               '2026-01-01T03:00:00.000Z', 'u', 'IDR', 9000 FROM n;
+             WITH RECURSIVE k(j) AS (SELECT 1 UNION ALL SELECT j + 1 FROM k WHERE j < 3)
+             INSERT INTO sale_item SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000
+               FROM sale s, k;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+    let start = Instant::now();
+    let summary = reports::summary(db.read(), date).unwrap();
+    reports::best_sellers(db.read(), date, 50).unwrap();
+    reports::sales_on(db.read(), date).unwrap();
+    let took = start.elapsed();
+    println!("day report {took:?}");
+    assert_eq!(summary.sales, 300);
+    assert!(took < Duration::from_secs(1), "{took:?}");
 }

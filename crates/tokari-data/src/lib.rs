@@ -4,6 +4,7 @@ pub mod audit;
 pub mod backup;
 mod db;
 pub mod products;
+pub mod reports;
 pub mod sales;
 pub mod settings;
 pub mod users;
