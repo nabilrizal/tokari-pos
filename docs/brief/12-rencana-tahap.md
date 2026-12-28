@@ -2,6 +2,8 @@
 
 [Daftar isi](README.md)
 
+> Urutan rilis sejak 0.6.0 ada di [rencana 0.6.0 sampai 1.0.0](../rencana-1.0.md). Kolom "Rilis" di bawah adalah rencana awal.
+
 Ukuran S, M, dan L bersifat relatif. Setelah M2 selesai, bandingkan waktu nyatanya dengan ukuran itu untuk memperkirakan tahap berikutnya.
 
 ## Peta tahap
