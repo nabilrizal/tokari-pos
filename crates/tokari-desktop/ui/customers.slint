@@ -55,6 +55,7 @@ export component CustomersScreen inherits Rectangle {
     in property <bool> owes;
     in property <string> summary;
     in property <int> loads;
+    in property <int> level;
     in property <string> notice;
     in property <string> error;
     in property <bool> want-focus;
@@ -134,6 +135,17 @@ export component CustomersScreen inherits Rectangle {
                     }
                     if root.id != "": VerticalLayout {
                         spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            for label[index] in [@tr("Harga normal"), @tr("Member"), @tr("Grosir")]: Btn {
+                                text: label;
+                                height: 38px;
+                                compact: true;
+                                primary: index == root.level;
+                                clicked => { root.act("customer-level", ["" + index]); }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
                         Rectangle { height: 1px; background: Theme.line; }
                         Text { text: @tr("Kasbon Rp {}", root.debt); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
                         if root.summary != "": Label { text: root.summary; }
@@ -153,13 +165,16 @@ export component CustomersScreen inherits Rectangle {
 export component PickCustomerDialog inherits Modal {
     in property <[CustomerItem]> rows;
     in property <string> amount;
+    /// Names the buyer of the note, not who owes for it.
+    in property <bool> for-note;
+    in property <string> buyer;
     in property <string> error;
     in-out property <int> highlight;
     callback act(string, [string]);
 
     card-width: 640px;
 
-    Text { text: @tr("Kasbon Rp {}: siapa yang berutang?", root.amount); font-size: Theme.large; color: Theme.ink; }
+    Text { text: root.for-note ? @tr("Nota ini untuk siapa?") : @tr("Kasbon Rp {}: siapa yang berutang?", root.amount); font-size: Theme.large; color: Theme.ink; }
     LineEdit {
         placeholder-text: @tr("Nama atau nomor HP, panah untuk memilih, Enter untuk memakai");
         font-size: Theme.body;
@@ -182,6 +197,7 @@ export component PickCustomerDialog inherits Modal {
         spacing: 8px;
         Btn { text: @tr("Esc Kembali"); clicked => { root.act("escape", []); } }
         Btn { text: @tr("Ctrl+N Pelanggan baru"); clicked => { root.act("open-new-customer", []); } }
+        if root.buyer != "": Btn { text: @tr("Ctrl+D Tanpa nama"); clicked => { root.act("remove-buyer", []); } }
         Rectangle { horizontal-stretch: 1; }
         Btn { text: @tr("Enter Pakai"); primary: true; clicked => { root.act("pick-customer", ["" + root.highlight]); } }
     }

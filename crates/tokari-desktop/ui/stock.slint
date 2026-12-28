@@ -7,10 +7,11 @@ export component StockInDialog inherits Modal {
     in property <string> name;
     in property <string> now;
     in property <string> pack;
+    in property <string> base;
     in property <string> pack-size;
     in property <bool> in-pack;
     in property <string> error;
-    property <string> unit: root.in-pack ? root.pack : "pcs";
+    property <string> unit: root.in-pack ? root.pack : root.base;
     callback save(string, string);
     /// The purchase price looks wrong and has not been changed since.
     in property <bool> doubt;
@@ -26,7 +27,7 @@ export component StockInDialog inherits Modal {
     if root.pack != "": HorizontalLayout {
         alignment: start;
         Btn {
-            text: root.in-pack ? @tr("Ctrl+U Hitung per pcs") : @tr("Ctrl+U Hitung per {} isi {}", root.pack, root.pack-size);
+            text: root.in-pack ? @tr("Ctrl+U Hitung per {}", root.base) : @tr("Ctrl+U Hitung per {} isi {}", root.pack, root.pack-size);
             clicked => { root.toggle-unit(); count.focus(); }
         }
     }
@@ -62,6 +63,7 @@ export component StockCountDialog inherits Modal {
     in property <string> name;
     in property <string> now;
     in property <string> pack;
+    in property <string> base;
     in property <string> pack-size;
     in property <string> error;
     callback save(string, string);
@@ -81,9 +83,9 @@ export component StockCountDialog inherits Modal {
         accepted => { pieces.focus(); pieces.select-all(); }
     }
     pieces := LineEdit {
-        placeholder-text: root.pack != "" ? @tr("Jumlah pcs lepas") : @tr("Jumlah pcs");
+        placeholder-text: root.pack != "" ? @tr("Jumlah {} lepas", root.base) : @tr("Jumlah {}", root.base);
         font-size: Theme.large;
-        accessible-label: @tr("Jumlah pcs");
+        accessible-label: @tr("Jumlah {}", root.base);
         accepted => { root.save(packs.text, self.text); self.select-all(); }
     }
     init => {
@@ -102,12 +104,13 @@ export component StockCardDialog inherits Modal {
     in property <string> name;
     in property <string> now;
     in property <[MoveItem]> moves;
+    in property <string> base;
     callback cancel();
 
     card-width: 720px;
 
     Text { text: @tr("Kartu stok: {}", root.name); font-size: Theme.large; color: Theme.ink; overflow: elide; }
-    Label { text: root.now == "" ? @tr("Stok belum pernah dicatat.") : @tr("Stok sekarang {}. Jumlah di bawah dalam pcs.", root.now); }
+    Label { text: root.now == "" ? @tr("Stok belum pernah dicatat.") : @tr("Stok sekarang {}. Jumlah di bawah dalam {}.", root.now, root.base); }
     HorizontalLayout {
         padding-left: 12px;
         padding-right: 12px;

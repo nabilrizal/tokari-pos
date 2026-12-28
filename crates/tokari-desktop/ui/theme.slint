@@ -20,6 +20,8 @@ export struct LineRow {
     qty: string,
     price: string,
     subtotal: string,
+    /// Why the price is what it is, such as a discount.
+    info: string,
     warning: string,
 }
 
@@ -133,4 +135,11 @@ export struct UserItem {
     name: string,
     role: string,
     active: bool,
+}
+
+/// A unit of a product, or one of its other prices.
+export struct TermItem {
+    name: string,
+    detail: string,
+    price: string,
 }

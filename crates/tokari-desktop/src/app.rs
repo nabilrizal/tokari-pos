@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use tokari_core::{
-    Core, CoreError, Correctable, DrawerCount, PackForm, PrintJob, PrinterConfig, ProductForm,
-    Right, Scan, Session, SetupInput, StoreProfile,
+    Core, CoreError, Correctable, DrawerCount, Exchange, PackForm, PrintJob, PrinterConfig,
+    ProductForm, Right, Scan, Session, SetupInput, StoreProfile,
 };
 use tokari_data::DataError;
 use tokari_data::products::ProductRow;
@@ -43,6 +43,19 @@ pub enum Dialog {
         barcode: String,
     },
     Qty,
+    /// Off the selected line, or off the whole note.
+    Discount {
+        note: bool,
+    },
+    /// The price of a product that has none of its own.
+    OpenPrice,
+    /// Whom the note is for.
+    Buyer,
+    NewBuyer,
+    /// Units and barcodes of a product; see [`ViewState::terms`].
+    Units,
+    /// Its other prices.
+    Offers,
     Pay,
     /// Asks for the reference of a part not paid in cash.
     PayReference {
@@ -157,7 +170,51 @@ pub enum Intent {
     /// Lines up or down from the selected one, so fast presses all count.
     MoveSelection(isize),
     OpenQty,
-    SetQty(u32),
+    SetQty(Qty),
+    /// Sells the selected line by another unit.
+    NextUnit,
+    OpenDiscount,
+    ToggleDiscount,
+    /// `10%`, an amount, or nothing.
+    SetDiscount(String),
+    SetPrice(String),
+    OpenBuyer,
+    RemoveBuyer,
+    /// Goods on the return dialog go back for others.
+    Exchange {
+        reason: String,
+        pin: String,
+    },
+    CustomerLevel(usize),
+    /// These name the product on the form, as the stock dialogs do.
+    OpenUnits(String),
+    OpenOffers(String),
+    MoveTerm(isize),
+    PickTerm(usize),
+    NewTerm,
+    RemoveTerm,
+    SaveUnit {
+        name: String,
+        size: String,
+        price: String,
+        barcodes: String,
+    },
+    /// Sold by weight, priced by the cashier, or without VAT.
+    ToggleTrait(usize),
+    SaveOffer {
+        /// Position in [`TermsView::units`].
+        unit: usize,
+        min_qty: String,
+        /// Everyone, a level, or one customer.
+        who: usize,
+        customer: String,
+        price: String,
+    },
+    AddTaxRate {
+        from: String,
+        rate: String,
+        base: String,
+    },
     RemoveSelected,
     Undo,
     Escape,
@@ -361,6 +418,8 @@ pub struct LineView {
     pub qty: String,
     pub price: String,
     pub subtotal: String,
+    /// Why the price is what it is.
+    pub info: String,
     /// What is on record when the note asks for more than that.
     pub warning: String,
 }
@@ -377,6 +436,8 @@ pub struct ProductView {
     /// Average cost of a piece; empty while unknown.
     pub average: String,
     pub extras: ProductExtras,
+    /// The smallest unit it is sold by.
+    pub unit: String,
 }
 
 /// What the one signed in may do, so that the rest is not offered.
@@ -401,6 +462,19 @@ pub struct ViewState {
     pub line_count: String,
     pub qty_count: String,
     pub total: String,
+    /// What the total is made of, such as a discount or tax.
+    pub summary: String,
+    /// The discount on the selected line and on the note, as typed.
+    pub discounts: (String, String),
+    pub buyer: String,
+    pub exchanging: bool,
+    /// The product whose price is asked for.
+    pub unpriced: String,
+    pub terms: Option<TermsView>,
+    /// Counts units put on the form.
+    pub term_loads: u32,
+    /// The VAT rate in force and any to come.
+    pub tax_rates: String,
     pub selected: Option<usize>,
     pub notice: String,
     /// Receipts that did not print. Stays until printed or dismissed.
@@ -519,7 +593,7 @@ pub struct App {
     import: Option<import::Pending>,
     stock_card: Vec<MoveView>,
     /// Goods in with a purchase price that looks wrong.
-    doubted: Option<(u32, Money)>,
+    doubted: Option<(Qty, Money)>,
     only_low: bool,
     low_count: usize,
     correcting: Option<corrections::Correcting>,
@@ -530,11 +604,11 @@ pub struct App {
     book: customers::Book,
     customer_loads: u32,
     /// The note as last written to the database.
-    kept: Vec<CartLine>,
+    kept: Cart,
     /// The note was open when the program stopped, and nobody was told yet.
     recovered: bool,
     /// How many of the next item.
-    times: Option<u32>,
+    times: Option<Qty>,
     quick: Vec<ProductRow>,
     shelf: notes::Shelf,
     /// Who could give their PIN, the chosen one first; empty for one's own.
@@ -549,14 +623,22 @@ pub struct App {
     balances: Vec<BalanceView>,
     staff: users::Staff,
     user_loads: u32,
+    /// Goods brought back that pay for the note.
+    exchange: Option<Exchange>,
+    /// Waiting for its price.
+    unpriced: Option<SellableUnit>,
+    terms: pricing::Terms,
+    term_loads: u32,
 }
 
 fn refusal(right: Right) -> &'static str {
     match right {
         Right::Sell => "Pengguna ini tidak bisa berjualan.",
-        Right::Correct | Right::OpenDrawer | Right::Count | Right::CashReports => {
-            "Ini perlu supervisor, admin, atau pemilik."
-        }
+        Right::Correct
+        | Right::OpenDrawer
+        | Right::Count
+        | Right::CashReports
+        | Right::Discount => "Ini perlu supervisor, admin, atau pemilik.",
         Right::SeeCost => "Modal barang tidak ditampilkan untuk pengguna ini.",
         Right::ChangePrice => "Barang dan harganya hanya bisa diubah admin atau pemilik.",
         Right::Receive => "Pengguna ini tidak bisa mencatat barang masuk.",
@@ -603,6 +685,7 @@ fn domain_message(error: &DomainError) -> &'static str {
         DomainError::TooMuchCash => "Nominal terlalu besar. Ketik ulang.",
         DomainError::PriceOutOfRange => "Harga harus 0 sampai 1.000.000.000.",
         DomainError::QtyOutOfRange => "Jumlah harus 1 sampai 9999.",
+        DomainError::QtyNotWhole => "Barang ini tidak dijual timbang, jadi jumlahnya harus bulat.",
         DomainError::NoSuchLine => "Pilih barang di nota dulu.",
         DomainError::Overflow => "Angka terlalu besar.",
     }
@@ -617,6 +700,7 @@ fn product_view(row: &ProductRow) -> ProductView {
             .map(|c| format_rupiah(c.rupiah()))
             .unwrap_or_default(),
         extras: ProductExtras::of(row),
+        unit: row.unit_name.clone(),
         id: row.product_id.clone(),
         name: row.name.clone(),
         price: format_rupiah(row.price),
@@ -668,7 +752,7 @@ impl App {
             paying: Default::default(),
             book: Default::default(),
             customer_loads: 0,
-            kept: Vec::new(),
+            kept: Cart::default(),
             recovered: false,
             times: None,
             quick: Vec::new(),
@@ -681,6 +765,10 @@ impl App {
             balances: Vec::new(),
             staff: Default::default(),
             user_loads: 0,
+            exchange: None,
+            unpriced: None,
+            terms: Default::default(),
+            term_loads: 0,
         };
         app.reopen_note()?;
         Ok(app)
@@ -942,6 +1030,8 @@ impl App {
 
     pub fn view(&self) -> ViewState {
         let short = self.core.short_lines(&self.cart).unwrap_or_default();
+        let priced = self.core.quote(&self.cart).unwrap_or_default();
+        let off = |i: usize| priced.lines.get(i).map_or(Money(0), |l| l.discount);
         let rows: Vec<LineView> = self
             .cart
             .lines()
@@ -950,13 +1040,20 @@ impl App {
             .map(|(i, line)| LineView {
                 name: unit_label(&line.unit.name, &line.unit.unit_name),
                 warning: match short.get(i) {
-                    Some(Some(left)) => format!("stok tercatat {}", format_stock(*left, None)),
+                    Some(Some(left)) => {
+                        let base = match self.core.units_like(&line.unit.unit_id) {
+                            Ok(units) if !units.is_empty() => units[0].unit_name.clone(),
+                            _ => "pcs".into(),
+                        };
+                        format!("stok tercatat {}", format_stock(*left, &base, None))
+                    }
                     _ => String::new(),
                 },
-                qty: (line.qty.0 / 1000).to_string(),
+                info: pricing::line_info(line, off(i)),
+                qty: format_qty(line.qty),
                 price: format_rupiah(line.unit.price),
                 subtotal: line_subtotal(line.unit.price, line.qty)
-                    .map(format_rupiah)
+                    .map(|gross| format_rupiah(Money(gross.0 - off(i).0)))
                     .unwrap_or_default(),
             })
             .collect();
@@ -975,7 +1072,34 @@ impl App {
             dialog: self.dialog.clone(),
             line_count: rows.len().to_string(),
             qty_count: self.cart.qty_units().to_string(),
-            total: self.cart.total().map(format_rupiah).unwrap_or_default(),
+            total: format_rupiah(priced.total),
+            summary: self.cart_summary(&priced),
+            discounts: (
+                self.cart
+                    .lines()
+                    .get(self.selected)
+                    .map(|l| l.discount.text())
+                    .unwrap_or_default(),
+                self.cart.discount.text(),
+            ),
+            buyer: self
+                .cart
+                .buyer
+                .as_ref()
+                .map(|b| b.name.clone())
+                .unwrap_or_default(),
+            exchanging: self.exchange.is_some(),
+            unpriced: self
+                .unpriced
+                .as_ref()
+                .map(|u| u.name.clone())
+                .unwrap_or_default(),
+            terms: self.terms_view(),
+            term_loads: self.term_loads,
+            tax_rates: match self.screen {
+                Screen::Settings => self.tax_view(),
+                _ => String::new(),
+            },
             selected: rows
                 .len()
                 .checked_sub(1)
@@ -1020,7 +1144,10 @@ impl App {
             customers: self.customers_view(),
             customer_loads: self.customer_loads,
             rights,
-            times: self.times.map(|n| format!("{n} x")).unwrap_or_default(),
+            times: self
+                .times
+                .map(|n| format!("{} x", format_qty(n)))
+                .unwrap_or_default(),
             quick: self.quick.iter().map(|p| p.name.clone()).collect(),
             held_count: self.core.held_count().unwrap_or(0) as usize,
             held,
@@ -1136,6 +1263,12 @@ impl App {
         if self.dialog == Dialog::Approve {
             return self.blind_dialog(s, intent);
         }
+        if matches!(
+            self.dialog,
+            Dialog::Discount { .. } | Dialog::OpenPrice | Dialog::Buyer | Dialog::NewBuyer
+        ) {
+            return self.pricing_dialog(s, intent);
+        }
         let idle = self.dialog == Dialog::None;
         let done = matches!(self.dialog, Dialog::Done { .. });
         match intent {
@@ -1168,19 +1301,33 @@ impl App {
             Intent::RemoveSelected if idle => {
                 if let Some(line) = self.cart.remove(self.selected) {
                     self.selected = self.selected.min(self.cart.lines().len().saturating_sub(1));
-                    let detail = format!("{} x{}", line.unit.name, line.qty.0 / 1000);
+                    let detail = format!("{} x{}", line.unit.name, format_qty(line.qty));
                     self.core.log(s, "sale.line_removed", &detail)?;
                 }
             }
             Intent::Undo if idle => {
-                let before = self.cart.qty_units();
+                let before = self.cart.lines().to_vec();
                 self.cart.undo_last_add();
                 self.selected = self.selected.min(self.cart.lines().len().saturating_sub(1));
-                if self.cart.qty_units() < before {
+                if self.cart.lines() != before {
+                    self.core.price_cart(&mut self.cart)?;
                     self.core.log(s, "sale.undo", "1")?;
                 }
             }
             Intent::Escape if idle && self.times.is_some() => self.times = None,
+            Intent::Escape
+                if idle && self.cart.lines().is_empty() && self.exchange.take().is_some() =>
+            {
+                self.notice = "Tukar barang dibatalkan. Tidak ada yang dicatat.".into();
+            }
+            Intent::NextUnit if idle => self.next_unit()?,
+            Intent::OpenDiscount if idle && !self.cart.lines().is_empty() => {
+                self.dialog = Dialog::Discount { note: false };
+            }
+            Intent::OpenBuyer if idle => self.open_buyer()?,
+            Intent::OpenHold | Intent::OpenBlindReturn if idle && self.exchange.is_some() => {
+                self.notice = "Selesaikan tukar barang dulu, atau kosongkan notanya.".into();
+            }
             Intent::Escape => self.escape(),
             Intent::Quick(index) if idle || done => {
                 if let Some(row) = self.quick.get(index).cloned() {
@@ -1195,7 +1342,7 @@ impl App {
                 let detail = format!(
                     "lines={} total={}",
                     self.cart.lines().len(),
-                    self.cart.total().unwrap_or_default().0
+                    self.core.quote(&self.cart).unwrap_or_default().total.0
                 );
                 self.cart.clear();
                 self.dialog = Dialog::None;
@@ -1224,7 +1371,9 @@ impl App {
                 match self.core.check_drawer() {
                     Ok(()) => {
                         self.paying = Default::default();
-                        self.dialog = Dialog::Pay;
+                        if !self.need_leave(s, None)? {
+                            self.dialog = Dialog::Pay;
+                        }
                     }
                     Err(e) => {
                         self.notice = message(&e);
@@ -1281,6 +1430,7 @@ impl App {
     fn log_out(&mut self) {
         self.session = None;
         self.times = None;
+        self.exchange = None;
         self.screen = Screen::Login;
     }
 
@@ -1360,6 +1510,9 @@ impl App {
             {
                 self.stock_dialog(s, intent)?
             }
+            _ if matches!(self.dialog, Dialog::Units | Dialog::Offers) => {
+                self.terms_dialog(s, intent)?;
+            }
             Intent::Escape if self.dialog != Dialog::None => self.escape(),
             Intent::Escape | Intent::Back => {
                 self.quick = self.core.quick_products()?;
@@ -1399,6 +1552,8 @@ impl App {
                 };
                 return self.save_product(s, id, typed, None);
             }
+            Intent::OpenUnits(id) => self.open_terms(&id, Dialog::Units)?,
+            Intent::OpenOffers(id) => self.open_terms(&id, Dialog::Offers)?,
             Intent::OpenStockIn(id) => self.open_stock(&id, StockTask::In)?,
             Intent::OpenStockCount(id) => self.open_stock(&id, StockTask::Count)?,
             Intent::OpenStockCard(id) => self.open_stock(&id, StockTask::Card)?,
@@ -1451,6 +1606,7 @@ impl App {
                 self.core.save_settings(s, store, printer)?;
                 self.notice = "Pengaturan disimpan.".into();
             }
+            Intent::AddTaxRate { from, rate, base } => self.add_tax_rate(s, &from, &rate, &base)?,
             Intent::TestPrint(printer) => {
                 let job = self.core.test_print(&printer)?;
                 self.notice = "Mencetak tes, tunggu sebentar...".into();
@@ -1464,7 +1620,7 @@ impl App {
     fn scan(&mut self, text: &str) -> Result<Vec<Effect>, CoreError> {
         let (times, text) = notes::split_times(text);
         if let Some(n) = times {
-            if n == 0 {
+            if n.0 == 0 {
                 self.notice = domain_message(&DomainError::QtyOutOfRange).into();
                 return Ok(vec![Effect::Beep(BeepKind::Refused)]);
             }
@@ -1491,27 +1647,16 @@ impl App {
         Ok(())
     }
 
-    fn add(&mut self, unit: SellableUnit) -> Effect {
-        match self.cart.add_many(unit, self.times.take().unwrap_or(1)) {
-            Ok(index) => {
-                self.selected = index;
-                Effect::Beep(BeepKind::Ok)
-            }
-            Err(e) => {
-                self.notice = domain_message(&e).into();
-                Effect::Beep(BeepKind::Refused)
-            }
-        }
-    }
-
-    fn set_qty(&mut self, s: &Session, units: u32) -> Result<(), CoreError> {
+    fn set_qty(&mut self, s: &Session, qty: Qty) -> Result<(), CoreError> {
         let before = self.cart.lines().get(self.selected).map(|l| l.qty);
-        self.cart.set_qty(self.selected, units)?;
+        self.cart.set_quantity(self.selected, qty)?;
+        self.core.price_line(&mut self.cart, self.selected)?;
         self.dialog = Dialog::None;
         if let (Some(before), Some(line)) = (before, self.cart.lines().get(self.selected))
             && line.qty < before
         {
-            let detail = format!("{} {} -> {units}", line.unit.name, before.0 / 1000);
+            let (before, now) = (format_qty(before), format_qty(qty));
+            let detail = format!("{} {before} -> {now}", line.unit.name);
             self.core.log(s, "sale.qty_reduced", &detail)?;
         }
         Ok(())
@@ -1641,6 +1786,7 @@ mod customers;
 mod import;
 mod notes;
 mod payment;
+mod pricing;
 mod report;
 mod stock;
 #[cfg(test)]
@@ -1654,6 +1800,7 @@ pub use customers::{CustomersView, DebtMoveView};
 pub use import::ImportView;
 pub use notes::HeldView;
 pub use payment::{CustomerRow, PayView};
+pub use pricing::{TermRow, TermsView, typed_qty};
 pub use report::{BestView, NoteView, ReportView};
 pub use stock::{MoveView, ProductExtras};
 use stock::{SearchHit, StockTask, stock_text, unit_label};

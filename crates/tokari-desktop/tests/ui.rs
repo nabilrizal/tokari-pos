@@ -87,6 +87,7 @@ impl Ui {
                     require_shift: false,
                     credit_days: 30,
                     auto_drawer: false,
+                    ..Default::default()
                 },
                 admin_name: "Admin".into(),
                 pin: "123456".into(),
@@ -1452,4 +1453,387 @@ fn the_new_screens_fit_a_small_laptop() {
     ui.ctrl("p");
     ui.enter();
     assert!(bottom_margin_is_clear(&ui), "products");
+}
+
+/// Opens the first product of the list on the form, by name.
+fn open_product(ui: &mut Ui, name: &str) {
+    ui.ctrl("p");
+    ui.typed(name);
+    ui.pump();
+    ui.enter();
+    assert_eq!(ui.ui.get_form_name(), name);
+}
+
+fn total(ui: &Ui) -> String {
+    ui.ui.get_total().into()
+}
+
+#[test]
+fn a_discount_is_typed_for_a_line_and_for_the_note() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan("10*");
+    ui.scan(INDOMIE);
+    ui.command(Key::F5);
+    assert_eq!(ui.ui.get_dialog(), "discount");
+    ui.typed("10%");
+    ui.enter();
+    assert_eq!(
+        (ui.ui.get_dialog().as_str(), total(&ui)),
+        ("", "31.500".into())
+    );
+    let line = ui.ui.get_lines().row_data(0).unwrap();
+    assert_eq!(line.info, "diskon 10% -3.500");
+    ui.command(Key::F5);
+    ui.ctrl("t");
+    ui.typed("1500");
+    ui.enter();
+    assert_eq!(total(&ui), "30.000");
+    assert!(
+        ui.ui.get_summary().contains("-1.500"),
+        "{}",
+        ui.ui.get_summary()
+    );
+    // What was typed comes back selected; more than the price is refused.
+    ui.command(Key::F5);
+    ui.typed("99999");
+    ui.enter();
+    assert!(
+        ui.ui.get_error().contains("lebih besar"),
+        "{}",
+        ui.ui.get_error()
+    );
+    ui.typed("0");
+    ui.enter();
+    assert_eq!(total(&ui), "33.500");
+    ui.command(Key::F12);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+}
+
+#[test]
+fn a_cashiers_large_discount_needs_the_owner() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    let cashier = role(&mut ui, "Kasir");
+    add_user(&mut ui, "Sari", cashier);
+    log_in(&mut ui, "Sari");
+    ui.scan(AQUA);
+    ui.command(Key::F5);
+    ui.typed("5%");
+    ui.enter();
+    assert_eq!(
+        (ui.ui.get_dialog().as_str(), total(&ui)),
+        ("", "3.800".into())
+    );
+    ui.command(Key::F5);
+    ui.typed("50%");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "ask");
+    // Without the PIN the note is as it was.
+    ui.command(Key::Escape);
+    assert_eq!(total(&ui), "3.800");
+    ui.command(Key::F5);
+    ui.typed("50%");
+    ui.enter();
+    ui.typed("123456");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(total(&ui), "2.000");
+    ui.command(Key::F12);
+    assert_eq!(ui.ui.get_dialog(), "pay");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+}
+
+#[test]
+fn units_and_prices_are_entered_and_sold_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    open_product(&mut ui, "Indomie");
+    ui.ctrl("u");
+    assert_eq!(ui.ui.get_dialog(), "units", "{}", ui.ui.get_error());
+    ui.ctrl("n");
+    ui.typed("dus");
+    ui.enter();
+    // From the name to the price; the size is one Tab back.
+    ui.typed("130000");
+    ui.enter();
+    assert_ne!(ui.ui.get_error(), "", "a second unit of size 1 is refused");
+    ui.command(Key::Escape);
+    ui.app.handle(Intent::OpenUnits(ui.ui.get_form_id().into()));
+    ui.app.handle(Intent::NewTerm);
+    for (name, size, price, barcodes) in [
+        ("dus", "40", "130000", "777, 778"),
+        ("renteng", "5", "17000", ""),
+    ] {
+        ui.app.handle(Intent::NewTerm);
+        ui.app.handle(Intent::SaveUnit {
+            name: name.into(),
+            size: size.into(),
+            price: price.into(),
+            barcodes: barcodes.into(),
+        });
+    }
+    ui.pump();
+    assert_eq!(ui.ui.get_error(), "");
+    assert_eq!(ui.ui.get_terms().row_count(), 3);
+    ui.command(Key::Escape);
+    ui.ctrl("g");
+    assert_eq!(ui.ui.get_dialog(), "offers");
+    ui.typed("10");
+    ui.enter();
+    ui.typed("3000");
+    ui.enter();
+    assert_eq!(ui.ui.get_error(), "");
+    assert_eq!(ui.ui.get_terms().row_count(), 1);
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_screen(), "sale");
+    ui.scan("778");
+    assert_eq!(total(&ui), "130.000");
+    ui.command(Key::Delete);
+    ui.scan("10*");
+    ui.scan(INDOMIE);
+    assert_eq!(total(&ui), "30.000");
+    assert_eq!(ui.ui.get_lines().row_data(0).unwrap().info, "harga jumlah");
+    ui.command(Key::F3);
+    ui.typed("9");
+    ui.enter();
+    assert_eq!(total(&ui), "31.500");
+    ui.ctrl("u");
+    assert_eq!(total(&ui), "153.000");
+    ui.ctrl("u");
+    assert_eq!(total(&ui), "1.170.000");
+    ui.ctrl("u");
+    assert_eq!(total(&ui), "31.500");
+}
+
+#[test]
+fn weighed_and_unpriced_goods_are_sold_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.command(Key::F3);
+    ui.typed("0,5");
+    ui.enter();
+    assert!(ui.ui.get_error().contains("bulat"), "{}", ui.ui.get_error());
+    ui.command(Key::Escape);
+    ui.command(Key::Delete);
+    for (name, index) in [("Aqua", 0), ("Indomie", 1)] {
+        open_product(&mut ui, name);
+        ui.ctrl("u");
+        ui.app.handle(Intent::ToggleTrait(index));
+        ui.pump();
+        assert_eq!(ui.ui.get_term_traits().row_data(index), Some(true));
+        ui.command(Key::Escape);
+        ui.command(Key::Escape);
+    }
+    ui.scan("0,75*");
+    ui.scan(AQUA);
+    assert_eq!(
+        (ui.rows()[0].1.as_str(), total(&ui)),
+        ("0,75", "3.000".into())
+    );
+    ui.scan(INDOMIE);
+    assert_eq!(ui.ui.get_dialog(), "open-price");
+    ui.typed("2500");
+    ui.enter();
+    assert_eq!(total(&ui), "5.500");
+    ui.scan(INDOMIE);
+    ui.command(Key::Escape);
+    assert_eq!((ui.ui.get_dialog().as_str(), ui.rows().len()), ("", 2));
+}
+
+#[test]
+fn a_member_gets_the_member_price_and_owes_without_being_asked_again() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("b");
+    ui.ctrl("n");
+    ui.typed("Bu Ani");
+    for _ in 0..3 {
+        ui.enter();
+    }
+    ui.app.handle(Intent::CustomerLevel(1));
+    ui.command(Key::Escape);
+    open_product(&mut ui, "Aqua");
+    ui.ctrl("g");
+    ui.ctrl("g");
+    ui.enter();
+    ui.typed("3500");
+    ui.enter();
+    assert_eq!(ui.ui.get_error(), "");
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    ui.scan(AQUA);
+    assert_eq!(total(&ui), "4.000");
+    ui.ctrl("m");
+    assert_eq!(ui.ui.get_dialog(), "buyer");
+    ui.typed("ani");
+    ui.pump();
+    ui.enter();
+    assert_eq!(
+        (ui.ui.get_buyer().as_str(), total(&ui)),
+        ("Bu Ani", "3.500".into())
+    );
+    ui.ctrl("m");
+    ui.ctrl("d");
+    assert_eq!(
+        (ui.ui.get_buyer().as_str(), total(&ui)),
+        ("", "4.000".into())
+    );
+    ui.ctrl("m");
+    ui.enter();
+    ui.command(Key::F12);
+    ui.command(Key::F8);
+    assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+}
+
+#[test]
+fn only_cash_is_rounded() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.add_product("Permen", "3530", "901");
+    ui.ctrl(",");
+    ui.ui.set_rounding(1);
+    ui.ui.invoke_save_settings();
+    ui.pump();
+    assert_eq!(ui.ui.get_error(), "");
+    ui.command(Key::Escape);
+    for (keys, method) in [
+        (vec![Key::Return], "cash"),
+        (vec![Key::F5, Key::Return], "qris"),
+    ] {
+        ui.scan("901");
+        ui.command(Key::F12);
+        assert_eq!(ui.ui.get_pay_rest(), "3.500");
+        assert!(
+            ui.ui.get_pay_note().contains("3.500"),
+            "{}",
+            ui.ui.get_pay_note()
+        );
+        for key in keys {
+            ui.command(key);
+        }
+        assert_eq!(ui.ui.get_dialog(), "done", "{method} {}", ui.ui.get_error());
+        ui.command(Key::Escape);
+    }
+    let day = |ui: &mut Ui| {
+        ui.ctrl("r");
+        ui.ui
+            .get_report_sales()
+            .iter()
+            .map(|n| n.total.to_string())
+            .collect::<Vec<_>>()
+    };
+    let mut totals = day(&mut ui);
+    totals.sort();
+    assert_eq!(totals, ["3.500", "3.530"]);
+}
+
+#[test]
+fn goods_are_swapped_for_others_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    for (code, paid, due) in [(AQUA, "", "500"), (INDOMIE, "", "0")] {
+        // Indomie, 3.500, goes back; Aqua costs 4.000.
+        ui.scan(INDOMIE);
+        ui.command(Key::F12);
+        ui.enter();
+        ui.command(Key::Escape);
+        ui.command(Key::F10);
+        ui.enter();
+        ui.ctrl("t");
+        ui.key(" ");
+        ui.enter();
+        assert_eq!(ui.ui.get_dialog(), "approve", "{}", ui.ui.get_error());
+        ui.typed("salah rasa");
+        ui.enter();
+        ui.typed("123456");
+        ui.ctrl("x");
+        assert_eq!(
+            (ui.ui.get_screen().as_str(), ui.ui.get_dialog().as_str()),
+            ("sale", ""),
+            "{}",
+            ui.ui.get_error()
+        );
+        assert!(ui.ui.get_summary().contains("tukar"));
+        ui.scan(code);
+        ui.command(Key::F12);
+        assert_eq!(ui.ui.get_pay_rest(), due);
+        ui.typed(paid);
+        ui.enter();
+        assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+        ui.command(Key::Escape);
+        assert_eq!(ui.ui.get_summary(), "");
+    }
+}
+
+#[test]
+fn tax_is_set_up_and_shown() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl(",");
+    ui.ui.set_pkp(true);
+    ui.ui.set_tax_inclusive(false);
+    ui.ui.invoke_save_settings();
+    ui.pump();
+    assert!(
+        ui.ui.get_tax_rates().contains("12% dari 11/12"),
+        "{}",
+        ui.ui.get_tax_rates()
+    );
+    ui.app.handle(Intent::AddTaxRate {
+        from: "2099-01-01".into(),
+        rate: "13".into(),
+        base: "1".into(),
+    });
+    ui.pump();
+    assert!(
+        ui.ui.get_tax_rates().contains("mulai 01/01/2099: 13%"),
+        "{}",
+        ui.ui.get_tax_rates()
+    );
+    for base in ["x", "11/", "2"] {
+        ui.app.handle(Intent::AddTaxRate {
+            from: "2099-02-01".into(),
+            rate: "13".into(),
+            base: base.into(),
+        });
+        ui.pump();
+        assert!(ui.ui.get_error().contains("dasar"), "{base}");
+    }
+    ui.command(Key::Escape);
+    ui.scan(AQUA);
+    assert_eq!(
+        (total(&ui), ui.ui.get_summary().as_str()),
+        ("4.440".into(), "PPN 440")
+    );
+}
+
+#[test]
+fn the_pricing_dialogs_fit_a_small_laptop() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    open_product(&mut ui, "Aqua");
+    assert!(bottom_margin_is_clear(&ui), "products");
+    ui.ctrl("u");
+    ui.ctrl("n");
+    ui.enter();
+    ui.enter();
+    assert_ne!(ui.ui.get_error(), "");
+    assert!(bottom_margin_is_clear(&ui), "units");
+    ui.command(Key::Escape);
+    ui.ctrl("g");
+    ui.enter();
+    ui.enter();
+    assert_ne!(ui.ui.get_error(), "");
+    assert!(bottom_margin_is_clear(&ui), "offers");
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    ui.scan(AQUA);
+    ui.ctrl("m");
+    ui.ctrl("n");
+    ui.typed("Pelanggan dengan nama yang cukup panjang");
+    ui.enter();
+    ui.enter();
+    ui.command(Key::F5);
+    ui.typed("3%");
+    ui.enter();
+    assert!(right_margin_is_clear(&ui), "sale");
+    ui.ctrl("m");
+    assert!(bottom_margin_is_clear(&ui), "buyer");
 }

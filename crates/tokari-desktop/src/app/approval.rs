@@ -1,7 +1,7 @@
 //! Actions that someone else may have to allow, with their PIN.
 
 use tokari_core::{CoreError, Right, Session};
-use tokari_domain::{Money, format_rupiah};
+use tokari_domain::{Cart, Money, Qty, format_decimal, format_rupiah};
 
 use super::corrections::CorrectionView;
 use super::{App, BeepKind, Dialog, Effect, Intent, Unconfirmed};
@@ -9,8 +9,14 @@ use super::{App, BeepKind, Dialog, Effect, Intent, Unconfirmed};
 /// What waits for a reason or someone's PIN.
 pub(super) enum Asked {
     Product(Unconfirmed, Money),
-    Count { packs: u32, pieces: u32 },
+    Count {
+        packs: u32,
+        pieces: Qty,
+    },
     Drawer,
+    /// Discounts above the limit. Holds the note without them, or nothing when
+    /// it is about to be paid.
+    Discount(Option<Cart>),
 }
 
 pub(super) struct Asking {
@@ -54,6 +60,13 @@ impl App {
             ),
             Asked::Count { .. } => "Ubah stok menjadi hasil hitungan?".into(),
             Asked::Drawer => "Buka laci tanpa penjualan".into(),
+            Asked::Discount(_) => {
+                let most = self.core.quote(&self.cart)?.highest_discount();
+                format!(
+                    "Diskon sampai {}% melewati batas kasir. Izinkan?",
+                    format_decimal(most.into(), 2)
+                )
+            }
         };
         let reason = matches!(what, Asked::Drawer);
         let back = std::mem::replace(&mut self.dialog, Dialog::Ask { title, reason });
@@ -73,6 +86,9 @@ impl App {
         match intent {
             Intent::Escape => {
                 self.dialog = asking.back;
+                if let Asked::Discount(Some(before)) = asking.what {
+                    self.cart = before;
+                }
                 Ok(Vec::new())
             }
             Intent::NextApprover => {
@@ -126,6 +142,13 @@ impl App {
                 };
                 let row = self.core.count_stock(s, &id, packs, pieces)?;
                 self.stock_changed(row)?;
+                Ok(Vec::new())
+            }
+            Asked::Discount(before) => {
+                self.core.allow_discount(s, &mut self.cart)?;
+                if before.is_none() {
+                    self.dialog = Dialog::Pay;
+                }
                 Ok(Vec::new())
             }
             Asked::Drawer => {
@@ -205,7 +228,11 @@ impl App {
             rows: Vec::new(),
             selected: 0,
             restocked: self.blind?,
-            refund: self.cart.total().map(format_rupiah).unwrap_or_default(),
+            refund: self
+                .core
+                .quote(&self.cart)
+                .map(|p| format_rupiah(p.total))
+                .unwrap_or_default(),
             refund_note: String::new(),
             method: "Tunai".into(),
             methods: 1,

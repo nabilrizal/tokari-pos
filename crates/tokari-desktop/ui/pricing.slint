@@ -1,0 +1,227 @@
+import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, TermItem } from "theme.slint";
+import { Modal, Cell, Label, ErrorText, Notice } from "widgets.slint";
+
+export component DiscountDialog inherits Modal {
+    in property <string> item;
+    in property <bool> note;
+    in property <string> of-line;
+    in property <string> of-note;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 600px;
+
+    function show() {
+        off.text = self.note ? self.of-note : self.of-line;
+        off.select-all();
+    }
+    changed note => { self.show(); off.focus(); }
+    changed error => { if (self.error != "") { off.select-all(); } }
+
+    Text { text: root.note ? @tr("Diskon untuk seluruh nota") : @tr("Diskon {}", root.item); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    off := LineEdit {
+        placeholder-text: @tr("10% atau 5000, kosongkan untuk menghapus");
+        font-size: Theme.large;
+        accessible-label: @tr("Diskon");
+        accepted(text) => { root.act("set-discount", [text]); }
+        init => { self.focus(); root.show(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Btn { text: root.note ? @tr("Ctrl+T Satu barang") : @tr("Ctrl+T Seluruh nota"); clicked => { root.act("toggle-discount", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Pakai"); primary: true; clicked => { root.act("set-discount", [off.text]); } }
+    }
+}
+
+export component OpenPriceDialog inherits Modal {
+    in property <string> item;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 560px;
+
+    changed error => { if (self.error != "") { price.select-all(); } }
+
+    Text { text: root.item; font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    price := LineEdit {
+        placeholder-text: @tr("Harga barang ini");
+        font-size: Theme.large;
+        accessible-label: @tr("Harga");
+        accepted(text) => { root.act("set-price", [text]); self.select-all(); }
+        init => { self.focus(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Tambah"); primary: true; clicked => { root.act("set-price", [price.text]); } }
+    }
+}
+
+component TermList inherits Rectangle {
+    in property <[TermItem]> rows;
+    in property <int> selected;
+    callback pick(int);
+
+    height: 160px;
+    border-color: Theme.line;
+    border-width: 1px;
+    ListView {
+        property <int> follow: root.selected;
+        changed follow => {
+            if (self.follow >= root.rows.length) { return; }
+            if (self.follow * 40px + self.content-y < 0px) {
+                self.content-y = -self.follow * 40px;
+            } else if ((self.follow + 1) * 40px + self.content-y > self.visible-height) {
+                self.content-y = self.visible-height - (self.follow + 1) * 40px;
+            }
+        }
+        for item[index] in root.rows: Rectangle {
+            height: 40px;
+            background: index == root.selected ? Theme.selected : transparent;
+            TouchArea { clicked => { root.pick(index); } }
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                Cell { text: item.detail; width: 260px; color: Theme.muted; }
+                Cell { text: item.price; width: 110px; horizontal-alignment: right; font-weight: 600; }
+            }
+        }
+    }
+}
+
+component Entry inherits VerticalLayout {
+    in property <string> label;
+    in-out property <string> text <=> edit.text;
+    in property <bool> enabled: true;
+    callback accepted();
+    public function take-focus() { edit.focus(); edit.select-all(); }
+    spacing: 4px;
+    horizontal-stretch: 1;
+    Label { text: root.label; }
+    edit := LineEdit {
+        enabled: root.enabled;
+        accessible-label: root.label;
+        accepted => { root.accepted(); }
+        changed has-focus => { if (self.has-focus) { self.select-all(); } }
+    }
+}
+
+/// Units a product is sold by, with their barcodes and prices.
+export component UnitsDialog inherits Modal {
+    in property <string> product;
+    in property <[TermItem]> rows;
+    in property <int> selected;
+    in property <int> loads;
+    in property <string> unit-name;
+    in property <string> unit-size;
+    in property <string> unit-price;
+    in property <string> unit-barcodes;
+    in property <bool> is-base;
+    in property <bool> is-new;
+    in property <[bool]> traits;
+    in property <string> notice;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 800px;
+
+    function show() {
+        name.text = self.unit-name;
+        size.text = self.unit-size;
+        price.text = self.unit-price;
+        barcodes.text = self.unit-barcodes;
+        name.take-focus();
+    }
+    function save() { self.act("save-unit", [name.text, size.text, price.text, barcodes.text]); }
+    changed loads => { self.show(); }
+    init => { self.show(); }
+
+    Text { text: @tr("Satuan {}", root.product); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    TermList { rows: root.rows; selected: root.selected; pick(index) => { root.act("pick-term", ["" + index]); } }
+    HorizontalLayout {
+        spacing: 10px;
+        name := Entry { label: root.is-base ? @tr("Satuan dasar, contoh pcs atau kg") : @tr("Nama satuan, contoh dus"); accepted => { price.take-focus(); } }
+        size := Entry { label: @tr("Isi dalam satuan dasar"); enabled: !root.is-base; accepted => { price.take-focus(); } }
+        price := Entry { label: @tr("Harga jual"); accepted => { root.save(); } }
+    }
+    barcodes := Entry { label: @tr("Barcode, pisahkan dengan koma"); accepted => { root.save(); } }
+    HorizontalLayout {
+        spacing: 16px;
+        for on[index] in root.traits: CheckBox {
+            text: index == 0 ? @tr("Dijual timbang") : index == 1 ? @tr("Harga diketik kasir") : @tr("Bebas PPN");
+            checked: on;
+            toggled => { root.act("toggle-trait", ["" + index]); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    if root.error != "": ErrorText { text: root.error; font-size: 16px; }
+    if root.error == "" && root.notice != "": Label { text: root.notice; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Tutup"); clicked => { root.act("escape", []); } }
+        if !root.is-new: Btn { text: @tr("Ctrl+N Satuan baru"); clicked => { root.act("new-term", []); } }
+        if !root.is-new && !root.is-base: Btn { text: @tr("Ctrl+Del Hapus"); clicked => { root.act("remove-term", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: root.is-new ? @tr("Enter Tambah satuan") : @tr("Enter Simpan"); primary: true; clicked => { root.save(); } }
+    }
+}
+
+/// Prices for a quantity, a level, or one customer.
+export component OffersDialog inherits Modal {
+    in property <string> product;
+    in property <[TermItem]> rows;
+    in property <int> selected;
+    in property <int> loads;
+    in property <[string]> units;
+    in property <string> notice;
+    in property <string> error;
+    in-out property <int> unit;
+    in-out property <int> who;
+    callback act(string, [string]);
+    property <[string]> buyers: [@tr("semua pembeli"), @tr("member"), @tr("grosir"), @tr("satu pelanggan")];
+
+    card-width: 800px;
+
+    function save() { self.act("save-offer", ["" + self.unit, min.text, "" + self.who, self.who == 3 ? customer.text : "", price.text]); }
+    changed loads => {
+        min.text = "";
+        price.text = "";
+        customer.text = "";
+        min.take-focus();
+    }
+    init => { min.take-focus(); }
+
+    Text { text: @tr("Harga khusus {}", root.product); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    TermList { rows: root.rows; selected: root.selected; pick(index) => { root.act("pick-term", ["" + index]); } }
+    Label { text: @tr("Pembeli selalu mendapat harga paling murah yang berlaku untuknya."); }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Ctrl+E Per {}", root.units[root.unit]); clicked => { root.unit = mod(root.unit + 1, max(1, root.units.length)); } }
+        Btn { text: @tr("Ctrl+G Untuk {}", root.buyers[root.who]); clicked => { root.who = mod(root.who + 1, 4); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        min := Entry { label: @tr("Mulai jumlah, boleh kosong"); accepted => { price.take-focus(); } }
+        price := Entry { label: @tr("Harga per satuan"); accepted => { if (root.who == 3) { customer.take-focus(); } else { root.save(); } } }
+        customer := Entry { label: @tr("Nama pelanggan"); enabled: root.who == 3; accepted => { root.save(); } }
+    }
+    if root.error != "": ErrorText { text: root.error; font-size: 16px; }
+    if root.error == "" && root.notice != "": Label { text: root.notice; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Tutup"); clicked => { root.act("escape", []); } }
+        if root.selected < root.rows.length: Btn { text: @tr("Ctrl+Del Hapus terpilih"); clicked => { root.act("remove-term", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan harga"); primary: true; clicked => { root.save(); } }
+    }
+}

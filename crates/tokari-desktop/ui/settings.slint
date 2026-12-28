@@ -1,4 +1,4 @@
-import { CheckBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme } from "theme.slint";
 import { Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
@@ -27,6 +27,13 @@ export component SettingsScreen inherits Rectangle {
     in-out property <bool> require-shift;
     in-out property <string> credit-days;
     in-out property <bool> auto-drawer;
+    in-out property <string> cashier-discount;
+    in-out property <int> rounding;
+    in-out property <bool> pkp;
+    in-out property <bool> tax-inclusive;
+    /// The VAT rate in force and any to come.
+    in property <string> tax-rates;
+    callback add-tax-rate(string, string, string);
     callback open-users();
     in-out property <int> printer-kind;
     in-out property <string> printer-name;
@@ -65,6 +72,24 @@ export component SettingsScreen inherits Rectangle {
                 CheckBox { text: @tr("Wajib buka kas sebelum berjualan"); checked <=> root.require-shift; }
                 Label { text: @tr("Kasbon jatuh tempo setelah berapa hari"); }
                 LineEdit { text <=> root.credit-days; accessible-label: @tr("Jatuh tempo kasbon, hari"); }
+                Label { text: @tr("Diskon paling besar yang boleh diberikan kasir sendiri, dalam persen"); }
+                LineEdit { text <=> root.cashier-discount; accessible-label: @tr("Batas diskon kasir, persen"); }
+                Label { text: @tr("Pembulatan uang tunai"); }
+                ComboBox {
+                    model: [@tr("Tidak dibulatkan"), @tr("Ke 100 terdekat"), @tr("Ke 500 terdekat"), @tr("Ke 1.000 terdekat")];
+                    current-index <=> root.rounding;
+                }
+                CheckBox { text: @tr("Toko sudah PKP, PPN dihitung di nota"); checked <=> root.pkp; }
+                if root.pkp: CheckBox { text: @tr("Harga jual sudah termasuk PPN"); checked <=> root.tax-inclusive; }
+                if root.pkp: Label { text: root.tax-rates; color: Theme.ink; }
+                if root.pkp: Label { text: @tr("Tarif PPN baru: tanggal mulai (contoh 2027-01-01), tarif persen, dan dasar pengenaan (contoh 11/12, atau 1 untuk seluruh harga)"); }
+                if root.pkp: HorizontalLayout {
+                    spacing: 8px;
+                    from := LineEdit { placeholder-text: @tr("Tanggal"); accessible-label: @tr("Tarif PPN berlaku mulai"); }
+                    rate := LineEdit { placeholder-text: @tr("Persen"); accessible-label: @tr("Tarif PPN, persen"); width: 90px; }
+                    base := LineEdit { placeholder-text: @tr("Dasar"); accessible-label: @tr("Dasar pengenaan PPN"); width: 90px; }
+                    Btn { text: @tr("Tambah tarif"); height: 36px; clicked => { root.add-tax-rate(from.text, rate.text, base.text); } }
+                }
                 PrinterForm {
                     printers: root.printers;
                     missing: root.printer-missing;

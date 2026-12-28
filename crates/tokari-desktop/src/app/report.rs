@@ -3,7 +3,7 @@
 use chrono::{Datelike, Days, NaiveDate};
 use tokari_core::{CoreError, DayReport, Session};
 use tokari_data::reports::DaySummary;
-use tokari_domain::{ByMethod, format_rupiah};
+use tokari_domain::{ByMethod, format_qty, format_rupiah};
 
 use super::stock::unit_label;
 use super::{App, Dialog, Effect, Intent, Screen};
@@ -88,6 +88,12 @@ fn notes_on(day: &DaySummary, profit: bool) -> String {
             day.returns,
             format_rupiah(day.refunds)
         ));
+    }
+    if day.discounts.0 > 0 {
+        notes.push(format!("Diskon Rp {}.", format_rupiah(day.discounts)));
+    }
+    if day.tax.0 > 0 {
+        notes.push(format!("Termasuk PPN Rp {}.", format_rupiah(day.tax)));
     }
     if profit && day.without_cost.0 > 0 {
         notes.push(format!(
@@ -244,7 +250,6 @@ impl App {
 
     pub(super) fn report_view(&self) -> Option<ReportView> {
         let Opened { day, selected } = self.report.as_ref()?;
-        let whole = |milli: i64| (milli / 1000).to_string();
         let figure =
             |f: &dyn Fn(&DaySummary) -> String| day.summary.as_ref().map(f).unwrap_or_default();
         Some(ReportView {
@@ -254,7 +259,7 @@ impl App {
             show_profit: day.profit,
             total: figure(&|d| format_rupiah(d.total)),
             notes: figure(&|d| d.sales.to_string()),
-            items: figure(&|d| whole(d.qty.0)),
+            items: figure(&|d| format_qty(d.qty)),
             profit: match day.profit {
                 true => figure(&|d| format_rupiah(d.profit)),
                 false => String::new(),
@@ -270,7 +275,7 @@ impl App {
                 .iter()
                 .map(|b| BestView {
                     name: unit_label(&b.name, &b.unit_name),
-                    qty: whole(b.qty.0),
+                    qty: format_qty(b.qty),
                     total: format_rupiah(b.total),
                 })
                 .collect(),

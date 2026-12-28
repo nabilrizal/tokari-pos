@@ -19,6 +19,8 @@ pub(super) struct Paying {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PayView {
     pub rest: String,
+    /// The discount, rounding, or goods brought back that made it so.
+    pub note: String,
     /// Label and amount of each part entered so far.
     pub parts: Vec<(String, String)>,
     pub customers: Vec<CustomerRow>,
@@ -33,7 +35,7 @@ pub struct CustomerRow {
 
 pub(super) fn customer_row(c: &Customer) -> CustomerRow {
     CustomerRow {
-        name: c.name.clone(),
+        name: super::pricing::customer_name(c),
         phone: c.phone.clone(),
         debt: format_rupiah(c.debt),
     }
@@ -41,7 +43,25 @@ pub(super) fn customer_row(c: &Customer) -> CustomerRow {
 
 impl App {
     fn rest_due(&self) -> Result<Money, CoreError> {
-        Ok(rest(self.cart.total()?, &self.paying.tenders)?)
+        let tenders = self.all_tenders()?;
+        Ok(rest(self.core.due(&self.cart, &tenders)?.total, &tenders)?)
+    }
+
+    /// What is due when nothing more is paid in cash.
+    fn rest_unrounded(&self) -> Result<Money, CoreError> {
+        let total = self.core.quote(&self.cart)?.total;
+        Ok(rest(total, &self.all_tenders()?)?)
+    }
+
+    /// The parts entered, and any goods brought back in exchange.
+    fn all_tenders(&self) -> Result<Vec<Tender>, CoreError> {
+        let swapped = self
+            .core
+            .exchange_tender(&self.cart, self.exchange.as_ref())?;
+        Ok(swapped
+            .into_iter()
+            .chain(self.paying.tenders.iter().cloned())
+            .collect())
     }
 
     /// The amount typed for a part; empty means all that is still due.
@@ -84,7 +104,10 @@ impl App {
                 }
                 let amount = self.part_amount(&text)?;
                 check_cash(self.rest_due()?, amount)?;
-                self.paying.tenders.push(Tender::cash(amount));
+                // Goods brought back may have paid for all of it.
+                if amount.0 > 0 {
+                    self.paying.tenders.push(Tender::cash(amount));
+                }
                 return self.save_sale(s);
             }
             (Dialog::Pay, Intent::PayPartCash(text)) => {
@@ -98,8 +121,13 @@ impl App {
                 self.paying.tenders.push(Tender::cash(amount));
             }
             (Dialog::Pay, Intent::PayWith { method, amount }) => {
-                let amount = self.part_amount(&amount)?;
-                if amount > self.rest_due()? {
+                // Only cash is rounded, so all of the rest is less or more here.
+                let all = self.rest_unrounded()?;
+                let amount = match self.part_amount(&amount)? {
+                    amount if amount == self.rest_due()? => all,
+                    amount => amount,
+                };
+                if amount > all {
                     return Err(DomainError::TooMuchPaid.into());
                 }
                 self.dialog = match method {
@@ -109,6 +137,10 @@ impl App {
                             return Err(CoreError::InvalidInput(
                                 "Kasbon sudah ada di nota ini. Tekan Esc untuk mengubahnya.",
                             ));
+                        }
+                        if let Some(buyer) = &self.cart.buyer {
+                            let customer = self.core.customer(&buyer.id)?;
+                            return self.owe(s, customer, amount);
                         }
                         self.paying.found = self.core.customers("")?;
                         Dialog::PickCustomer { amount }
@@ -205,9 +237,16 @@ impl App {
             tenders, customer, ..
         } = std::mem::take(&mut self.paying);
         let customer_id = customer.as_ref().map(|c| c.id.as_str());
-        let saved = self
-            .core
-            .checkout_with(s, &self.cart, &tenders, customer_id);
+        let unused = self.unused_exchange();
+        let saved = match &self.exchange {
+            None => self
+                .core
+                .checkout_with(s, &self.cart, &tenders, customer_id),
+            Some(exchange) => {
+                self.core
+                    .checkout_exchange(s, &self.cart, &tenders, customer_id, exchange)
+            }
+        };
         let checkout = match saved {
             Ok(checkout) => checkout,
             Err(e) => {
@@ -222,7 +261,7 @@ impl App {
         // The sale is saved, so the screen says so even if what follows fails.
         self.dialog = Dialog::Done {
             sale_id: sale.id.clone(),
-            change: sale.change,
+            change: Money(sale.change.0 + unused.0),
             preview: self.core.receipt_lines(&sale.id, false).unwrap_or_default(),
         };
         if let (Some(name), Some(due)) = (&sale.customer, sale.due) {
@@ -246,9 +285,43 @@ impl App {
         }
     }
 
+    fn pay_note(&self) -> String {
+        if self.dialog != Dialog::Pay {
+            return String::new();
+        }
+        let due = self
+            .all_tenders()
+            .and_then(|t| self.core.due(&self.cart, &t))
+            .unwrap_or_default();
+        let mut parts = Vec::new();
+        if let Some(e) = &self.exchange {
+            parts.push(format!(
+                "Barang dari {} bernilai Rp {}.",
+                e.number,
+                format_rupiah(e.worth)
+            ));
+            let unused = self.unused_exchange();
+            if unused.0 > 0 {
+                parts.push(format!(
+                    "Sisanya Rp {} dikembalikan tunai.",
+                    format_rupiah(unused)
+                ));
+            }
+        }
+        if due.rounding.0 != 0 {
+            parts.push(format!(
+                "Tunai dibulatkan {}, total menjadi Rp {}.",
+                tokari_core::signed_rupiah(due.rounding),
+                format_rupiah(due.total)
+            ));
+        }
+        parts.join(" ")
+    }
+
     pub(super) fn pay_view(&self) -> PayView {
         PayView {
             rest: self.rest_due().map(format_rupiah).unwrap_or_default(),
+            note: self.pay_note(),
             parts: self
                 .paying
                 .tenders

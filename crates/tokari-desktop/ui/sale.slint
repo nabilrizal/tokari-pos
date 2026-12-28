@@ -8,6 +8,9 @@ export component SaleScreen inherits Rectangle {
     in property <string> line-count;
     in property <string> qty-count;
     in property <string> total;
+    /// What the total is made of.
+    in property <string> summary;
+    in property <string> buyer;
     in property <string> notice;
     in property <string> user-name;
     in property <int> selected;
@@ -70,6 +73,9 @@ export component SaleScreen inherits Rectangle {
                 }
                 init => { self.focus(); }
             }
+            Btn { text: @tr("Ctrl+M Pembeli"); primary: root.buyer != ""; height: 40px; clicked => { root.act("open-buyer", []); } }
+            Btn { text: @tr("Ctrl+U Satuan"); height: 40px; clicked => { root.act("next-unit", []); } }
+            Btn { text: @tr("F5 Diskon"); height: 40px; clicked => { root.act("open-discount", []); } }
         }
 
         if root.notice != "": Notice { text: root.notice; }
@@ -135,6 +141,7 @@ export component SaleScreen inherits Rectangle {
                             padding-right: 14px;
                             spacing: 12px;
                             Cell { text: row.name; horizontal-stretch: 1; min-width: 0px; }
+                            if row.info != "": Cell { text: row.info; color: Theme.accent; font-size: Theme.small; }
                             if row.warning != "": Cell { text: row.warning; color: Theme.error; font-size: Theme.small; }
                             Cell { text: row.qty; width: 80px; horizontal-alignment: right; }
                             Cell { text: row.price; width: 160px; horizontal-alignment: right; }
@@ -166,12 +173,22 @@ export component SaleScreen inherits Rectangle {
             HorizontalLayout {
                 padding-left: 20px;
                 padding-right: 20px;
-                Text {
-                    text: @tr("{} baris, {} item", root.line-count, root.qty-count);
-                    color: white;
-                    font-size: Theme.large;
-                    vertical-alignment: center;
+                spacing: 16px;
+                VerticalLayout {
+                    alignment: center;
                     horizontal-stretch: 1;
+                    Text {
+                        text: @tr("{} baris, {} item", root.line-count, root.qty-count);
+                        color: white;
+                        font-size: Theme.large;
+                    }
+                    if root.summary != "": Text {
+                        text: root.summary;
+                        color: white;
+                        font-size: Theme.body;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
                 }
                 Text {
                     text: "Rp " + root.total;

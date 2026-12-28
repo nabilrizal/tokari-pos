@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem } from "theme.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem } from "theme.slint";
 import { SaleScreen } from "sale.slint";
 import { PayDialog, PayReferenceDialog, QtyDialog, ConfirmDialog } from "pay.slint";
 import { SearchDialog } from "search.slint";
@@ -20,8 +20,9 @@ import { CashScreen, CashMoveDialog, CashCountDialog, CashDiffDialog, BalancesDi
 import { AskDialog, HandOverDialog } from "approval.slint";
 import { HoldDialog, HeldDialog } from "held.slint";
 import { UsersScreen } from "users.slint";
+import { DiscountDialog, OpenPriceDialog, UnitsDialog, OffersDialog } from "pricing.slint";
 
-export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem }
+export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
@@ -64,6 +65,33 @@ export component MainWindow inherits Window {
     in-out property <string> terminal: "K01";
     in-out property <bool> require-shift;
     in-out property <string> credit-days: "30";
+    in-out property <string> cashier-discount: "5";
+    in-out property <int> rounding;
+    in-out property <bool> pkp;
+    in-out property <bool> tax-inclusive: true;
+    in property <string> tax-rates;
+    in property <string> summary;
+    in property <string> buyer;
+    in property <bool> discount-note;
+    in property <string> line-discount;
+    in property <string> note-discount;
+    in property <string> unpriced;
+    in property <string> pay-note;
+    in property <int> customer-level;
+    in property <string> stock-unit: "pcs";
+    in property <[TermItem]> terms;
+    in property <int> term-selected;
+    in property <int> term-loads;
+    in property <string> term-name;
+    in property <string> term-size;
+    in property <string> term-price;
+    in property <string> term-barcodes;
+    in property <bool> term-base;
+    in property <bool> term-new;
+    in property <[string]> term-units;
+    in property <[bool]> term-traits;
+    in-out property <int> offer-unit;
+    in-out property <int> offer-who;
     in-out property <string> admin-name;
     in-out property <string> pin;
     in-out property <string> pin-again;
@@ -182,6 +210,7 @@ export component MainWindow inherits Window {
     in property <int> low-count;
     in property <bool> only-low;
     property <int> new-request;
+    property <int> exchange-request;
     in property <Rights> rights;
     in property <string> times;
     in property <[string]> quick;
@@ -292,6 +321,7 @@ export component MainWindow inherits Window {
             self.cash-total = "0";
         }
         self.highlight = 0;
+        if (self.dialog == "offers") { self.offer-unit = 0; self.offer-who = 0; }
     }
 
     // The button that marked it goes away, and its focus with it.
@@ -361,6 +391,19 @@ export component MainWindow inherits Window {
             if (event.modifiers.control && event.text.to-lowercase() == "n") { self.act("new-user", []); return accept; }
             return reject;
         }
+        if (self.dialog == "units" || self.dialog == "offers") {
+            if (event.text == Key.UpArrow) { self.act("move-term", ["-1"]); return accept; }
+            if (event.text == Key.DownArrow) { self.act("move-term", ["1"]); return accept; }
+            if (!event.modifiers.control) { return reject; }
+            if (event.text == Key.Delete) { self.act("remove-term", []); return accept; }
+            if (self.dialog == "units" && event.text.to-lowercase() == "n") { self.act("new-term", []); return accept; }
+            if (self.dialog == "offers" && event.text.to-lowercase() == "e") {
+                self.offer-unit = mod(self.offer-unit + 1, max(1, self.term-units.length));
+                return accept;
+            }
+            if (self.dialog == "offers" && event.text.to-lowercase() == "g") { self.offer-who = mod(self.offer-who + 1, 4); return accept; }
+            return reject;
+        }
         if (self.screen == "products") {
             if (!self.rights.sell && self.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "l") {
                 self.act("logout", []);
@@ -382,6 +425,8 @@ export component MainWindow inherits Window {
                 if (event.text.to-lowercase() == "m") { self.act("open-stock-in", [self.form-id]); return accept; }
                 if (event.text.to-lowercase() == "h") { self.act("open-stock-count", [self.form-id]); return accept; }
                 if (event.text.to-lowercase() == "k") { self.act("open-stock-card", [self.form-id]); return accept; }
+                if (event.text.to-lowercase() == "u") { self.act("open-units", [self.form-id]); return accept; }
+                if (event.text.to-lowercase() == "g") { self.act("open-offers", [self.form-id]); return accept; }
             }
             if (event.modifiers.control && event.text.to-lowercase() == "i") {
                 self.pick-import-file();
@@ -405,6 +450,10 @@ export component MainWindow inherits Window {
             if (self.dialog == "shift-report" && event.text == Key.F9) { self.act("reprint", []); return accept; }
             if (self.dialog == "find-note" && event.modifiers.control && event.text.to-lowercase() == "j") { self.act("open-blind-return", []); return accept; }
             if (self.dialog == "approve" && event.modifiers.control && event.text.to-lowercase() == "g") { self.act("next-refund-method", []); return accept; }
+            if (self.dialog == "approve" && !self.voiding && !self.blind && event.modifiers.control && event.text.to-lowercase() == "x") {
+                self.exchange-request += 1;
+                return accept;
+            }
             if (self.dialog == "return-items") {
                 if (event.text == Key.UpArrow) { self.act("move-return", ["-1"]); return accept; }
                 if (event.text == Key.DownArrow) { self.act("move-return", ["1"]); return accept; }
@@ -512,7 +561,9 @@ export component MainWindow inherits Window {
             self.act("toggle-pending", []);
             return accept;
         }
-        if (self.dialog == "pick-customer") {
+        if (self.dialog == "discount" && event.modifiers.control && event.text.to-lowercase() == "t") { self.act("toggle-discount", []); return accept; }
+        if (self.dialog == "buyer" && event.modifiers.control && event.text.to-lowercase() == "d") { self.act("remove-buyer", []); return accept; }
+        if (self.dialog == "pick-customer" || self.dialog == "buyer") {
             if (event.text == Key.UpArrow) { self.highlight = max(0, self.highlight - 1); return accept; }
             if (event.text == Key.DownArrow) { self.highlight = min(self.payers.length - 1, self.highlight + 1); return accept; }
             if (event.modifiers.control && event.text.to-lowercase() == "n") { self.act("open-new-customer", []); return accept; }
@@ -522,11 +573,14 @@ export component MainWindow inherits Window {
 
         if (event.text == Key.F2) { self.act("open-search", []); return accept; }
         if (event.text == Key.F3) { self.act("open-qty", []); return accept; }
+        if (event.text == Key.F5) { self.act("open-discount", []); return accept; }
         if (event.text == Key.F9) { self.act("reprint", []); return accept; }
         if (event.text == Key.F10) { self.act("open-find-note", []); return accept; }
         if (event.text == Key.F12) { self.act("open-pay", []); return accept; }
         if (event.modifiers.control) {
             if (event.text.to-lowercase() == "z") { self.act("undo", []); return accept; }
+            if (event.text.to-lowercase() == "u") { self.act("next-unit", []); return accept; }
+            if (event.text.to-lowercase() == "m") { self.act("open-buyer", []); return accept; }
             if (event.text.to-lowercase() == "s") { self.act("save-pdf", []); return accept; }
             if (event.text.to-lowercase() == "l") { self.act("logout", []); return accept; }
             if (event.text.to-lowercase() == "p") { self.act("open-products", []); return accept; }
@@ -594,6 +648,8 @@ export component MainWindow inherits Window {
             line-count: root.line-count;
             qty-count: root.qty-count;
             total: root.total;
+            summary: root.summary;
+            buyer: root.buyer;
             selected: root.selected;
             user-name: root.user-name;
             notice: root.dialog == "done" ? "" : root.notice;
@@ -633,6 +689,7 @@ export component MainWindow inherits Window {
             rights: root.rights;
             id <=> root.form-id;
             stock-now: root.stock-now;
+            unit: root.form-id == "" ? "pcs" : root.stock-unit;
             stock-average: root.stock-average;
             low-count: root.low-count;
             only-low: root.only-low;
@@ -677,6 +734,7 @@ export component MainWindow inherits Window {
             owes: root.customer-owes;
             summary: root.customer-summary;
             loads: root.customer-loads;
+            level: root.customer-level;
             notice: root.dialog == "" ? root.notice : "";
             error: root.dialog == "" ? root.error : "";
             want-focus: root.dialog == "";
@@ -707,6 +765,12 @@ export component MainWindow inherits Window {
             terminal <=> root.terminal;
             require-shift <=> root.require-shift;
             credit-days <=> root.credit-days;
+            cashier-discount <=> root.cashier-discount;
+            rounding <=> root.rounding;
+            pkp <=> root.pkp;
+            tax-inclusive <=> root.tax-inclusive;
+            tax-rates: root.tax-rates;
+            add-tax-rate(from, rate, base) => { root.act("add-tax-rate", [from, rate, base]); }
             auto-drawer <=> root.auto-drawer;
             open-users => { root.act("open-users", []); }
             printer-kind <=> root.printer-kind;
@@ -773,7 +837,57 @@ export component MainWindow inherits Window {
             apply(text) => { root.act("qty-set", [text]); }
             cancel => { root.act("escape", []); }
         }
+        if root.dialog == "discount": DiscountDialog {
+            item: root.qty-item;
+            note: root.discount-note;
+            of-line: root.line-discount;
+            of-note: root.note-discount;
+            error: root.error;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.dialog == "open-price": OpenPriceDialog {
+            item: root.unpriced;
+            error: root.error;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.dialog == "buyer": PickCustomerDialog {
+            for-note: true;
+            buyer: root.buyer;
+            rows: root.payers;
+            error: root.error;
+            highlight <=> root.highlight;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.dialog == "units": UnitsDialog {
+            product: root.stock-name;
+            rows: root.terms;
+            selected: root.term-selected;
+            loads: root.term-loads;
+            unit-name: root.term-name;
+            unit-size: root.term-size;
+            unit-price: root.term-price;
+            unit-barcodes: root.term-barcodes;
+            is-base: root.term-base;
+            is-new: root.term-new;
+            traits: root.term-traits;
+            notice: root.notice;
+            error: root.error;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.dialog == "offers": OffersDialog {
+            product: root.stock-name;
+            rows: root.terms;
+            selected: root.term-selected;
+            loads: root.term-loads;
+            units: root.term-units;
+            unit <=> root.offer-unit;
+            who <=> root.offer-who;
+            notice: root.notice;
+            error: root.error;
+            act(name, args) => { root.act(name, args); }
+        }
         if root.dialog == "pay": PayDialog {
+            note: root.pay-note;
             total: root.total;
             error: root.error;
             amount <=> root.pay-amount;
@@ -879,6 +993,8 @@ export component MainWindow inherits Window {
             methods: root.refund-methods;
             next-method => { root.act("next-refund-method", []); }
             approve(reason, pin) => { root.act("approve", [reason, pin]); }
+            exchange-request: root.exchange-request;
+            exchange(reason, pin) => { root.act("exchange", [reason, pin]); }
             cancel => { root.act("escape", []); }
         }
         if root.dialog == "shift-report": ReceiptDialog {
@@ -965,6 +1081,7 @@ export component MainWindow inherits Window {
             name: root.stock-name;
             now: root.stock-now;
             pack: root.stock-pack;
+            base: root.stock-unit;
             pack-size: root.stock-pack-size;
             in-pack: root.stock-in-pack;
             error: root.error;
@@ -979,6 +1096,7 @@ export component MainWindow inherits Window {
             name: root.stock-name;
             now: root.stock-now;
             pack: root.stock-pack;
+            base: root.stock-unit;
             pack-size: root.stock-pack-size;
             error: root.error;
             save(packs, pieces) => { root.act("stock-count", [packs, pieces]); }
@@ -987,6 +1105,7 @@ export component MainWindow inherits Window {
         if root.dialog == "stock-card": StockCardDialog {
             name: root.stock-name;
             now: root.stock-now;
+            base: root.stock-unit;
             moves: root.stock-card;
             cancel => { root.act("escape", []); }
         }

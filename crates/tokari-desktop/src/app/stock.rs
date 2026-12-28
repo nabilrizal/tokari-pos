@@ -1,13 +1,14 @@
 //! Larger units and stock on the products screen.
 
-use tokari_core::{CoreError, PackForm, Right, Session, sellable, sellable_pack, unlikely_cost};
+use tokari_core::{CoreError, PackForm, Right, Session, unlikely_cost};
 use tokari_data::products::ProductRow;
 use tokari_data::stock::MoveKind;
 use tokari_domain::{
-    Money, SellableUnit, UnitCost, format_rupiah, format_stock, normalize_barcode,
+    Money, Qty, SellableUnit, UnitCost, format_qty, format_rupiah, format_stock, normalize_barcode,
 };
 
 use super::approval::Asked;
+use super::pricing::typed_qty;
 use super::{App, Dialog, Intent, ProductView, product_view};
 
 /// The rest of the product form, as typed.
@@ -74,7 +75,10 @@ pub(super) struct SearchHit {
 impl SearchHit {
     pub fn view(&self) -> ProductView {
         let mut view = product_view(&self.row);
-        view.price = format_rupiah(self.unit.price);
+        view.price = match self.unit.open_price {
+            true => "diketik".into(),
+            false => format_rupiah(self.unit.price),
+        };
         if self.size > 1 {
             view.name = format!("{} ({} isi {})", view.name, self.unit.unit_name, self.size);
         }
@@ -95,7 +99,7 @@ pub(super) fn stock_text(row: &ProductRow) -> String {
         return String::new();
     }
     let pack = row.pack.as_ref().map(|p| (p.name.as_str(), p.size));
-    format_stock(row.stock, pack)
+    format_stock(row.stock, &row.unit_name, pack)
 }
 
 impl App {
@@ -104,18 +108,17 @@ impl App {
         let code = normalize_barcode(query);
         let mut hits = Vec::new();
         for row in self.core.search(query)? {
-            let pack = row.pack.as_ref().map(|p| (p.size, p.barcode.clone()));
-            hits.push(SearchHit {
-                unit: sellable(row.clone()),
-                row: row.clone(),
-                size: 1,
-            });
-            if let (Some((size, barcode)), Some(unit)) = (pack, sellable_pack(row.clone())) {
-                let hit = SearchHit { unit, row, size };
-                if code.is_some() && barcode == code {
-                    hits.insert(0, hit);
-                } else {
-                    hits.push(hit);
+            let units = self.core.units(&row.product_id)?;
+            let sold = self.core.units_like(&row.unit_id)?;
+            for (unit, sold) in units.into_iter().zip(sold) {
+                let hit = SearchHit {
+                    unit: sold,
+                    row: row.clone(),
+                    size: unit.size,
+                };
+                match &code {
+                    Some(code) if unit.barcodes.contains(code) => hits.insert(0, hit),
+                    _ => hits.push(hit),
                 }
             }
         }
@@ -190,8 +193,11 @@ impl App {
                             MoveKind::Return => "Retur",
                         }
                         .into(),
-                        qty: format!("{:+}", m.qty.0 / 1000),
-                        balance: (m.balance.0 / 1000).to_string(),
+                        qty: match m.qty.0 > 0 {
+                            true => format!("+{}", format_qty(m.qty)),
+                            false => format_qty(m.qty),
+                        },
+                        balance: format_qty(m.balance),
                         user: m.user.clone(),
                     })
                     .collect();
@@ -216,9 +222,10 @@ impl App {
             return Ok(None);
         }
         Ok(Some(format!(
-            "Harga beli {} berarti modal {} per pcs, padahal dijual {}. Periksa harga dan satuannya.",
+            "Harga beli {} berarti modal {} per {}, padahal dijual {}. Periksa harga dan satuannya.",
             format_rupiah(price),
             format_rupiah(cost),
+            row.unit_name,
             format_rupiah(row.price)
         )))
     }
@@ -256,8 +263,8 @@ impl App {
             (Dialog::StockIn { in_pack }, Intent::StockIn { count, price }) => {
                 self.doubted = None;
                 const COUNT: &str = "Isi jumlah yang masuk, 1 sampai 99999.";
-                let count = Self::typed_count(&count, COUNT)?
-                    .filter(|n| *n > 0)
+                let count = typed_qty(&count)
+                    .filter(|n| n.0 > 0)
                     .ok_or(CoreError::InvalidInput(COUNT))?;
                 let price = match price.trim() {
                     "" => None,
@@ -278,11 +285,14 @@ impl App {
             (Dialog::StockCount, Intent::StockCount { packs, pieces }) => {
                 const COUNT: &str = "Isi jumlah yang ada di rak, 0 bila habis.";
                 let packs = Self::typed_count(&packs, COUNT)?;
-                let pieces = Self::typed_count(&pieces, COUNT)?;
+                let pieces = match pieces.trim() {
+                    "" => None,
+                    text => Some(typed_qty(text).ok_or(CoreError::InvalidInput(COUNT))?),
+                };
                 if packs.is_none() && pieces.is_none() {
                     return Err(CoreError::InvalidInput(COUNT));
                 }
-                let (packs, pieces) = (packs.unwrap_or(0), pieces.unwrap_or(0));
+                let (packs, pieces) = (packs.unwrap_or(0), pieces.unwrap_or(Qty(0)));
                 if !self.core.may(s, Right::Count) {
                     return self.ask(s, Right::Count, Asked::Count { packs, pieces });
                 }
@@ -297,7 +307,11 @@ impl App {
     pub(super) fn stock_changed(&mut self, row: ProductRow) -> Result<(), CoreError> {
         let average = row.average.filter(|_| self.rights().cost);
         let average = average.map_or(String::new(), |c| {
-            format!(", modal {} per pcs", format_rupiah(c.rupiah()))
+            format!(
+                ", modal {} per {}",
+                format_rupiah(c.rupiah()),
+                row.unit_name
+            )
         });
         self.notice = format!("Stok {} sekarang {}{average}.", row.name, stock_text(&row));
         self.editing = Some(row);

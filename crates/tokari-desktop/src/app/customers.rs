@@ -2,6 +2,7 @@
 
 use tokari_core::{Account, CoreError, Session};
 use tokari_data::customers::{Customer, CustomerInput, DebtKind};
+use tokari_data::prices::Level;
 use tokari_domain::{Method, Money, format_rupiah};
 
 use super::payment::{CustomerRow, customer_row};
@@ -35,6 +36,8 @@ pub struct CustomersView {
     pub name: String,
     pub phone: String,
     pub limit: String,
+    /// Everyone, member, or wholesale.
+    pub level: usize,
     pub debt: String,
     pub owes: bool,
     /// Due date and age of the debt.
@@ -119,6 +122,14 @@ impl App {
                 self.book.query.clear();
                 self.load_customers(Some(&saved.id))?;
                 self.notice = "Pelanggan disimpan.".into();
+            }
+            (Dialog::None, Intent::CustomerLevel(index)) => {
+                if let (Some((id, _)), Some(level)) = (open, Level::ALL.get(index)) {
+                    self.core.set_customer_level(s, &id, *level)?;
+                    self.load_customers(Some(&id))?;
+                    self.core.price_cart(&mut self.cart)?;
+                    self.notice = format!("Harga {} untuk pelanggan ini.", level.label());
+                }
             }
             (Dialog::None, Intent::OpenDebtPay) => match open {
                 Some((_, debt)) if debt.0 > 0 => {
@@ -220,6 +231,10 @@ impl App {
             name: a.customer.name.clone(),
             phone: a.customer.phone.clone(),
             limit: a.customer.limit.map(format_rupiah).unwrap_or_default(),
+            level: Level::ALL
+                .iter()
+                .position(|l| *l == a.customer.level)
+                .unwrap_or(0),
             debt: format_rupiah(a.customer.debt),
             owes: a.customer.debt.0 > 0,
             summary: summary.join(" "),

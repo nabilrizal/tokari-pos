@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use tokari_core::{CoreError, Correction, Right, Session};
 use tokari_data::returns::Returnable;
-use tokari_domain::{Method, Money, Qty, format_rupiah};
+use tokari_domain::{Method, Money, Qty, format_qty, format_rupiah};
 
 use super::stock::unit_label;
 use super::{App, Dialog, Effect, Intent};
@@ -13,7 +13,7 @@ pub(super) struct Correcting {
     sale_id: String,
     void: bool,
     /// Lines that can still come back, and how many do.
-    lines: Vec<(Returnable, u32)>,
+    lines: Vec<(Returnable, Qty)>,
     selected: usize,
     restocked: bool,
     /// Ways money can go back, the chosen one first.
@@ -29,8 +29,8 @@ impl Correcting {
             lines: self
                 .lines
                 .iter()
-                .filter(|(_, n)| *n > 0)
-                .map(|(line, n)| (line.item_id.clone(), Qty::units(*n)))
+                .filter(|(_, n)| n.0 > 0)
+                .map(|(line, n)| (line.item_id.clone(), *n))
                 .collect(),
             restocked: self.restocked,
         }
@@ -59,10 +59,6 @@ pub struct CorrectionView {
     pub refund_note: String,
     pub method: String,
     pub methods: usize,
-}
-
-fn left(line: &Returnable) -> u32 {
-    u32::try_from(line.left().0 / 1000).unwrap_or(0)
 }
 
 impl App {
@@ -107,12 +103,12 @@ impl App {
             }));
         }
         self.find_approvers(s, Right::Correct)?;
-        let lines: Vec<(Returnable, u32)> = self
+        let lines: Vec<(Returnable, Qty)> = self
             .core
             .returnable(sale_id)?
             .into_iter()
-            .filter(|l| left(l) > 0)
-            .map(|l| (l, 0))
+            .filter(|l| l.left().0 > 0)
+            .map(|l| (l, Qty(0)))
             .collect();
         self.correcting = Some(Correcting {
             sale_id: sale_id.into(),
@@ -128,6 +124,17 @@ impl App {
             Dialog::ReturnItems
         };
         Ok(())
+    }
+
+    /// The sale and what is chosen to go back of it.
+    pub(super) fn correction(&self) -> Option<(String, Correction)> {
+        let c = self.correcting.as_ref()?;
+        Some((c.sale_id.clone(), c.what()))
+    }
+
+    pub(super) fn end_correction(&mut self) {
+        self.correcting = None;
+        self.report = None;
     }
 
     /// The dialogs that lead to a correction.
@@ -160,22 +167,29 @@ impl App {
             Intent::ReturnQty { line, step } if choosing => {
                 c.selected = line.unwrap_or(c.selected).min(last);
                 if let Some((line, n)) = c.lines.get_mut(c.selected) {
-                    *n = n.saturating_add_signed(step).min(left(line));
+                    let more = i64::from(step) * 1000;
+                    *n = Qty((n.0 + more).clamp(0, line.left().0));
                 }
             }
             Intent::ReturnAll if choosing => {
                 if let Some((line, n)) = current {
-                    *n = if *n == left(line) { 0 } else { left(line) };
+                    *n = match *n == line.left() {
+                        true => Qty(0),
+                        false => line.left(),
+                    };
                 }
             }
             Intent::ToggleRestock if choosing => c.restocked = !c.restocked,
             Intent::ReturnNext if choosing => {
-                if c.lines.iter().all(|(_, n)| *n == 0) {
+                if c.lines.iter().all(|(_, n)| n.0 == 0) {
                     return Err(CoreError::InvalidInput(
                         "Pilih dulu barang yang diretur dengan tombol panah kanan.",
                     ));
                 }
                 self.dialog = Dialog::Approve;
+            }
+            Intent::Exchange { reason, pin } if !choosing && !c.void => {
+                self.start_exchange(s, (&by, &pin), &reason)?;
             }
             Intent::NextRefundMethod if !choosing => c.methods.rotate_left(1),
             Intent::Approve { reason, pin } if !choosing => {
@@ -243,8 +257,8 @@ impl App {
                 .map(|(line, n)| ReturnRow {
                     name: unit_label(&line.name, &line.unit_name),
                     price: format_rupiah(line.unit_price),
-                    left: left(line).to_string(),
-                    qty: n.to_string(),
+                    left: format_qty(line.left()),
+                    qty: format_qty(*n),
                 })
                 .collect(),
             selected: c.selected,

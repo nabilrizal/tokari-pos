@@ -14,6 +14,7 @@ fn setup_input(printer: PrinterConfig) -> SetupInput {
             require_shift: false,
             credit_days: 30,
             auto_drawer: false,
+            ..Default::default()
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),
@@ -264,9 +265,9 @@ fn undo_and_lowering_quantity_are_audited() {
     let mut app = app();
     scan(&mut app, INDOMIE);
     app.handle(Intent::OpenQty);
-    app.handle(Intent::SetQty(5));
+    app.handle(Intent::SetQty(Qty::units(5)));
     app.handle(Intent::OpenQty);
-    app.handle(Intent::SetQty(2));
+    app.handle(Intent::SetQty(Qty::units(2)));
     assert_eq!(app.view().rows[0].qty, "2");
     scan(&mut app, INDOMIE);
     app.handle(Intent::Undo);
@@ -279,7 +280,7 @@ fn zero_quantity_is_refused_with_a_message() {
     let mut app = app();
     scan(&mut app, INDOMIE);
     app.handle(Intent::OpenQty);
-    app.handle(Intent::SetQty(0));
+    app.handle(Intent::SetQty(Qty::units(0)));
     assert_eq!(app.view().dialog, Dialog::Qty);
     assert!(app.view().error.contains("9999"));
 }

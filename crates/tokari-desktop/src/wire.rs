@@ -4,7 +4,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 
 use slint::ComponentHandle;
-use tokari_core::{SetupInput, StoreProfile};
+use tokari_core::{ROUND_TO, SetupInput, StoreProfile};
+use tokari_domain::parse_decimal;
 use tokari_domain::{Money, format_rupiah, parse_amount};
 
 use crate::app::{Intent, drawer_count};
@@ -71,6 +72,16 @@ fn store_of(ui: &MainWindow) -> StoreProfile {
         // 0 is refused when the settings are saved.
         credit_days: ui.get_credit_days().trim().parse().unwrap_or(0),
         auto_drawer: ui.get_auto_drawer(),
+        // A limit that makes no sense is refused as well.
+        cashier_discount: parse_decimal(&ui.get_cashier_discount(), 2)
+            .and_then(|n| u32::try_from(n).ok())
+            .unwrap_or(u32::MAX),
+        round_to: usize::try_from(ui.get_rounding())
+            .ok()
+            .and_then(|i| ROUND_TO.get(i).copied())
+            .unwrap_or(0),
+        pkp: ui.get_pkp(),
+        tax_inclusive: ui.get_tax_inclusive(),
     }
 }
 

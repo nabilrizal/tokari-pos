@@ -28,6 +28,7 @@ fn closing_waits_for_the_receipt_and_records_the_result() {
             require_shift: false,
             credit_days: 30,
             auto_drawer: false,
+            ..Default::default()
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),
@@ -125,6 +126,7 @@ fn shop(clock: HandClock, dir: &std::path::Path) -> App {
             require_shift: false,
             credit_days: 30,
             auto_drawer: false,
+            ..Default::default()
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),

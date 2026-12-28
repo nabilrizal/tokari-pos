@@ -5,6 +5,8 @@ import { Modal, Cell, Label, ErrorText } from "widgets.slint";
 
 export component PayDialog inherits Modal {
     in property <string> total;
+    /// Rounding, or goods brought back in exchange.
+    in property <string> note;
     in property <string> error;
     in property <string> change;
     in property <string> rest;
@@ -20,6 +22,7 @@ export component PayDialog inherits Modal {
     changed error => { if (self.error != "") { cash.select-all(); } }
 
     Text { text: @tr("Total Rp {}", root.total); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
+    if root.note != "": Text { text: root.note; font-size: Theme.body; color: Theme.ink; wrap: word-wrap; }
     if root.parts.length > 0: VerticalLayout {
         for item in root.parts: HorizontalLayout {
             height: 30px;
@@ -113,7 +116,7 @@ export component QtyDialog inherits Modal {
 
     Text { text: root.item; font-size: Theme.body; color: Theme.ink; overflow: elide; }
     qty := LineEdit {
-        placeholder-text: @tr("Jumlah, 1 sampai 9999");
+        placeholder-text: @tr("Jumlah, contoh 3 atau 0,75");
         font-size: Theme.large;
         accessible-label: @tr("Jumlah barang");
         accepted(text) => { root.apply(text); }

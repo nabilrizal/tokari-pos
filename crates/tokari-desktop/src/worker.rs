@@ -9,19 +9,19 @@ use std::time::{Duration, Instant};
 
 use crate::app::{
     App, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect, ImportView, Intent,
-    PayView, ProductView, ReportView, Screen, UsersView, ViewState,
+    PayView, ProductView, ReportView, Screen, TermsView, UsersView, ViewState,
 };
 use crate::platform;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokari_core::PrintJob;
 use tokari_data::shifts::CashKind;
-use tokari_domain::{Method, format_rupiah};
+use tokari_domain::{Method, format_decimal, format_rupiah};
 use tokari_print::Line;
 
 use crate::ui::{
     BalanceItem, BestItem, CashMoveItem, CustomerItem, DebtItem, FailureItem, HeldItem, LineRow,
     MainWindow, MoveItem, NoteItem, PartItem, ProductItem, ReceiptLine, ReturnItem, Rights,
-    ShiftItem, UserItem,
+    ShiftItem, TermItem, UserItem,
 };
 
 pub enum Msg {
@@ -246,6 +246,13 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
         ui.set_require_shift(store.require_shift);
         ui.set_auto_drawer(store.auto_drawer);
         ui.set_credit_days(store.credit_days.to_string().into());
+        ui.set_cashier_discount(format_decimal(store.cashier_discount.into(), 2).into());
+        let rounding = tokari_core::ROUND_TO
+            .iter()
+            .position(|n| *n == store.round_to);
+        ui.set_rounding(rounding.unwrap_or(0) as i32);
+        ui.set_pkp(store.pkp);
+        ui.set_tax_inclusive(store.tax_inclusive);
     }
     let paper_index = |p: &Paper| i32::from(*p == Paper::Mm80);
     match &view.printer {
@@ -329,6 +336,7 @@ fn customers(rows: &[CustomerRow]) -> ModelRc<CustomerItem> {
 
 fn fill_pay(ui: &MainWindow, view: &PayView) {
     ui.set_pay_rest(view.rest.as_str().into());
+    ui.set_pay_note(view.note.as_str().into());
     ui.set_pay_parts(model(view.parts.iter().map(|(label, amount)| PartItem {
         label: label.as_str().into(),
         amount: amount.as_str().into(),
@@ -350,6 +358,7 @@ fn fill_customers(ui: &MainWindow, view: &CustomersView, loads: u32) {
         balance: m.balance.as_str().into(),
     })));
     ui.set_debt_method(view.method as i32);
+    ui.set_customer_level(view.level as i32);
     if loads as i32 != ui.get_customer_loads() {
         ui.set_customer_name(view.name.as_str().into());
         ui.set_customer_phone(view.phone.as_str().into());
@@ -391,6 +400,25 @@ fn fill_import(ui: &MainWindow, import: &ImportView) {
     ui.set_import_failures(rows(&import.failures));
     ui.set_import_changes(rows(&import.changes));
     ui.set_import_update(import.update_existing);
+}
+
+fn fill_terms(ui: &MainWindow, view: &TermsView, loads: u32) {
+    ui.set_terms(model(view.rows.iter().map(|t| TermItem {
+        name: t.name.as_str().into(),
+        detail: t.detail.as_str().into(),
+        price: t.price.as_str().into(),
+    })));
+    ui.set_term_selected(view.selected as i32);
+    ui.set_term_name(view.name.as_str().into());
+    ui.set_term_size(view.size.as_str().into());
+    ui.set_term_price(view.price.as_str().into());
+    ui.set_term_barcodes(view.barcodes.as_str().into());
+    ui.set_term_base(view.is_base);
+    ui.set_term_new(view.is_new);
+    ui.set_term_units(strings(view.units.iter().cloned()));
+    ui.set_term_traits(model(view.traits.iter().copied()));
+    // Last: the form takes the values above when it changes.
+    ui.set_term_loads(loads as i32);
 }
 
 /// What depends on who is signed in, and what others may do for them.
@@ -478,6 +506,22 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             ui.set_qty_item(name.map(|r| r.name.as_str()).unwrap_or_default().into());
             "qty"
         }
+        Dialog::Discount { note } => {
+            let name = view.selected.and_then(|i| view.rows.get(i));
+            ui.set_qty_item(name.map(|r| r.name.as_str()).unwrap_or_default().into());
+            ui.set_line_discount(view.discounts.0.as_str().into());
+            ui.set_note_discount(view.discounts.1.as_str().into());
+            ui.set_discount_note(*note);
+            "discount"
+        }
+        Dialog::OpenPrice => {
+            ui.set_unpriced(view.unpriced.as_str().into());
+            "open-price"
+        }
+        Dialog::Buyer => "buyer",
+        Dialog::NewBuyer => "new-customer",
+        Dialog::Units => "units",
+        Dialog::Offers => "offers",
         Dialog::Pay => "pay",
         Dialog::PayReference {
             method,
@@ -592,11 +636,15 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         qty: r.qty.as_str().into(),
         price: r.price.as_str().into(),
         subtotal: r.subtotal.as_str().into(),
+        info: r.info.as_str().into(),
         warning: r.warning.as_str().into(),
     })));
     ui.set_line_count(view.line_count.as_str().into());
     ui.set_qty_count(view.qty_count.as_str().into());
     ui.set_total(view.total.as_str().into());
+    ui.set_summary(view.summary.as_str().into());
+    ui.set_buyer(view.buyer.as_str().into());
+    ui.set_tax_rates(view.tax_rates.as_str().into());
     ui.set_selected(view.selected.map_or(-1, |i| i as i32));
     ui.set_notice(view.notice.as_str().into());
     ui.set_print_warning(view.print_warning.as_str().into());
@@ -630,6 +678,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     if let Some(product) = &view.editing {
         ui.set_stock_name(product.name.as_str().into());
         ui.set_stock_now(product.stock.as_str().into());
+        ui.set_stock_unit(product.unit.as_str().into());
         ui.set_stock_average(product.average.as_str().into());
         ui.set_stock_pack(product.extras.pack_name.as_str().into());
         ui.set_stock_pack_size(product.extras.pack_size.as_str().into());
@@ -644,6 +693,9 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         balance: m.balance.as_str().into(),
         user: m.user.as_str().into(),
     })));
+    if let Some(terms) = &view.terms {
+        fill_terms(ui, terms, view.term_loads);
+    }
     if let Some(report) = &view.report {
         fill_report(ui, report);
     }

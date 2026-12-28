@@ -32,6 +32,8 @@ export component ProductsScreen inherits Rectangle {
     in-out property <bool> form-quick;
     in property <Rights> rights;
     in property <string> stock-now;
+    /// The smallest unit of the product on the form.
+    in property <string> unit;
     in property <string> stock-average;
     in property <int> low-count;
     in property <bool> only-low;
@@ -83,8 +85,11 @@ export component ProductsScreen inherits Rectangle {
     changed edits => {
         self.id = self.edit-id;
         self.confirm-archive = false;
-        name.focus();
-        name.select-all();
+        // The units dialog also reloads the form behind it.
+        if (self.dialog == "") {
+            name.focus();
+            name.select-all();
+        }
     }
     // The form starts empty each time the screen opens.
     init => {
@@ -184,7 +189,7 @@ export component ProductsScreen inherits Rectangle {
                         spacing: 10px;
                         VerticalLayout {
                             spacing: 5px;
-                            Label { text: @tr("Harga jual per pcs"); }
+                            Label { text: @tr("Harga jual per {}", root.unit); }
                             price := Field { text <=> root.form-price; accessible-label: @tr("Harga jual"); accepted => { barcode.focus(); barcode.select-all(); } }
                         }
                         VerticalLayout {
@@ -202,7 +207,7 @@ export component ProductsScreen inherits Rectangle {
                         }
                         VerticalLayout {
                             spacing: 5px;
-                            Label { text: @tr("Isi, dalam pcs"); }
+                            Label { text: @tr("Isi, dalam {}", root.unit); }
                             Field { text <=> root.form-pack-size; accessible-label: @tr("Isi satuan besar"); accepted => { root.save(); } }
                         }
                     }
@@ -223,7 +228,7 @@ export component ProductsScreen inherits Rectangle {
                         spacing: 10px;
                         VerticalLayout {
                             spacing: 5px;
-                            Label { text: @tr("Stok minimum, dalam pcs"); }
+                            Label { text: @tr("Stok minimum, dalam {}", root.unit); }
                             Field { text <=> root.form-min-stock; accessible-label: @tr("Stok minimum"); accepted => { root.save(); } }
                         }
                         VerticalLayout {
@@ -259,7 +264,12 @@ export component ProductsScreen inherits Rectangle {
                             }
                         }
                     }
-                    if root.rights.price: Btn { text: @tr("Ctrl+N Produk baru"); height: 38px; clicked => { root.new-product(); } }
+                    if root.rights.price: HorizontalLayout {
+                        spacing: 8px;
+                        if root.id != "": Btn { compact: true; text: @tr("Ctrl+U Satuan"); height: 38px; clicked => { root.act("open-units", [root.id]); } }
+                        if root.id != "": Btn { compact: true; text: @tr("Ctrl+G Harga khusus"); height: 38px; clicked => { root.act("open-offers", [root.id]); } }
+                        Btn { compact: true; text: @tr("Ctrl+N Baru"); height: 38px; clicked => { root.new-product(); } }
+                    }
                 }
             }
         }

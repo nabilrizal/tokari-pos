@@ -139,6 +139,10 @@ export component ApproveDialog inherits Modal {
     in property <string> error;
     callback next-method();
     callback approve(string, string);
+    /// Raised to swap the goods for others instead of returning money.
+    in property <int> exchange-request;
+    callback exchange(string, string);
+    changed exchange-request => { self.exchange(reason.text, pin.text); }
     callback cancel();
 
     card-width: 640px;
@@ -203,6 +207,7 @@ export component ApproveDialog inherits Modal {
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("Esc Kembali"); clicked => { root.cancel(); } }
+        if !root.voiding && !root.blind: Btn { text: @tr("Ctrl+X Tukar barang lain"); clicked => { root.exchange(reason.text, pin.text); } }
         Rectangle { horizontal-stretch: 1; }
         Btn {
             text: root.voiding ? @tr("Enter Batalkan nota") : @tr("Enter Simpan retur");

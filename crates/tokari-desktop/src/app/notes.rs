@@ -2,7 +2,7 @@
 
 use tokari_core::{CoreError, Session};
 use tokari_data::drafts::Held;
-use tokari_domain::{Cart, format_rupiah};
+use tokari_domain::{Cart, Qty, format_rupiah, parse_decimal};
 
 use super::{App, Dialog, Effect, Intent};
 
@@ -20,15 +20,16 @@ pub struct HeldView {
 }
 
 /// Splits `12*8991234` into how many and of what.
-pub(super) fn split_times(text: &str) -> (Option<u32>, &str) {
+pub(super) fn split_times(text: &str) -> (Option<Qty>, &str) {
     let Some((n, rest)) = text.split_once('*') else {
         return (None, text);
     };
     let n = n.trim();
-    if n.is_empty() || n.len() > 4 || !n.bytes().all(|b| b.is_ascii_digit()) {
-        return (None, text);
+    let whole = n.split([',', '.']).next().unwrap_or("");
+    match parse_decimal(n, 3) {
+        Some(times) if whole.len() <= 4 => (Some(Qty(times)), rest.trim()),
+        _ => (None, text),
     }
-    (n.parse().ok(), rest.trim())
 }
 
 impl App {
@@ -36,6 +37,7 @@ impl App {
     pub(super) fn empty_note(&mut self) {
         self.cart.clear();
         self.kept.clear();
+        self.exchange = None;
         self.selected = 0;
         self.times = None;
     }
@@ -45,9 +47,9 @@ impl App {
         let Some(s) = &self.session else {
             return Ok(());
         };
-        if self.kept != self.cart.lines() {
+        if self.kept != self.cart {
             self.core.keep_note(s, &self.cart)?;
-            self.kept = self.cart.lines().to_vec();
+            self.kept = self.cart.clone();
         }
         Ok(())
     }
@@ -55,8 +57,8 @@ impl App {
     /// Brings back the note that was open when the program stopped.
     pub(super) fn reopen_note(&mut self) -> Result<(), CoreError> {
         self.cart = self.core.open_note()?;
-        self.kept = self.cart.lines().to_vec();
-        self.recovered = !self.kept.is_empty();
+        self.kept = self.cart.clone();
+        self.recovered = !self.kept.lines().is_empty();
         self.core.refresh_cart(&mut self.cart)?;
         Ok(())
     }
@@ -111,9 +113,9 @@ impl App {
             (Dialog::Held, Intent::Recall) => {
                 if let Some(note) = chosen(self) {
                     let (cart, changed): (Cart, bool) = self.core.recall_note(s, &note.id)?;
-                    self.kept = cart.lines().to_vec();
+                    self.kept = cart.clone();
                     self.cart = cart;
-                    self.selected = self.kept.len().saturating_sub(1);
+                    self.selected = self.kept.lines().len().saturating_sub(1);
                     self.dialog = Dialog::None;
                     if changed {
                         self.notice =
@@ -152,7 +154,7 @@ impl App {
             name: self.name_of(note),
             what: format!(
                 "{} baris, {} oleh {}",
-                note.lines.len(),
+                note.cart.lines().len(),
                 self.core.local_time(note.at),
                 note.user
             ),
@@ -164,13 +166,17 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use super::split_times;
+    use super::{Qty, split_times};
 
     #[test]
     fn a_count_before_a_star_is_split_off() {
-        assert_eq!(split_times("12*8991234"), (Some(12), "8991234"));
-        assert_eq!(split_times(" 3 * teh botol"), (Some(3), "teh botol"));
-        assert_eq!(split_times("12*"), (Some(12), ""));
+        assert_eq!(split_times("12*8991234"), (Some(Qty::units(12)), "8991234"));
+        assert_eq!(
+            split_times(" 3 * teh botol"),
+            (Some(Qty::units(3)), "teh botol")
+        );
+        assert_eq!(split_times("12*"), (Some(Qty::units(12)), ""));
+        assert_eq!(split_times("1,25*beras"), (Some(Qty(1_250)), "beras"));
         assert_eq!(split_times("8991234"), (None, "8991234"));
         assert_eq!(split_times("ab*cd"), (None, "ab*cd"));
         assert_eq!(split_times("*5"), (None, "*5"));

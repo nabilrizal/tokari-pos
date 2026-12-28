@@ -2,10 +2,10 @@
 
 use tokari_core::PrinterConfig;
 use tokari_data::shifts::CashKind;
-use tokari_domain::Method;
+use tokari_domain::{Method, Qty};
 use tokari_print::Paper;
 
-use crate::app::{Intent, ProductExtras};
+use crate::app::{Intent, ProductExtras, typed_qty};
 
 pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
     let arg = |i: usize| args.get(i).cloned();
@@ -30,8 +30,45 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         "move" => Intent::MoveSelection(arg(0)?.parse().ok()?),
         "open-qty" => Intent::OpenQty,
         // Anything that is not a number is refused as quantity 0.
-        "qty-set" => Intent::SetQty(arg(0)?.trim().parse().unwrap_or(0)),
+        "qty-set" => Intent::SetQty(typed_qty(&arg(0)?).unwrap_or(Qty(0))),
         "remove" => Intent::RemoveSelected,
+        "next-unit" => Intent::NextUnit,
+        "open-discount" => Intent::OpenDiscount,
+        "toggle-discount" => Intent::ToggleDiscount,
+        "set-discount" => Intent::SetDiscount(arg(0)?),
+        "set-price" => Intent::SetPrice(arg(0)?),
+        "open-buyer" => Intent::OpenBuyer,
+        "remove-buyer" => Intent::RemoveBuyer,
+        "exchange" => Intent::Exchange {
+            reason: arg(0)?,
+            pin: arg(1)?,
+        },
+        "customer-level" => Intent::CustomerLevel(index(0)?),
+        "open-units" => Intent::OpenUnits(arg(0)?),
+        "open-offers" => Intent::OpenOffers(arg(0)?),
+        "move-term" => Intent::MoveTerm(arg(0)?.parse().ok()?),
+        "pick-term" => Intent::PickTerm(index(0)?),
+        "new-term" => Intent::NewTerm,
+        "remove-term" => Intent::RemoveTerm,
+        "save-unit" => Intent::SaveUnit {
+            name: arg(0)?,
+            size: arg(1)?,
+            price: arg(2)?,
+            barcodes: arg(3)?,
+        },
+        "toggle-trait" => Intent::ToggleTrait(index(0)?),
+        "save-offer" => Intent::SaveOffer {
+            unit: index(0)?,
+            min_qty: arg(1)?,
+            who: index(2)?,
+            customer: arg(3)?,
+            price: arg(4)?,
+        },
+        "add-tax-rate" => Intent::AddTaxRate {
+            from: arg(0)?,
+            rate: arg(1)?,
+            base: arg(2)?,
+        },
         "undo" => Intent::Undo,
         "escape" => Intent::Escape,
         "confirm-clear" => Intent::ConfirmClear,
@@ -237,7 +274,7 @@ mod tests {
         ));
         assert!(matches!(
             parse("qty-set", &args(&["x"])),
-            Some(Intent::SetQty(0))
+            Some(Intent::SetQty(Qty(0)))
         ));
         assert!(matches!(
             parse("save-product", &args(&["", "Teh", "3000", ""])),
