@@ -20,6 +20,10 @@ perlu server, browser, atau runtime tambahan.
 |---|---|
 | ![Layar bayar](docs/screenshots/bayar.png) | ![Kembalian dan pratinjau struk](docs/screenshots/selesai.png) |
 
+| Laporan harian | Impor barang |
+|---|---|
+| ![Laporan harian](docs/screenshots/laporan.png) | ![Pratinjau impor](docs/screenshots/impor.png) |
+
 ![Kelola produk](docs/screenshots/produk.png)
 
 ## Unduh dan pasang
