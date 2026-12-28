@@ -327,3 +327,13 @@ fn replacing_a_damaged_file_keeps_what_is_still_in_the_wal() {
     drop(other);
     assert_eq!(count(&Db::open(&live).unwrap()), 2);
 }
+
+#[test]
+fn a_backup_made_by_0_2_0_still_tells_when() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = shop(&dir.path().join("a.db"), 1);
+    let at = "2026-12-27T10:00:00.000Z";
+    db.write(|c| settings::set(c, "backup_last", at)).unwrap();
+    let path = backup::create(&db, dir.path(), "tokari-backup-old").unwrap();
+    assert_eq!(backup::inspect(&path).unwrap().made_at.as_deref(), Some(at));
+}

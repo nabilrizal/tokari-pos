@@ -619,7 +619,8 @@ fn a_failed_copy_still_warns_after_a_restart() {
     again.handle(Intent::OpenSettings);
     // The marker went with the old folder, so it is no longer the chosen one.
     again.handle(Intent::BackupNow);
-    assert!(again.view().backup_warning.contains("bukan"));
+    let warning = again.view().backup_warning;
+    assert!(warning.contains("bukan") && !warning.contains("Pasang"), "{warning}");
     again.handle(Intent::SetBackupFolder(Some(stick.display().to_string())));
     assert!(again.view().backup_warning.is_empty());
 }
