@@ -77,22 +77,22 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 ## M3 - Mesin harga, stok, dan uang
 
 - [ ] Tipe data uang dan qty untuk semua hitungan
-- [ ] Multi-satuan, multi-barcode, dan tampilan dus + pcs
-- [ ] Harga eceran, grosir, member, dan bertingkat
-- [ ] Diskon item dan nota, pembagian proporsional, pembulatan
+- [x] Multi-satuan, multi-barcode, dan tampilan dus + pcs (0.8.0)
+- [x] Harga eceran, grosir, member, dan bertingkat (0.8.0)
+- [x] Diskon item dan nota, pembagian proporsional, pembulatan (0.8.0)
 - [ ] Buku mutasi stok dan modal rata-rata bergerak
-- [ ] Kerangka tarif pajak berdasarkan tanggal berlaku
+- [x] Kerangka tarif pajak berdasarkan tanggal berlaku (0.8.0)
 
 **Syarat lanjut:** jumlah mutasi selalu sama dengan saldo pada uji data acak, dan contoh hitungan dari toko cocok
 
 ## M4 - Kasir lengkap
 
-- [ ] Cari toleran salah ketik, alias, tombol cepat (KSR-02, KSR-10)
-- [ ] Tahan dan panggil nota, undo, pemulihan nota (KSR-06, 11, 13)
-- [ ] Barang timbang dan harga terbuka (KSR-09)
+- [x] Cari toleran salah ketik, alias, tombol cepat (KSR-02, KSR-10)
+- [x] Tahan dan panggil nota, undo, pemulihan nota (KSR-06, 11, 13)
+- [x] Barang timbang dan harga terbuka (KSR-09) (0.8.0, barcode timbangan belum)
 - [x] Bayar campuran, QRIS statis, catat EDC (BYR-01, 02, 03, 05) (0.6.0)
 - [x] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05) (0.6.0, kecuali kategori uang keluar)
-- [ ] Retur, tukar, void dengan izin (KSR-16) (selesai di 0.5.0, kecuali tukar)
+- [x] Retur, tukar, void dengan izin (KSR-16) (0.5.0, tukar di 0.8.0)
 - [x] Kasbon, limit, dan cicilan (BYR-07, PLG-01, PLG-02) (0.6.0)
 - [ ] Uji printer fisik 58 mm dan 80 mm, laci, dan koneksi COM
 

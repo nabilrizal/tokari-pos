@@ -1,5 +1,27 @@
 # Catatan perubahan
 
+## 0.8.0 - 2026-12-29
+
+- Diskon per barang atau seluruh nota, persen atau rupiah (F5). Di atas batas
+  kasir, bawaannya 5%, perlu PIN supervisor, admin, atau pemilik
+- Harga khusus per barang: mulai jumlah tertentu, member, grosir, atau satu
+  pelanggan. Kasir selalu mendapat harga termurah yang berlaku, dan alasannya
+  tampil di barisnya
+- Sebanyak apa pun satuan per barang, tiap satuan boleh punya beberapa barcode.
+  Nama satuan dasar bisa diganti, misalnya kg. Ctrl+U di layar jual menukar satuan
+- Barang timbang dengan jumlah desimal, dan barang yang harganya diketik kasir
+- Pembeli di nota (Ctrl+M), untuk harga khusus dan kasbon
+- PPN untuk toko PKP, termasuk atau di luar harga, dengan tarif menurut tanggal
+- Pembulatan uang tunai ke 100, 500, atau 1.000. QRIS, transfer, dan kartu tidak
+  dibulatkan
+- Tukar barang: barang yang kembali menjadi pembayaran nota baru
+- Retur menghitung diskon dan PPN, jadi yang kembali tidak pernah melebihi yang
+  dibayar
+- Laporan harian menampilkan diskon dan PPN. Ekspor mendapat kolom `diskon` dan
+  `ppn`
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.7.0 tidak bisa membuka data 0.8.0
+
 ## 0.7.0 - 2026-12-29
 
 - Banyak pengguna dengan lima peran: pemilik, admin, supervisor, gudang, dan

@@ -33,14 +33,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.7.0-setup.exe`.
+   unduh `tokari-pos-0.8.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.7.0-setup.exe
+   Get-FileHash .\tokari-pos-0.8.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -57,6 +57,10 @@ Butuh Windows 10 atau 11 64-bit.
 - Stok: barang masuk, hitung stok, kartu stok, dan daftar stok menipis
 - Modal rata-rata dan laba kotor harian
 - Jual lewat scan atau pencarian, seluruhnya bisa lewat keyboard
+- Diskon per barang dan per nota, harga grosir, member, jumlah tertentu, dan per pelanggan
+- Banyak satuan dan barcode per barang, barang timbang, dan harga yang diketik kasir
+- PPN menurut tanggal berlakunya, dan pembulatan uang tunai
+- Tukar barang
 - Bayar tunai, QRIS statis, transfer, kartu (mesin EDC), atau campuran
 - Pelanggan dan kasbon: batas, jatuh tempo, cicilan, dan riwayat
 - Batalkan nota dan retur sebagian barang, dengan PIN dan alasan
@@ -72,7 +76,7 @@ Butuh Windows 10 atau 11 64-bit.
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: diskon, supplier, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
+Belum ada: supplier, promo berjadwal, barcode timbangan, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
 
 ## Tombol
 
@@ -81,11 +85,14 @@ Belum ada: diskon, supplier, dan katalog barang. Lihat [rencana sampai 1.0](docs
 | Enter | Tambah barang, bayar, atau nota baru |
 | F2 | Cari barang |
 | F3 | Ubah jumlah |
+| F5 | Diskon barang terpilih (Ctrl+T: seluruh nota) |
 | F9 | Cetak ulang (yang gagal tercetak didahulukan) |
 | F10 | Cari nota untuk dibatalkan atau diretur |
 | F12 | Bayar |
 | F4 sampai F8 | Di layar bayar: tunai sebagian, QRIS, transfer, kartu, kasbon |
 | Ctrl+B | Pelanggan dan kasbon (di layar jual) |
+| Ctrl+M | Pembeli nota ini (di layar jual) |
+| Ctrl+U | Ganti satuan barang terpilih (di layar jual) |
 | Ctrl+Z | Batalkan penambahan terakhir |
 | `12*` lalu scan | Tambah 12 sekaligus |
 | Ctrl+1 sampai Ctrl+0 | Tombol cepat |
@@ -100,6 +107,8 @@ Belum ada: diskon, supplier, dan katalog barang. Lihat [rencana sampai 1.0](docs
 | Ctrl+M | Barang masuk, untuk produk yang sedang dibuka |
 | Ctrl+H | Hitung stok, untuk produk yang sedang dibuka |
 | Ctrl+K | Kartu stok, untuk produk yang sedang dibuka |
+| Ctrl+U | Satuan, barcode, dan cara jual, untuk produk yang sedang dibuka |
+| Ctrl+G | Harga khusus, untuk produk yang sedang dibuka |
 | Ctrl+T | Daftar stok menipis (di layar Produk) |
 | Ctrl+I | Impor barang (di layar Produk) |
 | Ctrl+R | Laporan harian (panah kiri dan kanan: ganti hari, Ctrl+F: cari nota, Ctrl+E: ekspor) |
@@ -180,6 +189,23 @@ Modal dihitung rata-rata tiap kali barang masuk dengan harga beli. Laba kotor
 adalah harga jual dikurangi modal saat barang itu terjual, jadi mengisi harga
 beli belakangan tidak mengubah laporan yang lama.
 
+## Harga, diskon, dan PPN
+
+Di layar Produk, **Ctrl+U** mengatur satuan (misalnya pcs, renteng, dan dus)
+dengan harga dan barcode masing-masing, dan menandai barang timbang atau barang
+yang harganya diketik kasir. **Ctrl+G** mengatur harga khusus: mulai jumlah
+tertentu, untuk member atau grosir, atau untuk satu pelanggan. Tingkat harga
+pelanggan dipilih di layar Pelanggan.
+
+Saat berjualan, **F5** memberi diskon seperti `10%` atau `5000`. Batas diskon
+kasir ada di Pengaturan. Jumlah desimal diketik dengan koma, contoh `0,75*` lalu
+scan.
+
+PPN hanya dihitung bila Anda mencentang **Toko sudah PKP** di Pengaturan. Tokari
+membawa tarif yang berlaku sejak 2022 dan 2025; cocokkan dengan aturan terbaru
+atau tanya konsultan pajak Anda sebelum memakainya. Tokari belum membuat berkas
+untuk Coretax.
+
 ## Batal dan retur
 
 Tekan **F10**, ketik nomor nota atau angka belakangnya, lalu Enter. Dari nota
@@ -193,6 +219,10 @@ yang terbuka:
 Bila nota itu kasbon, utangnya dikurangi dulu. Sisanya dikembalikan tunai, atau
 lewat cara bayar nota itu dengan **Ctrl+G**. Tokari hanya mencatat; uang QRIS,
 transfer, dan kartu Anda kembalikan sendiri.
+
+Untuk menukar barang, pilih yang kembali lewat Ctrl+T, isi alasan dan PIN, lalu
+tekan **Ctrl+X**. Scan penggantinya dan bayar selisihnya. Bila gantinya lebih
+murah, sisanya dikembalikan tunai.
 
 Bila struknya hilang, scan barangnya di layar jual lalu tekan **Ctrl+J**. Barang
 dihitung dengan harga sekarang, jadi cari notanya dulu bila bisa.
@@ -276,7 +306,7 @@ Argon2id untuk PIN, `krilla` untuk PDF, dan Inno Setup untuk installer.
 
 | Crate | Tugas |
 |---|---|
-| `tokari-domain` | Uang, barcode, dan keranjang |
+| `tokari-domain` | Uang, barcode, keranjang, diskon, dan pajak |
 | `tokari-data` | SQLite, migrasi, dan audit |
 | `tokari-print` | Susun struk, ESC/POS, PDF |
 | `tokari-devices` | Printer Windows dan LAN |
@@ -317,6 +347,7 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.5.0](docs/superpowers/specs/2026-12-29-tokari-0.5.0-design.md)
 - [Rancangan 0.6.0](docs/superpowers/specs/2026-12-29-tokari-0.6.0-design.md)
 - [Rancangan 0.7.0](docs/superpowers/specs/2026-12-29-tokari-0.7.0-design.md)
+- [Rancangan 0.8.0](docs/superpowers/specs/2026-12-29-tokari-0.8.0-design.md)
 - [Rencana sampai 1.0](docs/rencana-1.0.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)
