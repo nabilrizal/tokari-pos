@@ -38,6 +38,8 @@ pub enum CoreError {
     WrongRecoveryCode,
     /// A file could not be written.
     File(String),
+    /// Holds a message for the cashier, with details.
+    Refused(String),
 }
 
 impl From<DataError> for CoreError {

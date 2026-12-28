@@ -1,0 +1,156 @@
+import { ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, BestItem, NoteItem } from "theme.slint";
+import { Cell, Heading, Notice, Panel } from "widgets.slint";
+
+component Figure inherits Panel {
+    in property <string> title;
+    in property <string> value;
+    horizontal-stretch: 1;
+    VerticalLayout {
+        padding: 14px;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.muted; font-size: Theme.small; }
+        Text { text: root.value; color: Theme.ink; font-size: Theme.large; font-weight: 700; overflow: elide; }
+    }
+}
+
+export component ReportScreen inherits Rectangle {
+    in property <string> date;
+    in property <bool> today;
+    in property <string> total;
+    in property <string> notes-count;
+    in property <string> items;
+    in property <[BestItem]> best;
+    in property <[NoteItem]> notes;
+    in property <int> selected;
+    in property <string> notice;
+    in property <string> error;
+    callback act(string, [string]);
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: @tr("Laporan"); }
+            Rectangle { width: 12px; }
+            Btn { text: "←"; clicked => { root.act("report-day", ["-1"]); } }
+            Text {
+                text: root.date + (root.today ? @tr(" (hari ini)") : "");
+                color: Theme.ink;
+                font-size: Theme.body;
+                font-weight: 700;
+                min-width: 290px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            if !root.today: Btn { text: "→"; clicked => { root.act("report-day", ["1"]); } }
+            Rectangle { horizontal-stretch: 1; }
+            Btn { text: @tr("Ctrl+E Ekspor CSV"); clicked => { root.act("export-report", []); } }
+            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+        }
+        if root.notice != "" || root.error != "": Notice { text: root.error != "" ? root.error : root.notice; }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 0;
+            Figure { title: @tr("Omzet"); value: "Rp " + root.total; }
+            Figure { title: @tr("Nota"); value: root.notes-count; }
+            Figure { title: @tr("Barang terjual"); value: root.items; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            Panel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 1px;
+                    HorizontalLayout {
+                        height: 36px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+                        Cell { text: @tr("Terlaris"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
+                        Cell { text: @tr("Qty"); font-size: Theme.small; color: Theme.muted; width: 60px; horizontal-alignment: right; }
+                        Cell { text: @tr("Omzet"); font-size: Theme.small; color: Theme.muted; width: 130px; horizontal-alignment: right; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    ListView {
+                        vertical-stretch: 1;
+                        for item in root.best: Rectangle {
+                            height: 40px;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 12px;
+                                Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                                Cell { text: item.qty; width: 60px; horizontal-alignment: right; font-weight: 600; }
+                                Cell { text: item.total; width: 130px; horizontal-alignment: right; }
+                            }
+                        }
+                    }
+                }
+            }
+            Panel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: 1px;
+                    HorizontalLayout {
+                        height: 36px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+                        Cell { text: @tr("Nota, Enter untuk membuka"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
+                        Cell { text: @tr("Jam"); font-size: Theme.small; color: Theme.muted; width: 60px; }
+                        Cell { text: @tr("Kasir"); font-size: Theme.small; color: Theme.muted; width: 110px; }
+                        Cell { text: @tr("Total"); font-size: Theme.small; color: Theme.muted; width: 120px; horizontal-alignment: right; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    if root.notes.length == 0: Text {
+                        text: @tr("Tidak ada penjualan pada tanggal ini.");
+                        color: Theme.muted;
+                        font-size: Theme.body;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        vertical-stretch: 1;
+                    }
+                    if root.notes.length > 0: ListView {
+                        vertical-stretch: 1;
+                        property <int> follow: root.selected;
+                        property <length> extent: self.content-height;
+                        property <length> room: self.visible-height;
+                        function show-selected() {
+                            if (self.follow * 40px + self.content-y < 0px) {
+                                self.content-y = -self.follow * 40px;
+                            } else if ((self.follow + 1) * 40px + self.content-y > self.visible-height) {
+                                self.content-y = self.visible-height - (self.follow + 1) * 40px;
+                            }
+                        }
+                        changed follow => { self.show-selected(); }
+                        changed extent => { self.show-selected(); }
+                        changed room => { self.show-selected(); }
+                        for note[index] in root.notes: Rectangle {
+                            height: 40px;
+                            background: index == root.selected ? Theme.selected : transparent;
+                            TouchArea {
+                                clicked => { root.act("select-sale", ["" + index]); }
+                                double-clicked => { root.act("open-sale", []); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 12px;
+                                Cell { text: note.number; horizontal-stretch: 1; min-width: 0px; }
+                                Cell { text: note.time; width: 60px; }
+                                Cell { text: note.cashier; width: 110px; }
+                                Cell { text: note.total; width: 120px; horizontal-alignment: right; font-weight: 600; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

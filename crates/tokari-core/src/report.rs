@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use tokari_data::reports::{self, BestSeller, DaySummary, SaleHead};
 use tokari_domain::Qty;
 use tokari_sheet::csv_bytes;
@@ -32,6 +32,11 @@ impl Core {
         self.clock.local(self.clock.now()).date()
     }
 
+    /// The time of day of `at` in the shop.
+    pub fn clock_time(&self, at: DateTime<Utc>) -> String {
+        self.clock.local(at).format("%H:%M").to_string()
+    }
+
     pub fn day_report(&self, date: NaiveDate) -> Result<DayReport, CoreError> {
         let conn = self.db.read();
         Ok(DayReport {
@@ -52,10 +57,7 @@ impl Core {
             rows.push(vec![
                 line.number,
                 date.to_string(),
-                self.clock
-                    .local(line.created_at)
-                    .format("%H:%M")
-                    .to_string(),
+                self.clock_time(line.created_at),
                 line.cashier,
                 line.name,
                 plain_qty(line.qty),

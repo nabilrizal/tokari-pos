@@ -7,7 +7,7 @@
 [Setup]
 AppId={{7E1B3C52-9C4F-4E55-9B0B-2E2C6A1D5F10}
 AppName=Tokari POS
-AppVersion=0.2.1
+AppVersion=0.3.0
 AppPublisher=Tokari POS
 DefaultDirName={autopf}\Tokari POS
 DefaultGroupName=Tokari POS
@@ -17,7 +17,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
 OutputDir=output
-OutputBaseFilename=tokari-pos-0.2.1-setup
+OutputBaseFilename=tokari-pos-0.3.0-setup
 SetupIconFile=..\assets\tokari.ico
 UninstallDisplayIcon={app}\tokari.exe
 Compression=lzma2

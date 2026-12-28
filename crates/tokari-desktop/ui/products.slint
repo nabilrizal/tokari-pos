@@ -20,6 +20,7 @@ export component ProductsScreen inherits Rectangle {
     property <string> id;
     property <bool> confirm-archive;
     callback act(string, [string]);
+    callback pick-import();
 
     public function new-product() {
         self.id = "";
@@ -68,6 +69,8 @@ export component ProductsScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             Heading { text: @tr("Produk"); horizontal-stretch: 1; }
+            Btn { text: @tr("Unduh templat Excel"); clicked => { root.act("save-template", []); } }
+            Btn { text: @tr("Ctrl+I Impor"); clicked => { root.pick-import(); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
         if root.notice != "": Notice { text: root.notice; }

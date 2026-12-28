@@ -63,3 +63,6 @@ version = "1"
 [dependencies.rfd]
 version = "0.17"
 default-features = false
+
+[dependencies.tokari-sheet]
+workspace = true

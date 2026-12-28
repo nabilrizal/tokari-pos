@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, LineRow, ProductItem, ReceiptLine } from "theme.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem } from "theme.slint";
 import { SaleScreen } from "sale.slint";
 import { PayDialog, QtyDialog, ConfirmDialog } from "pay.slint";
 import { SearchDialog } from "search.slint";
@@ -10,8 +10,11 @@ import { LoginScreen } from "login.slint";
 import { ProductsScreen } from "products.slint";
 import { SettingsScreen } from "settings.slint";
 import { Btn } from "button.slint";
+import { ReportScreen } from "report.slint";
+import { ReceiptDialog } from "receipt.slint";
+import { ImportDialog } from "import.slint";
 
-export { LineRow, ProductItem, ReceiptLine }
+export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
@@ -72,6 +75,22 @@ export component MainWindow inherits Window {
     in-out property <int> highlight;
     in-out property <int> picked;
     in property <string> print-warning;
+    in property <string> report-date;
+    in property <bool> report-today;
+    in property <string> report-total;
+    in property <string> report-notes;
+    in property <string> report-items;
+    in property <[BestItem]> report-best;
+    in property <[NoteItem]> report-sales;
+    in property <int> report-selected;
+    in property <string> import-file;
+    in property <int> import-added;
+    in property <int> import-updated;
+    in property <int> import-skipped;
+    in property <[FailureItem]> import-failures;
+    in property <bool> import-update;
+    /// Work that takes a moment is under way; ends with the next update.
+    in-out property <bool> busy;
     in property <string> backup-folder;
     in property <string> backup-status;
     in property <string> backup-external-status;
@@ -108,6 +127,7 @@ export component MainWindow inherits Window {
     callback pick-backup-folder();
     callback pick-restore-file();
     callback open-backup-folder();
+    callback pick-import-file();
     pure callback change-for(string, string) -> string;
     pure callback is-printable(string) -> bool;
     pure callback is-listed([string], string) -> bool;
@@ -117,13 +137,14 @@ export component MainWindow inherits Window {
 
     function confirming() -> bool {
         return self.dialog == "clear" || self.dialog == "zero" || self.dialog == "error"
-            || self.dialog == "restore";
+            || self.dialog == "restore" || self.dialog == "import";
     }
 
     function confirm() {
         if (self.dialog == "clear") { self.act("confirm-clear", []); }
         else if (self.dialog == "zero") { self.act("confirm-zero", []); }
         else if (self.dialog == "restore") { self.act("confirm-restore", []); }
+        else if (self.dialog == "import") { self.busy = true; self.act("confirm-import", []); }
         else { self.act("escape", []); }
     }
 
@@ -135,7 +156,7 @@ export component MainWindow inherits Window {
 
     // The recovery button is not focused: it takes Tab or a click.
     changed screen => {
-        if (self.screen == "recovery") { keys.focus(); }
+        if (self.screen == "recovery" || self.screen == "report") { keys.focus(); }
         // Half-typed text must not prefix the next cashier's first scan.
         if (self.screen == "login") { self.scan-text = ""; }
     }
@@ -144,7 +165,7 @@ export component MainWindow inherits Window {
         self.typed = false;
         self.armed = false;
         // These dialogs have no input field, so the window itself takes the keys.
-        if (self.confirming()) { keys.focus(); }
+        if (self.confirming() || self.dialog == "receipt") { keys.focus(); }
         if (self.dialog == "") {
             self.pay-amount = "";
             self.quick-name = "";
@@ -157,9 +178,14 @@ export component MainWindow inherits Window {
     forward-focus: keys;
     init => { Palette.color-scheme = ColorScheme.light; }
 
+    function toggle-update() {
+        self.act("import-update", [self.import-update ? "false" : "true"]);
+    }
+
     function shortcut(event: KeyEvent) -> EventResult {
+        if (self.busy) { return accept; }
         if (self.screen != "sale" && self.screen != "products" && self.screen != "settings"
-            && !self.confirming()) {
+            && self.screen != "report" && !self.confirming()) {
             return reject;
         }
         if (event.text == Key.Escape) { self.act("escape", []); return accept; }
@@ -172,6 +198,11 @@ export component MainWindow inherits Window {
                 return accept;
             }
         }
+        if (self.dialog == "import" && (event.modifiers.control || event.text == Key.Control)) {
+            if (event.text.to-lowercase() == "u") { self.toggle-update(); }
+            if (event.text.to-lowercase() == "s") { self.act("save-failures", []); }
+            return accept;
+        }
         if (self.confirming()) {
             if (event.text != Key.Return) { self.typed = true; }
             else if (self.typed) { self.typed = false; }
@@ -181,9 +212,27 @@ export component MainWindow inherits Window {
         if (self.screen == "products") {
             if (event.text == Key.UpArrow) { self.picked = max(0, self.picked - 1); return accept; }
             if (event.text == Key.DownArrow) { self.picked = min(self.products.length - 1, self.picked + 1); return accept; }
+            if (self.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "i") {
+                self.pick-import-file();
+                return accept;
+            }
             return reject;
         }
         if (self.screen == "settings") { return reject; }
+        if (self.screen == "report") {
+            if (self.dialog == "receipt") {
+                if (event.text == Key.F9) { self.act("reprint", []); return accept; }
+                if (event.modifiers.control && event.text.to-lowercase() == "s") { self.act("save-pdf", []); return accept; }
+                return reject;
+            }
+            if (event.text == Key.LeftArrow) { self.act("report-day", ["-1"]); return accept; }
+            if (event.text == Key.RightArrow) { self.act("report-day", ["1"]); return accept; }
+            if (event.text == Key.UpArrow) { self.act("move-sale", ["-1"]); return accept; }
+            if (event.text == Key.DownArrow) { self.act("move-sale", ["1"]); return accept; }
+            if (event.text == Key.Return && keys.has-focus) { self.act("open-sale", []); return accept; }
+            if (event.modifiers.control && event.text.to-lowercase() == "e") { self.act("export-report", []); return accept; }
+            return reject;
+        }
 
         if (self.dialog == "done") {
             if (event.text == Key.F9) { self.act("reprint", []); return accept; }
@@ -211,6 +260,7 @@ export component MainWindow inherits Window {
             if (event.text.to-lowercase() == "l") { self.act("logout", []); return accept; }
             if (event.text.to-lowercase() == "p") { self.act("open-products", []); return accept; }
             if (event.text == ",") { self.act("open-settings", []); return accept; }
+            if (event.text.to-lowercase() == "r") { self.act("open-report", []); return accept; }
         }
         if (event.text == Key.UpArrow) { self.act("move", ["-1"]); return accept; }
         if (event.text == Key.DownArrow) { self.act("move", ["1"]); return accept; }
@@ -293,6 +343,20 @@ export component MainWindow inherits Window {
             form-name <=> root.form-name;
             form-price <=> root.form-price;
             form-barcode <=> root.form-barcode;
+            pick-import => { root.pick-import-file(); }
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.screen == "report": ReportScreen {
+            date: root.report-date;
+            today: root.report-today;
+            total: root.report-total;
+            notes-count: root.report-notes;
+            items: root.report-items;
+            best: root.report-best;
+            notes: root.report-sales;
+            selected: root.report-selected;
+            notice: root.dialog == "" ? root.notice : "";
+            error: root.error;
             act(name, args) => { root.act(name, args); }
         }
         if root.screen == "settings": SettingsScreen {
@@ -383,6 +447,27 @@ export component MainWindow inherits Window {
             save-pdf => { root.act("save-pdf", []); }
             close => { root.act("close-done", []); }
         }
+        if root.dialog == "receipt": ReceiptDialog {
+            notice: root.error != "" ? root.error : root.notice;
+            preview: root.preview;
+            reprint => { root.act("reprint", []); }
+            save-pdf => { root.act("save-pdf", []); }
+            close => { root.act("escape", []); }
+        }
+        if root.dialog == "import": ImportDialog {
+            file: root.import-file;
+            added: root.import-added;
+            updated: root.import-updated;
+            skipped: root.import-skipped;
+            failures: root.import-failures;
+            update-existing: root.import-update;
+            notice: root.notice;
+            error: root.error;
+            toggle-update => { root.toggle-update(); }
+            save-failures => { root.act("save-failures", []); }
+            accept => { root.confirm(); }
+            cancel => { root.act("escape", []); }
+        }
         if root.dialog == "clear": ConfirmDialog {
             title: @tr("Kosongkan nota ini?");
             accept-label: @tr("Enter Kosongkan");
@@ -406,6 +491,11 @@ export component MainWindow inherits Window {
             accept-label: @tr("Enter Tutup");
             accept => { root.confirm(); }
             cancel => { root.act("escape", []); }
+        }
+        if root.busy: Rectangle {
+            background: #17211ca0;
+            TouchArea { }
+            Text { text: @tr("Mengimpor, tunggu sebentar."); color: white; font-size: Theme.large; }
         }
         if root.closing: Rectangle {
             background: #17211cd0;

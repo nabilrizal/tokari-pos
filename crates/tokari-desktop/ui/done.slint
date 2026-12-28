@@ -1,7 +1,7 @@
-import { ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, ReceiptLine } from "theme.slint";
 import { Modal, Notice } from "widgets.slint";
+import { ReceiptPreview } from "receipt.slint";
 
 export component DoneDialog inherits Modal {
     in property <string> change;
@@ -16,22 +16,7 @@ export component DoneDialog inherits Modal {
     Text { text: @tr("Kembalian"); font-size: Theme.body; color: Theme.muted; }
     Text { text: "Rp " + root.change; font-size: Theme.huge; font-weight: 700; color: Theme.accent; }
     if root.notice != "": Notice { text: root.notice; }
-    Rectangle {
-        border-color: Theme.line;
-        border-width: 1px;
-        height: 250px;
-        ListView {
-            for line in root.preview: Text {
-                text: line.text;
-                font-family: "Consolas";
-                font-size: 14px;
-                font-weight: line.bold ? 700 : 400;
-                color: Theme.ink;
-                horizontal-alignment: left;
-                x: 12px;
-            }
-        }
-    }
+    ReceiptPreview { lines: root.preview; height: 250px; }
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("F9 Cetak ulang"); clicked => { root.reprint(); } }

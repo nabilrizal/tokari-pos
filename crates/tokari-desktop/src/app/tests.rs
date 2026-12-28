@@ -1,5 +1,5 @@
 use super::*;
-use tokari_core::{PrinterConfig, SetupInput, StoreProfile, SystemClock};
+use tokari_core::{Clock, PrinterConfig, SetupInput, StoreProfile, SystemClock};
 use tokari_data::Db;
 use tokari_print::Paper;
 
@@ -20,8 +20,13 @@ fn setup_input(printer: PrinterConfig) -> SetupInput {
 
 /// A logged-in app on the sale screen with one product, Indomie at 3.500.
 fn app_on(db: Db, printer: PrinterConfig) -> App {
-    let core = Core::new(db, Box::new(SystemClock));
-    let mut app = App::new(core, std::env::temp_dir().join("tokari-test-pdf")).unwrap();
+    let out = std::env::temp_dir().join("tokari-test-pdf");
+    app_with(db, printer, Box::new(SystemClock), out)
+}
+
+fn app_with(db: Db, printer: PrinterConfig, clock: Box<dyn Clock>, out: PathBuf) -> App {
+    let core = Core::new(db, clock);
+    let mut app = App::new(core, out).unwrap();
     app.handle(Intent::Setup(setup_input(printer)));
     app.handle(Intent::RecoveryNoted);
     let user_id = app.view().users[0].0.clone();
@@ -767,4 +772,252 @@ fn a_backup_that_could_not_be_recorded_is_not_called_done() {
         view.backup_warning
     );
     assert!(app.backup_on_close().is_some());
+}
+
+/// Local time is UTC, moved by hand.
+#[derive(Clone)]
+struct HandClock(std::sync::Arc<std::sync::Mutex<DateTime<Utc>>>);
+
+impl HandClock {
+    fn new() -> HandClock {
+        let start = DateTime::parse_from_rfc3339("2026-12-27T10:00:00Z").unwrap();
+        HandClock(std::sync::Arc::new(std::sync::Mutex::new(start.to_utc())))
+    }
+    fn next_day(&self) {
+        *self.0.lock().unwrap() += chrono::Duration::days(1);
+    }
+}
+
+impl Clock for HandClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().unwrap()
+    }
+    fn local(&self, at: DateTime<Utc>) -> chrono::NaiveDateTime {
+        at.naive_utc()
+    }
+}
+
+fn dated(dir: &Path) -> (App, HandClock) {
+    let clock = HandClock::new();
+    let app = app_with(
+        Db::open_in_memory().unwrap(),
+        PrinterConfig::Lan {
+            host: "127.0.0.1".into(),
+            port: 1,
+            paper: Paper::Mm58,
+        },
+        Box::new(clock.clone()),
+        dir.join("struk"),
+    );
+    (app, clock)
+}
+
+fn buy(app: &mut App, units: u32) {
+    for _ in 0..units {
+        scan(app, INDOMIE);
+    }
+    pay(app, "");
+    app.handle(Intent::CloseDone);
+}
+
+fn report(app: &App) -> ReportView {
+    app.view().report.expect("a report")
+}
+
+#[test]
+fn the_report_opens_on_today_and_goes_back_but_not_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, clock) = dated(dir.path());
+    buy(&mut app, 2);
+    clock.next_day();
+    buy(&mut app, 1);
+    buy(&mut app, 3);
+    app.handle(Intent::OpenReport);
+    let today = report(&app);
+    assert_eq!(app.view().screen, Screen::Report);
+    assert_eq!(today.date, "Senin, 28/12/2026");
+    assert_eq!(
+        (
+            today.total.as_str(),
+            today.notes.as_str(),
+            today.items.as_str()
+        ),
+        ("14.000", "2", "4")
+    );
+    assert_eq!(today.best[0].name, "Indomie");
+    assert_eq!(today.sales[0].number, "K01-261228-0002");
+    assert!(today.today);
+    app.handle(Intent::ReportDay(1));
+    assert_eq!(report(&app).date, today.date);
+    app.handle(Intent::ReportDay(-1));
+    let before = report(&app);
+    assert_eq!((before.total.as_str(), before.today), ("7.000", false));
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().screen, Screen::Sale);
+}
+
+#[test]
+fn a_note_in_the_report_can_be_read_and_reprinted() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    buy(&mut app, 1);
+    buy(&mut app, 2);
+    app.handle(Intent::OpenReport);
+    app.handle(Intent::MoveSale(1));
+    app.handle(Intent::MoveSale(9));
+    assert_eq!(report(&app).selected, 1);
+    app.handle(Intent::OpenSale);
+    let Dialog::Receipt { preview, .. } = app.view().dialog else {
+        panic!("no receipt");
+    };
+    assert!(preview.iter().any(|l| l.text.contains("0001")));
+    let job = job_of(app.handle(Intent::Reprint));
+    assert!(String::from_utf8_lossy(&job.bytes).contains("0001"));
+    app.handle(Intent::SavePdf);
+    assert!(
+        app.view().notice.contains("0001.pdf"),
+        "{}",
+        app.view().notice
+    );
+    app.handle(Intent::Escape);
+    assert_eq!(
+        (app.view().dialog, app.view().screen),
+        (Dialog::None, Screen::Report)
+    );
+}
+
+#[test]
+fn the_report_keeps_the_open_note_and_ignores_scans() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenReport);
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenSale);
+    assert_eq!(app.view().dialog, Dialog::None, "no note to open");
+    app.handle(Intent::Back);
+    assert_eq!(app.view().rows[0].qty, "1");
+    app.handle(Intent::Logout);
+    app.handle(Intent::OpenReport);
+    assert_eq!(app.view().screen, Screen::Login);
+}
+
+#[test]
+fn exporting_says_where_the_file_went() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    buy(&mut app, 1);
+    app.handle(Intent::OpenReport);
+    app.handle(Intent::ExportReport);
+    let path = dir.path().join("laporan").join("penjualan-2026-12-27.csv");
+    assert!(path.exists());
+    assert!(app.view().notice.contains("penjualan-2026-12-27.csv"));
+}
+
+fn import_file(dir: &Path, text: &str) -> PathBuf {
+    let path = dir.join("daftar.csv");
+    std::fs::write(&path, text).unwrap();
+    path
+}
+
+const LIST: &str = "nama;harga;barcode\nTeh;6000;111\nIndomie Baru;4000;089686010947\nX;0;\n";
+
+#[test]
+fn an_import_is_previewed_then_saved_after_a_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.set_backup_dir(dir.path().join("local"));
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::ImportFile(import_file(dir.path(), LIST)));
+    assert_eq!(app.view().dialog, Dialog::Import);
+    let view = app.view().import.unwrap();
+    assert_eq!((view.added, view.updated, view.skipped), (1, 0, 1));
+    assert_eq!((view.file.as_str(), view.failures.len()), ("daftar.csv", 1));
+    assert_eq!(view.failures[0].0, 4);
+    app.handle(Intent::SetImportUpdate(true));
+    let view = app.view().import.unwrap();
+    assert_eq!((view.added, view.updated, view.skipped), (1, 1, 0));
+    assert_eq!(app.view().products.len(), 1, "nothing saved yet");
+    app.handle(Intent::ConfirmImport);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert_eq!(app.view().products.len(), 2);
+    assert!(
+        app.view().notice.contains("1 baru, 1 diperbarui"),
+        "{}",
+        app.view().notice
+    );
+    let copies = backups(&dir.path().join("local"));
+    assert_eq!(copies.len(), 1);
+    let inside = rusqlite::Connection::open(&copies[0])
+        .unwrap()
+        .query_row("SELECT count(*) FROM product", [], |r| r.get::<_, i64>(0))
+        .unwrap();
+    assert_eq!(inside, 1, "the backup was made before the import");
+}
+
+#[test]
+fn an_import_does_not_start_without_its_backup() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    let blocked = dir.path().join("local");
+    std::fs::write(&blocked, "a file").unwrap();
+    app.set_backup_dir(blocked);
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::ImportFile(import_file(dir.path(), LIST)));
+    app.handle(Intent::ConfirmImport);
+    assert_eq!(app.view().products.len(), 1);
+    assert_eq!(app.view().dialog, Dialog::Import);
+    assert!(app.view().error.contains("Backup"), "{}", app.view().error);
+}
+
+#[test]
+fn an_import_can_be_cancelled_and_its_failures_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::ImportFile(import_file(dir.path(), LIST)));
+    app.handle(Intent::SaveImportFailures);
+    assert!(dir.path().join("impor-gagal.csv").exists());
+    assert_eq!(app.view().dialog, Dialog::Import);
+    app.handle(Intent::Escape);
+    assert_eq!(
+        (app.view().dialog, app.view().screen),
+        (Dialog::None, Screen::Products)
+    );
+    app.handle(Intent::ConfirmImport);
+    assert_eq!(app.view().products.len(), 1);
+}
+
+#[test]
+fn a_file_that_cannot_be_imported_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    for (text, part) in [
+        ("nama;barcode\nA;1\n", "harga"),
+        ("nama;harga\n", "tidak berisi"),
+    ] {
+        app.handle(Intent::ImportFile(import_file(dir.path(), text)));
+        assert_eq!(app.view().dialog, Dialog::None);
+        assert!(app.view().error.contains(part), "{}", app.view().error);
+    }
+    app.handle(Intent::ImportFile(dir.path().join("none.xlsx")));
+    assert!(
+        app.view().error.contains("tidak bisa dibaca"),
+        "{}",
+        app.view().error
+    );
+}
+
+#[test]
+fn the_template_is_saved_without_overwriting() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::SaveTemplate);
+    app.handle(Intent::SaveTemplate);
+    assert!(
+        app.view().notice.contains("templat-barang-2.xlsx"),
+        "{}",
+        app.view().notice
+    );
 }

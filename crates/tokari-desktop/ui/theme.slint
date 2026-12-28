@@ -33,3 +33,21 @@ export struct ReceiptLine {
     text: string,
     bold: bool,
 }
+
+export struct BestItem {
+    name: string,
+    qty: string,
+    total: string,
+}
+
+export struct NoteItem {
+    number: string,
+    time: string,
+    cashier: string,
+    total: string,
+}
+
+export struct FailureItem {
+    row: int,
+    reason: string,
+}

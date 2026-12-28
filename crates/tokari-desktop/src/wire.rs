@@ -129,6 +129,18 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
         }
     });
 
+    let (sender, weak) = (tx.clone(), ui.as_weak());
+    ui.on_pick_import_file(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let picked = dialog(&ui, "Pilih daftar barang")
+            .add_filter("Excel atau CSV", &["xlsx", "xls", "csv"])
+            .pick_file();
+        if let Some(file) = picked {
+            ui.set_busy(true);
+            send(&sender, Intent::ImportFile(file));
+        }
+    });
+
     let weak = ui.as_weak();
     ui.on_open_backup_folder(move || {
         let Some(ui) = weak.upgrade() else { return };

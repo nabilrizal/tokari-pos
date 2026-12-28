@@ -26,6 +26,7 @@ pub enum Screen {
     Sale,
     Products,
     Settings,
+    Report,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -48,6 +49,13 @@ pub enum Dialog {
     ConfirmRestore {
         summary: String,
     },
+    /// A sale opened from the report.
+    Receipt {
+        sale_id: String,
+        preview: Vec<Line>,
+    },
+    /// What an import would do; see [`ViewState::import`].
+    Import,
     Error {
         message: String,
     },
@@ -109,6 +117,19 @@ pub enum Intent {
     /// A backup file was picked; asks before using it.
     ChooseRestore(PathBuf),
     ConfirmRestore,
+    OpenReport,
+    /// Days forward, or back when negative.
+    ReportDay(i64),
+    SelectSale(usize),
+    MoveSale(isize),
+    OpenSale,
+    ExportReport,
+    ImportFile(PathBuf),
+    /// Whether products already there take the name and price of the file.
+    SetImportUpdate(bool),
+    ConfirmImport,
+    SaveImportFailures,
+    SaveTemplate,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -177,6 +198,8 @@ pub struct ViewState {
     pub user_name: String,
     pub store: Option<StoreProfile>,
     pub printer: PrinterConfig,
+    pub report: Option<ReportView>,
+    pub import: Option<ImportView>,
 }
 
 /// A product waiting for the cashier to confirm a price of zero.
@@ -218,6 +241,8 @@ pub struct App {
     /// The new product just saved, until anything else happens.
     just_added: Option<(String, String, String)>,
     saved: u32,
+    report: Option<report::Opened>,
+    import: Option<import::Pending>,
 }
 
 fn message(error: &CoreError) -> String {
@@ -232,6 +257,7 @@ fn message(error: &CoreError) -> String {
             "Kode pemulihan salah. Periksa kembali catatan Anda.".into()
         }
         CoreError::File(cause) => format!("File tidak bisa ditulis: {cause}"),
+        CoreError::Refused(text) => text.clone(),
         CoreError::Data(DataError::File(cause)) => format!("Berkas tidak bisa dipakai: {cause}."),
         CoreError::Domain(e) => domain_message(e).into(),
         CoreError::Data(DataError::Invalid(e)) => domain_message(e).into(),
@@ -295,6 +321,8 @@ impl App {
             restoring: None,
             just_added: None,
             saved: 0,
+            report: None,
+            import: None,
         })
     }
 
@@ -552,6 +580,8 @@ impl App {
                 .unwrap_or_default(),
             store: self.core.store().ok(),
             printer: self.core.printer().unwrap_or_default(),
+            report: self.report_view(),
+            import: self.import_view(),
         }
     }
 
@@ -561,13 +591,14 @@ impl App {
                 self.signed_out(intent)?;
                 Ok(Vec::new())
             }
-            Screen::Sale | Screen::Products | Screen::Settings => {
+            Screen::Sale | Screen::Products | Screen::Settings | Screen::Report => {
                 let Some(session) = self.session.clone() else {
                     return Ok(Vec::new());
                 };
                 match self.screen {
                     Screen::Sale => self.sale(&session, intent),
                     Screen::Products => self.products_screen(&session, intent),
+                    Screen::Report => self.report_screen(&session, intent),
                     _ => self.settings_screen(&session, intent),
                 }
             }
@@ -692,26 +723,17 @@ impl App {
                     self.notice = "Belum ada transaksi untuk dicetak.".into();
                     return Ok(Vec::new());
                 };
-                return Ok(match self.core.prepare_print(s, &sale_id, true)? {
-                    Some(job) => vec![Effect::Print(job)],
-                    None => {
-                        self.notice = "Printer belum diatur. Buka pengaturan (Ctrl+,).".into();
-                        Vec::new()
-                    }
-                });
+                return self.reprint(s, &sale_id);
             }
             Intent::SavePdf if idle || done => {
                 let sale_id = match &self.dialog {
                     Dialog::Done { sale_id, .. } => Some(sale_id.clone()),
                     _ => self.core.last_sale_id()?,
                 };
-                self.notice = match sale_id {
-                    Some(id) => {
-                        let path = self.core.save_pdf(&id, &self.pdf_dir)?;
-                        format!("PDF disimpan: {}", path.display())
-                    }
-                    None => "Belum ada transaksi.".into(),
-                };
+                match sale_id {
+                    Some(id) => self.save_pdf(&id)?,
+                    None => self.notice = "Belum ada transaksi.".into(),
+                }
             }
             Intent::CloseDone if done => self.dialog = Dialog::None,
             Intent::DismissPrintWarning => self.unprinted.clear(),
@@ -721,6 +743,7 @@ impl App {
                 self.screen = Screen::Products;
             }
             Intent::OpenSettings if idle => self.screen = Screen::Settings,
+            Intent::OpenReport if idle => self.open_report()?,
             Intent::Logout if idle => {
                 self.session = None;
                 self.screen = Screen::Login;
@@ -728,6 +751,27 @@ impl App {
             _ => {}
         }
         Ok(Vec::new())
+    }
+
+    fn reprint(&mut self, s: &Session, sale_id: &str) -> Result<Vec<Effect>, CoreError> {
+        Ok(match self.core.prepare_print(s, sale_id, true)? {
+            Some(job) => vec![Effect::Print(job)],
+            None => {
+                self.notice = "Printer belum diatur. Buka pengaturan (Ctrl+,).".into();
+                Vec::new()
+            }
+        })
+    }
+
+    fn save_pdf(&mut self, sale_id: &str) -> Result<(), CoreError> {
+        let path = self.core.save_pdf(sale_id, &self.pdf_dir)?;
+        self.notice = format!("PDF disimpan: {}", path.display());
+        Ok(())
+    }
+
+    /// The folder that holds the receipts folder.
+    fn output_dir(&self) -> PathBuf {
+        self.pdf_dir.parent().unwrap_or(&self.pdf_dir).to_path_buf()
     }
 
     fn products_screen(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
@@ -758,9 +802,15 @@ impl App {
             Intent::ConfirmZeroPrice if self.dialog == Dialog::ConfirmZeroPrice => {
                 return self.confirm_zero_price(s);
             }
+            _ if self.dialog == Dialog::Import => self.import_dialog(s, intent)?,
             Intent::Escape if self.dialog != Dialog::None => self.escape(),
             Intent::Escape | Intent::Back => self.screen = Screen::Sale,
             _ if self.dialog != Dialog::None => {}
+            Intent::ImportFile(path) => self.read_import(&path)?,
+            Intent::SaveTemplate => {
+                let path = self.core.save_template(&self.output_dir())?;
+                self.notice = format!("Templat disimpan: {}", path.display());
+            }
             Intent::Search(query) => {
                 self.product_query = query;
                 self.refresh_products()?;
@@ -1007,5 +1057,10 @@ impl App {
     }
 }
 
+mod import;
+mod report;
 #[cfg(test)]
 mod tests;
+
+pub use import::ImportView;
+pub use report::{BestView, NoteView, ReportView};

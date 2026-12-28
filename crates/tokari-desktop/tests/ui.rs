@@ -610,3 +610,114 @@ fn a_stray_enter_does_not_restore() {
     ui.enter();
     assert_eq!(ui.ui.get_screen(), "login");
 }
+
+impl Ui {
+    fn sell_one(&mut self) {
+        self.scan(INDOMIE);
+        self.app.handle(Intent::OpenPay);
+        self.app.handle(Intent::Pay("".into()));
+        self.app.handle(Intent::CloseDone);
+        self.pump();
+    }
+
+    /// Whether the highlight of a selected row is on screen.
+    fn highlighted(&self) -> bool {
+        let shot = self.ui.window().take_snapshot().unwrap();
+        shot.as_slice()
+            .iter()
+            .filter(|p| p.r.abs_diff(0xd6) < 6 && p.g.abs_diff(0xeb) < 6 && p.b.abs_diff(0xe0) < 6)
+            .count()
+            > 5000
+    }
+}
+
+#[test]
+fn ctrl_r_opens_the_report_and_arrows_change_the_day() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.sell_one();
+    ui.ctrl("r");
+    assert_eq!(ui.ui.get_screen(), "report");
+    assert_eq!(ui.ui.get_report_total(), "3.500");
+    ui.command(Key::RightArrow);
+    assert_eq!(ui.ui.get_report_total(), "3.500", "no later day");
+    ui.command(Key::LeftArrow);
+    assert_eq!(ui.ui.get_report_total(), "0");
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_screen(), "sale");
+    ui.scan(AQUA);
+    assert_eq!(ui.rows().len(), 1, "the scanner works again");
+}
+
+#[test]
+fn enter_opens_the_selected_note_and_escape_returns() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.sell_one();
+    ui.sell_one();
+    ui.ctrl("r");
+    ui.command(Key::DownArrow);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt");
+    assert!(ui.ui.get_preview().iter().any(|l| l.text.contains("0001")));
+    ui.command(Key::Escape);
+    assert_eq!(
+        (ui.ui.get_dialog(), ui.ui.get_screen()),
+        ("".into(), "report".into())
+    );
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt", "keys still arrive");
+}
+
+#[test]
+fn the_selected_note_stays_on_screen_in_a_long_day() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    for _ in 0..40 {
+        ui.sell_one();
+    }
+    ui.ctrl("r");
+    assert!(ui.highlighted());
+    for _ in 0..39 {
+        ui.command(Key::DownArrow);
+    }
+    assert_eq!(ui.ui.get_report_selected(), 39);
+    assert!(ui.highlighted(), "the last note is off screen");
+}
+
+#[test]
+fn an_import_needs_a_deliberate_enter() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("a.csv");
+    std::fs::write(
+        &file,
+        "nama;harga;barcode\nTeh;6000;111\nIndomie;4000;89686010947\nX;0;\n",
+    )
+    .unwrap();
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.app.handle(Intent::ImportFile(file));
+    ui.pump();
+    assert_eq!(ui.ui.get_dialog(), "import");
+    ui.enter(); // straight away
+    ui.typed("8886008101053"); // a scanner
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "import");
+    ui.advance(600);
+    assert_eq!(ui.ui.get_import_updated(), 0);
+    ui.ctrl("u");
+    assert_eq!(ui.ui.get_import_updated(), 1);
+    ui.key(Key::Return);
+    assert!(ui.ui.get_busy(), "busy until the worker answers");
+    ui.pump();
+    assert!(!ui.ui.get_busy());
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.ui.get_products().row_count(), 3);
+}
+
+#[test]
+fn keys_are_refused_while_busy() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.ui.set_busy(true);
+    ui.settle();
+    ui.key(Key::Escape);
+    assert!(ui.rx.try_recv().is_err());
+}

@@ -7,13 +7,16 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crate::app::{App, BeepKind, Dialog, Effect, Intent, ProductView, Screen, ViewState};
+use crate::app::{
+    App, BeepKind, Dialog, Effect, ImportView, Intent, ProductView, ReportView, Screen, ViewState,
+};
 use crate::platform;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokari_core::PrintJob;
 use tokari_domain::format_rupiah;
+use tokari_print::Line;
 
-use crate::ui::{LineRow, MainWindow, ProductItem, ReceiptLine};
+use crate::ui::{BestItem, FailureItem, LineRow, MainWindow, NoteItem, ProductItem, ReceiptLine};
 
 pub enum Msg {
     Intent(Intent),
@@ -251,6 +254,47 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
     }
 }
 
+fn receipt(lines: &[Line]) -> ModelRc<ReceiptLine> {
+    model(lines.iter().map(|l| ReceiptLine {
+        text: l.text.as_str().into(),
+        bold: l.bold,
+    }))
+}
+
+fn fill_report(ui: &MainWindow, report: &ReportView) {
+    ui.set_report_date(report.date.as_str().into());
+    ui.set_report_today(report.today);
+    ui.set_report_total(report.total.as_str().into());
+    ui.set_report_notes(report.notes.as_str().into());
+    ui.set_report_items(report.items.as_str().into());
+    ui.set_report_best(model(report.best.iter().map(|b| BestItem {
+        name: b.name.as_str().into(),
+        qty: b.qty.as_str().into(),
+        total: b.total.as_str().into(),
+    })));
+    ui.set_report_sales(model(report.sales.iter().map(|n| NoteItem {
+        number: n.number.as_str().into(),
+        time: n.time.as_str().into(),
+        cashier: n.cashier.as_str().into(),
+        total: n.total.as_str().into(),
+    })));
+    ui.set_report_selected(report.selected as i32);
+}
+
+fn fill_import(ui: &MainWindow, import: &ImportView) {
+    ui.set_import_file(import.file.as_str().into());
+    ui.set_import_added(import.added as i32);
+    ui.set_import_updated(import.updated as i32);
+    ui.set_import_skipped(import.skipped as i32);
+    ui.set_import_failures(model(import.failures.iter().map(|(row, reason)| {
+        FailureItem {
+            row: *row as i32,
+            reason: reason.as_str().into(),
+        }
+    })));
+    ui.set_import_update(import.update_existing);
+}
+
 pub fn apply(ui: &MainWindow, frame: Frame) {
     let view = frame.view;
     let screen = match &view.screen {
@@ -263,6 +307,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Screen::Sale => "sale",
         Screen::Products => "products",
         Screen::Settings => "settings",
+        Screen::Report => "report",
     };
     let dialog = match &view.dialog {
         Dialog::None => "",
@@ -281,10 +326,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             change, preview, ..
         } => {
             ui.set_change(format_rupiah(*change).into());
-            ui.set_preview(model(preview.iter().map(|l| ReceiptLine {
-                text: l.text.as_str().into(),
-                bold: l.bold,
-            })));
+            ui.set_preview(receipt(preview));
             "done"
         }
         Dialog::ConfirmClear => "clear",
@@ -293,6 +335,11 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             ui.set_restore_summary(summary.as_str().into());
             "restore"
         }
+        Dialog::Receipt { preview, .. } => {
+            ui.set_preview(receipt(preview));
+            "receipt"
+        }
+        Dialog::Import => "import",
         Dialog::Error { .. } => "error",
     };
     if screen == "settings" && ui.get_screen() != "settings" {
@@ -338,6 +385,13 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         ui.set_edit_id(product.id.as_str().into());
         ui.set_edits(view.edits as i32);
     }
+    if let Some(report) = &view.report {
+        fill_report(ui, report);
+    }
+    if let Some(import) = &view.import {
+        fill_import(ui, import);
+    }
+    ui.set_busy(false);
     // Screen and dialog last, so what they show is already in place.
     ui.set_screen(screen.into());
     ui.set_dialog(dialog.into());

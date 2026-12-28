@@ -1,0 +1,41 @@
+import { ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, ReceiptLine } from "theme.slint";
+import { Modal, Notice } from "widgets.slint";
+
+export component ReceiptPreview inherits Rectangle {
+    in property <[ReceiptLine]> lines;
+    border-color: Theme.line;
+    border-width: 1px;
+    ListView {
+        for line in root.lines: Text {
+            text: line.text;
+            font-family: "Consolas";
+            font-size: 14px;
+            font-weight: line.bold ? 700 : 400;
+            color: Theme.ink;
+            horizontal-alignment: left;
+            x: 12px;
+        }
+    }
+}
+
+export component ReceiptDialog inherits Modal {
+    in property <string> notice;
+    in property <[ReceiptLine]> preview;
+    callback reprint();
+    callback save-pdf();
+    callback close();
+
+    card-width: 620px;
+
+    if root.notice != "": Notice { text: root.notice; }
+    ReceiptPreview { lines: root.preview; height: 400px; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Tutup"); clicked => { root.close(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Ctrl+S Simpan PDF"); clicked => { root.save-pdf(); } }
+        Btn { text: @tr("F9 Cetak ulang"); clicked => { root.reprint(); } }
+    }
+}

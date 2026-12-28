@@ -1,0 +1,66 @@
+import { ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, FailureItem } from "theme.slint";
+import { Modal, Cell, Label, ErrorText, Notice } from "widgets.slint";
+
+export component ImportDialog inherits Modal {
+    in property <string> file;
+    in property <int> added;
+    in property <int> updated;
+    in property <int> skipped;
+    in property <[FailureItem]> failures;
+    in property <bool> update-existing;
+    in property <string> notice;
+    in property <string> error;
+    callback toggle-update();
+    callback save-failures();
+    callback accept();
+    callback cancel();
+
+    card-width: 720px;
+
+    Text { text: @tr("Impor {}", root.file); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    Text {
+        text: @tr("{} barang baru, {} diperbarui, {} dilewati, {} gagal", root.added, root.updated, root.skipped, root.failures.length);
+        font-size: Theme.body;
+        font-weight: 700;
+        color: Theme.ink;
+        wrap: word-wrap;
+    }
+    Label {
+        text: root.update-existing
+            ? @tr("Barang yang barcodenya sudah ada mendapat nama dan harga dari berkas.")
+            : @tr("Barang yang sudah ada dilewati, nama dan harganya tidak berubah.");
+    }
+    HorizontalLayout {
+        alignment: start;
+        Btn {
+            text: root.update-existing ? @tr("Ctrl+U Jangan perbarui yang sudah ada") : @tr("Ctrl+U Perbarui nama dan harga yang sudah ada");
+            clicked => { root.toggle-update(); }
+        }
+    }
+    if root.failures.length > 0: Rectangle {
+        height: 200px;
+        border-color: Theme.line;
+        border-width: 1px;
+        ListView {
+            for item in root.failures: HorizontalLayout {
+                height: 32px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Cell { text: @tr("Baris {}", item.row); width: 110px; color: Theme.muted; }
+                Cell { text: item.reason; horizontal-stretch: 1; min-width: 0px; font-size: 16px; }
+            }
+        }
+    }
+    if root.notice != "": Notice { text: root.notice; }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        if root.failures.length > 0: Btn { text: @tr("Ctrl+S Simpan daftar gagal"); clicked => { root.save-failures(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Impor"); primary: true; clicked => { root.accept(); } }
+    }
+}
