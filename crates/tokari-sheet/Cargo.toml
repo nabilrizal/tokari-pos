@@ -1,0 +1,15 @@
+[package]
+name = "tokari-sheet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+calamine = "0.41"
+csv = "1.4"
+encoding_rs = "0.8"
+rust_xlsxwriter = "0.107"
+
+[dev-dependencies]
+tempfile = "3"
