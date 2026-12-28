@@ -55,13 +55,15 @@ fn day_report_under_1s_with_100k_sales() {
     db.write(|c| {
         c.execute_batch(
             "INSERT INTO user (id, name, role, pin_hash) VALUES ('u', 'Admin', 'admin', 'h');
-             INSERT INTO product VALUES ('p', 'Teh', 0, '', '');
-             INSERT INTO product_unit VALUES ('pu', 'p', 'pcs', 1000, 1, 3000);
+             INSERT INTO product (id, name, archived, created_at, updated_at, avg_cost_e4)
+               VALUES ('p', 'Teh', 0, '', '', 20000000);
+             INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)
+               VALUES ('pu', 'p', 'pcs', 1000, 1, 3000);
              WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99999)
              INSERT INTO sale SELECT 's' || i, 'K01-' || i, date('2026-01-01', '+' || (i / 300) || ' days'),
                '2026-01-01T03:00:00.000Z', 'u', 'IDR', 9000 FROM n;
              WITH RECURSIVE k(j) AS (SELECT 1 UNION ALL SELECT j + 1 FROM k WHERE j < 3)
-             INSERT INTO sale_item SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000
+             INSERT INTO sale_item SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000, 2000
                FROM sale s, k;",
         )?;
         Ok(())
@@ -74,6 +76,6 @@ fn day_report_under_1s_with_100k_sales() {
     reports::sales_on(db.read(), date).unwrap();
     let took = start.elapsed();
     println!("day report {took:?}");
-    assert_eq!(summary.sales, 300);
+    assert_eq!((summary.sales, summary.profit), (300, Money(300_000 * 3)));
     assert!(took < Duration::from_secs(1), "{took:?}");
 }

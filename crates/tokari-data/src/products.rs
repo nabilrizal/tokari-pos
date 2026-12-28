@@ -48,9 +48,9 @@ pub struct ProductRow {
 }
 
 impl ProductRow {
-    /// At or under the minimum, or sold below zero.
+    /// Run out, or at or under the minimum.
     pub fn is_low(&self) -> bool {
-        self.tracked && (self.stock.0 < 0 || self.min_stock.0 > 0 && self.stock <= self.min_stock)
+        self.tracked && self.stock <= self.min_stock
     }
 }
 
@@ -262,8 +262,7 @@ pub fn find_by_barcode(conn: &Connection, code: &str) -> Result<Option<ProductRo
 /// Tracked products that need buying, the shortest first.
 pub fn low_stock(conn: &Connection, limit: usize) -> Result<Vec<ProductRow>, DataError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT} AND p.track_stock = 1 AND (p.stock_milli < 0
-           OR p.min_stock_milli > 0 AND p.stock_milli <= p.min_stock_milli)
+        "{SELECT} AND p.track_stock = 1 AND p.stock_milli <= p.min_stock_milli
          ORDER BY p.stock_milli, p.name COLLATE NOCASE LIMIT ?1"
     ))?;
     let rows = stmt.query_map([limit as i64], from_row)?;

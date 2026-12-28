@@ -252,14 +252,15 @@ fn selling_past_zero_is_kept_and_put_right_by_goods_or_a_count() {
 }
 
 #[test]
-fn low_means_at_or_under_a_minimum_that_was_set() {
+fn low_means_run_out_or_at_the_minimum() {
     let (db, p) = shop();
     let id = &p.product_id;
-    stock::count(db.read(), id, Qty(0), by()).unwrap();
-    assert!(
-        !products::get(db.read(), id).unwrap().is_low(),
-        "no minimum"
-    );
+    for (stock, low) in [(1, false), (0, true)] {
+        stock::count(db.read(), id, Qty::units(stock), by()).unwrap();
+        let found = products::low_stock(db.read(), 9).unwrap().len();
+        let row = products::get(db.read(), id).unwrap();
+        assert_eq!((row.is_low(), found), (low, usize::from(low)), "no minimum");
+    }
     products::set_min_stock(db.read(), id, Qty::units(5)).unwrap();
     for (stock, low) in [(5, true), (6, false), (0, true)] {
         stock::count(db.read(), id, Qty::units(stock), by()).unwrap();
