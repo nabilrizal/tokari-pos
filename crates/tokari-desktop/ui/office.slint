@@ -197,7 +197,7 @@ component Slot inherits VerticalLayout {
         changed has-focus => { if (self.has-focus) { root.entered(); self.select-all(); } }
         edited(text) => { root.edited(text); }
         accepted => { root.accepted(); }
-        init => { if (root.want-focus) { self.focus(); } }
+        init => { if (root.want-focus) { self.focus(); self.select-all(); } }
     }
     if root.field.options.length > 0: Choice {
         property <bool> want: root.want-focus;

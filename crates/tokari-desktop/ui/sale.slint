@@ -42,15 +42,15 @@ export component SaleScreen inherits Rectangle {
         spacing: 12px;
 
         HorizontalLayout {
-            spacing: 12px;
+            spacing: 8px;
             Text { text: root.user-name; accessible-label: @tr("Kasir: {}", root.user-name); font-size: Theme.body; color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; min-width: 0px; }
-            Btn { text: root.rights.reports ? @tr("Ctrl+R Laporan") : @tr("Ctrl+R Nota"); clicked => { root.act("open-report", []); } }
-            Btn { text: @tr("Ctrl+K Kas"); clicked => { root.act("open-cash", []); } }
-            Btn { text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
-            if root.rights.office: Btn { text: @tr("Ctrl+O Toko"); clicked => { root.act("open-office", []); } }
-            Btn { text: @tr("Ctrl+B Pelanggan"); clicked => { root.act("open-customers", []); } }
-            if root.rights.manage: Btn { text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
-            Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
+            Btn { compact: true; text: root.rights.reports ? @tr("Ctrl+R Laporan") : @tr("Ctrl+R Nota"); clicked => { root.act("open-report", []); } }
+            Btn { compact: true; text: @tr("Ctrl+K Kas"); clicked => { root.act("open-cash", []); } }
+            Btn { compact: true; text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
+            if root.rights.office: Btn { compact: true; text: @tr("Ctrl+O Toko"); clicked => { root.act("open-office", []); } }
+            Btn { compact: true; text: @tr("Ctrl+B Pelanggan"); clicked => { root.act("open-customers", []); } }
+            if root.rights.manage: Btn { compact: true; text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
+            Btn { compact: true; text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
         }
 
         HorizontalLayout {

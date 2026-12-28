@@ -1616,10 +1616,11 @@ fn the_drawer_is_counted_before_the_answer_is_shown() {
     app.handle(Intent::OpenCashMove {
         kind: CashKind::Out,
     });
-    app.handle(Intent::CashMove {
-        amount: "10000".into(),
-        reason: "beli galon".into(),
-    });
+    app.handle(Intent::SubmitForm(vec![
+        "10000".into(),
+        "Bukan biaya".into(),
+        "beli galon".into(),
+    ]));
     let cash = app.view().cash.unwrap();
     assert_eq!(cash.moves[0].amount, "-10.000");
     app.handle(Intent::Back);

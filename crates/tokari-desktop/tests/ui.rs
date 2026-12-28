@@ -219,7 +219,7 @@ fn a_click_on_an_empty_area_leaves_the_scanner_working() {
     let mut ui = Ui::selling(PrinterConfig::None);
     ui.scan(INDOMIE);
     // The total bar, then the header.
-    for (x, y) in [(600.0, 620.0), (400.0, 40.0)] {
+    for (x, y) in [(600.0, 620.0), (60.0, 40.0)] {
         ui.click(x, y);
         ui.scan(AQUA);
     }
@@ -1146,7 +1146,7 @@ fn the_note_keeps_the_keys_after_a_transfer_is_marked_with_tab() {
     ui.ctrl("r");
     ui.enter();
     assert!(ui.ui.get_pending());
-    for _ in 0..5 {
+    for _ in 0..6 {
         if ui.ui.get_pending() {
             ui.key(Key::Tab);
             ui.enter();
@@ -1838,4 +1838,341 @@ fn the_pricing_dialogs_fit_a_small_laptop() {
     assert!(right_margin_is_clear(&ui), "sale");
     ui.ctrl("m");
     assert!(bottom_margin_is_clear(&ui), "buyer");
+}
+
+/// Opens the row of the back office whose first cell is `name`.
+fn open_row(ui: &mut Ui, name: &str) {
+    let rows = ui.ui.get_office_rows();
+    let at = (0..rows.row_count())
+        .find(|i| rows.row_data(*i).unwrap().cells.row_data(0).unwrap() == name)
+        .unwrap_or_else(|| panic!("no {name}"));
+    for _ in ui.ui.get_office_selected()..at as i32 {
+        ui.command(Key::DownArrow);
+    }
+    for _ in at as i32..ui.ui.get_office_selected() {
+        ui.command(Key::UpArrow);
+    }
+    ui.enter();
+}
+
+fn office_cells(ui: &Ui, row: usize) -> Vec<String> {
+    let row = ui.ui.get_office_rows().row_data(row).unwrap();
+    row.cells.iter().map(|c| c.to_string()).collect()
+}
+
+/// Types each value and Enter, in the order the fields have the keys.
+fn fill(ui: &mut Ui, values: &[&str]) {
+    for value in values {
+        ui.typed(value);
+        ui.enter();
+    }
+}
+
+/// An invoice of ten Aqua at 2.000 from Sumber, half paid by transfer.
+fn buy_aqua(ui: &mut Ui) {
+    ui.ctrl("o");
+    open_row(ui, "Pembelian");
+    ui.ctrl("n");
+    assert_eq!(ui.ui.get_dialog(), "form");
+    fill(ui, &["Sumber", "F-1", "10%", "", "1000", ""]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert!(ui.ui.get_notice().contains("supplier baru"));
+    fill(ui, &[AQUA]);
+    assert_eq!(ui.ui.get_form_title(), "Aqua");
+    fill(ui, &["10", "2000", "", ""]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    // 20.000 less 10% and 1.000 for bringing it.
+    assert_eq!(ui.ui.get_office_total().row_data(6).unwrap(), "19.000");
+    ui.ctrl("s");
+    ui.typed("9000");
+    ui.enter();
+    ui.key(Key::RightArrow);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert!(ui.ui.get_notice().contains("bertambah Rp 10.000"));
+}
+
+#[test]
+fn an_invoice_is_typed_in_paid_and_corrected_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    buy_aqua(&mut ui);
+    assert_eq!(office_cells(&ui, 0)[..3], ["Aqua", "pcs", "10"]);
+    ui.ctrl("k");
+    fill(&mut ui, &["2100", "salah ketik"]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(ui.ui.get_office_total().row_data(6).unwrap(), "19.900");
+    // To the product, and back through the list to the sale.
+    ui.enter();
+    assert_eq!(ui.ui.get_office_title(), "Aqua");
+    assert!(ui.ui.get_office_note().contains("modal Rp 1.990"));
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    assert_eq!(office_cells(&ui, 0)[5], "19.900");
+    ui.command(Key::Escape);
+    open_row(&mut ui, "Supplier");
+    assert_eq!(office_cells(&ui, 0), ["Sumber", "", "10.900"]);
+    ui.enter();
+    ui.ctrl("t");
+    ui.typed("900");
+    ui.enter();
+    ui.key(Key::RightArrow);
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(ui.ui.get_office_period(), "Utang Rp 10.000");
+    for _ in 0..3 {
+        ui.command(Key::Escape);
+    }
+    assert_eq!(ui.ui.get_screen(), "sale");
+    ui.scan(AQUA);
+    assert_eq!(ui.rows().len(), 1);
+}
+
+#[test]
+fn an_unsaved_invoice_waits_and_is_dropped_only_when_told() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("o");
+    ui.enter();
+    // Escape on the first form leaves nothing behind.
+    ui.ctrl("n");
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_office_title(), "Pembelian");
+    assert!(!ui.ui.get_office_note().contains("belum disimpan"));
+    ui.ctrl("n");
+    fill(&mut ui, &["Sumber", "", "", "", "", ""]);
+    fill(&mut ui, &["a"]);
+    assert_eq!(ui.ui.get_dialog(), "form", "one product has an a and an ua");
+    fill(&mut ui, &["0"]);
+    ui.ctrl("s");
+    assert!(!ui.ui.get_error().is_empty());
+    // What was refused is still there and does not count.
+    ui.command(Key::Escape);
+    fill(&mut ui, &[AQUA, "3", "2000", "", ""]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    ui.command(Key::Escape);
+    assert!(ui.ui.get_office_note().contains("belum disimpan"));
+    ui.ctrl("n");
+    assert_eq!(ui.ui.get_office_rows().row_count(), 1);
+    ui.ctrl("b");
+    assert_eq!(ui.ui.get_dialog(), "confirm");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(ui.ui.get_office_title(), "Pembelian");
+    assert_eq!(ui.ui.get_office_rows().row_count(), 0);
+}
+
+#[test]
+fn a_shelf_is_counted_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    buy_aqua(&mut ui);
+    for _ in 0..2 {
+        ui.command(Key::Escape);
+    }
+    open_row(&mut ui, "Opname stok");
+    ui.ctrl("n");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    fill(&mut ui, &[AQUA, "7"]);
+    assert_eq!(office_cells(&ui, 0)[2..], ["10", "7", "-3", "-5.700"]);
+    // More of it on another shelf.
+    fill(&mut ui, &[AQUA, "2"]);
+    ui.key(Key::RightArrow);
+    ui.enter();
+    assert_eq!(office_cells(&ui, 0)[3], "9");
+    ui.ctrl("s");
+    ui.enter();
+    assert!(
+        ui.ui.get_notice().contains("Opname selesai"),
+        "{}",
+        ui.ui.get_error()
+    );
+    ui.command(Key::Escape);
+    open_row(&mut ui, "Penyesuaian stok");
+    assert_eq!(ui.ui.get_office_total().row_data(5).unwrap(), "-1.900");
+}
+
+#[test]
+fn a_report_leads_to_its_notes_and_is_saved() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.sell_one();
+    ui.ctrl("r");
+    ui.ctrl("o");
+    open_row(&mut ui, "Penjualan per hari");
+    ui.enter();
+    assert!(ui.ui.get_office_title().starts_with("Nota "));
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt");
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_screen(), "office");
+    ui.ctrl("e");
+    ui.enter();
+    assert!(
+        ui.ui.get_notice().contains(".xlsx"),
+        "{}",
+        ui.ui.get_error()
+    );
+    ui.command(Key::Escape);
+    ui.ctrl("p");
+    fill(&mut ui, &["01/01/2020", "31/01/2020"]);
+    assert_eq!(
+        ui.ui.get_office_rows().row_count(),
+        0,
+        "{}",
+        ui.ui.get_error()
+    );
+    // A scan is not a wish to open a row.
+    ui.command(Key::Escape);
+    ui.typed(AQUA);
+    ui.enter();
+    assert_eq!(ui.ui.get_office_title(), "Toko");
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_screen(), "report");
+}
+
+#[test]
+fn a_note_cancelled_from_a_report_leaves_it_up_to_date() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.sell_one();
+    ui.ctrl("o");
+    open_row(&mut ui, "Penjualan per nota");
+    let before = ui.ui.get_office_rows().row_count();
+    ui.enter();
+    ui.ctrl("b");
+    assert_eq!(ui.ui.get_dialog(), "approve");
+    fill(&mut ui, &["salah", "123456"]);
+    ui.pump();
+    while ui.ui.get_dialog() != "" {
+        ui.command(Key::Escape);
+    }
+    assert_eq!(ui.ui.get_screen(), "office");
+    assert_eq!(ui.ui.get_office_rows().row_count(), before + 1);
+    assert_eq!(ui.ui.get_office_total().row_data(4).unwrap(), "0");
+}
+
+#[test]
+fn an_expense_is_noted_and_undone_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("o");
+    open_row(&mut ui, "Biaya");
+    ui.ctrl("n");
+    ui.typed("25000");
+    ui.enter();
+    ui.key(Key::RightArrow);
+    ui.enter();
+    fill(&mut ui, &["", "Budi"]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(office_cells(&ui, 0)[1..4], ["Gaji", "Budi", "Luar laci"]);
+    ui.ctrl("b");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(ui.ui.get_office_total().row_data(5).unwrap(), "0");
+}
+
+#[test]
+fn stockroom_staff_adjust_with_a_seniors_pin_and_see_no_cost() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    buy_aqua(&mut ui);
+    for _ in 0..3 {
+        ui.command(Key::Escape);
+    }
+    let stock = role(&mut ui, "Gudang");
+    add_user(&mut ui, "Gudi", stock);
+    log_in(&mut ui, "Gudi");
+    assert_eq!(ui.ui.get_screen(), "products");
+    ui.typed(AQUA);
+    ui.enter();
+    ui.ctrl("d");
+    assert_eq!(ui.ui.get_office_title(), "Aqua");
+    assert!(!ui.ui.get_office_note().contains("modal"));
+    ui.ctrl("m");
+    assert_eq!(ui.ui.get_dialog(), "", "no way to the cost");
+    ui.ctrl("r");
+    fill(&mut ui, &["2", "", "pecah"]);
+    assert_eq!(ui.ui.get_dialog(), "ask");
+    fill(&mut ui, &["123456"]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(ui.ui.get_office_period(), "stok 8 pcs");
+    ui.command(Key::Escape);
+    ui.ctrl("o");
+    assert_eq!(ui.ui.get_office_rows().row_count(), 1);
+}
+
+#[test]
+fn a_product_gets_its_shelf_and_may_not_go_below_zero() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    buy_aqua(&mut ui);
+    for _ in 0..3 {
+        ui.command(Key::Escape);
+    }
+    open_product(&mut ui, "Aqua");
+    ui.ctrl("d");
+    ui.ctrl("k");
+    fill(&mut ui, &["Minuman", "Aqua", "A1"]);
+    ui.key(Key::LeftArrow);
+    ui.enter();
+    assert!(
+        ui.ui.get_office_note().contains("larang jual"),
+        "{}",
+        ui.ui.get_office_note()
+    );
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    ui.typed("11*");
+    ui.enter();
+    ui.scan(AQUA);
+    ui.command(Key::F12);
+    fill(&mut ui, &["999999"]);
+    assert!(
+        ui.ui.get_error().contains("tinggal 10"),
+        "{}",
+        ui.ui.get_error()
+    );
+}
+
+#[test]
+fn money_out_of_the_drawer_is_booked_as_an_expense() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("k");
+    ui.typed("50000");
+    ui.enter();
+    ui.ctrl("k");
+    ui.typed("7000");
+    ui.enter();
+    ui.key(Key::RightArrow);
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(ui.ui.get_cash_moves().row_data(0).unwrap().amount, "-7.000");
+    ui.command(Key::Escape);
+    ui.ctrl("o");
+    open_row(&mut ui, "Biaya");
+    assert_eq!(office_cells(&ui, 0)[3], "Laci");
+}
+
+#[test]
+fn the_back_office_fits_a_small_laptop() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    buy_aqua(&mut ui);
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    for _ in 0..2 {
+        ui.command(Key::Escape);
+    }
+    for row in 0..ui.ui.get_office_rows().row_count() {
+        let name = office_cells(&ui, row)[0].clone();
+        open_row(&mut ui, &name);
+        assert_ne!(ui.ui.get_office_title(), "Toko", "{name}");
+        assert!(right_margin_is_clear(&ui), "{name}");
+        assert!(bottom_margin_is_clear(&ui), "{name}");
+        ui.command(Key::Escape);
+    }
+    ui.ctrl("o");
+    for _ in 0..30 {
+        ui.command(Key::UpArrow);
+    }
+    ui.enter();
+    ui.ctrl("n");
+    ui.ctrl("s"); // refused, so with an error below
+    assert_ne!(ui.ui.get_error(), "");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
 }
