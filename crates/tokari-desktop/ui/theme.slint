@@ -20,6 +20,7 @@ export struct LineRow {
     qty: string,
     price: string,
     subtotal: string,
+    warning: string,
 }
 
 export struct ProductItem {
@@ -27,6 +28,8 @@ export struct ProductItem {
     name: string,
     price: string,
     barcode: string,
+    stock: string,
+    low: bool,
 }
 
 export struct ReceiptLine {
@@ -50,4 +53,12 @@ export struct NoteItem {
 export struct FailureItem {
     row: int,
     reason: string,
+}
+
+export struct MoveItem {
+    time: string,
+    kind: string,
+    qty: string,
+    balance: string,
+    user: string,
 }

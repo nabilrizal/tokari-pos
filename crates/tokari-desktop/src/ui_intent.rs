@@ -3,7 +3,7 @@
 use tokari_core::PrinterConfig;
 use tokari_print::Paper;
 
-use crate::app::Intent;
+use crate::app::{Intent, ProductExtras};
 
 pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
     let arg = |i: usize| args.get(i).cloned();
@@ -49,7 +49,27 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
             name: arg(1)?,
             price: arg(2)?,
             barcode: arg(3)?,
+            extras: ProductExtras {
+                pack_name: arg(4).unwrap_or_default(),
+                pack_size: arg(5).unwrap_or_default(),
+                pack_price: arg(6).unwrap_or_default(),
+                pack_barcode: arg(7).unwrap_or_default(),
+                min_stock: arg(8).unwrap_or_default(),
+            },
         },
+        "open-stock-in" => Intent::OpenStockIn(arg(0)?),
+        "open-stock-count" => Intent::OpenStockCount(arg(0)?),
+        "open-stock-card" => Intent::OpenStockCard(arg(0)?),
+        "stock-unit" => Intent::StockUnit,
+        "stock-in" => Intent::StockIn {
+            count: arg(0)?,
+            price: arg(1)?,
+        },
+        "stock-count" => Intent::StockCount {
+            packs: arg(0)?,
+            pieces: arg(1)?,
+        },
+        "toggle-low" => Intent::ToggleLow,
         "archive" => Intent::ArchiveProduct(arg(0)?),
         "open-settings" => Intent::OpenSettings,
         "back" => Intent::Back,

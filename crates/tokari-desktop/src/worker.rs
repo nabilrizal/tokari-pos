@@ -16,7 +16,9 @@ use tokari_core::PrintJob;
 use tokari_domain::format_rupiah;
 use tokari_print::Line;
 
-use crate::ui::{BestItem, FailureItem, LineRow, MainWindow, NoteItem, ProductItem, ReceiptLine};
+use crate::ui::{
+    BestItem, FailureItem, LineRow, MainWindow, MoveItem, NoteItem, ProductItem, ReceiptLine,
+};
 
 pub enum Msg {
     Intent(Intent),
@@ -224,6 +226,8 @@ fn products(items: &[ProductView]) -> ModelRc<ProductItem> {
         name: p.name.as_str().into(),
         price: p.price.as_str().into(),
         barcode: p.barcode.as_str().into(),
+        stock: p.stock.as_str().into(),
+        low: p.low,
     }))
 }
 
@@ -268,6 +272,8 @@ fn fill_report(ui: &MainWindow, report: &ReportView) {
     ui.set_report_total(report.total.as_str().into());
     ui.set_report_notes(report.notes.as_str().into());
     ui.set_report_items(report.items.as_str().into());
+    ui.set_report_profit(report.profit.as_str().into());
+    ui.set_report_profit_note(report.profit_note.as_str().into());
     ui.set_report_best(model(report.best.iter().map(|b| BestItem {
         name: b.name.as_str().into(),
         qty: b.qty.as_str().into(),
@@ -343,6 +349,12 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             "receipt"
         }
         Dialog::Import => "import",
+        Dialog::StockIn { in_pack } => {
+            ui.set_stock_in_pack(*in_pack);
+            "stock-in"
+        }
+        Dialog::StockCount => "stock-count",
+        Dialog::StockCard => "stock-card",
         Dialog::Error { .. } => "error",
     };
     if screen == "settings" && ui.get_screen() != "settings" {
@@ -361,6 +373,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         qty: r.qty.as_str().into(),
         price: r.price.as_str().into(),
         subtotal: r.subtotal.as_str().into(),
+        warning: r.warning.as_str().into(),
     })));
     ui.set_line_count(view.line_count.as_str().into());
     ui.set_qty_count(view.qty_count.as_str().into());
@@ -385,9 +398,30 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         ui.set_form_name(product.name.as_str().into());
         ui.set_form_price(product.price.as_str().into());
         ui.set_form_barcode(product.barcode.as_str().into());
+        ui.set_form_pack_name(product.extras.pack_name.as_str().into());
+        ui.set_form_pack_size(product.extras.pack_size.as_str().into());
+        ui.set_form_pack_price(product.extras.pack_price.as_str().into());
+        ui.set_form_pack_barcode(product.extras.pack_barcode.as_str().into());
+        ui.set_form_min_stock(product.extras.min_stock.as_str().into());
         ui.set_edit_id(product.id.as_str().into());
         ui.set_edits(view.edits as i32);
     }
+    if let Some(product) = &view.editing {
+        ui.set_stock_name(product.name.as_str().into());
+        ui.set_stock_now(product.stock.as_str().into());
+        ui.set_stock_average(product.average.as_str().into());
+        ui.set_stock_pack(product.extras.pack_name.as_str().into());
+        ui.set_stock_pack_size(product.extras.pack_size.as_str().into());
+    }
+    ui.set_low_count(view.low_count as i32);
+    ui.set_only_low(view.only_low);
+    ui.set_stock_card(model(view.stock_card.iter().map(|m| MoveItem {
+        time: m.time.as_str().into(),
+        kind: m.kind.as_str().into(),
+        qty: m.qty.as_str().into(),
+        balance: m.balance.as_str().into(),
+        user: m.user.as_str().into(),
+    })));
     if let Some(report) = &view.report {
         fill_report(ui, report);
     }

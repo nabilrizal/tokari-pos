@@ -3,6 +3,11 @@ import { Btn } from "button.slint";
 import { Theme, ProductItem } from "theme.slint";
 import { Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
 
+// Typing or scanning into a field replaces what was there.
+component Field inherits LineEdit {
+    changed has-focus => { if (self.has-focus) { self.select-all(); } }
+}
+
 export component ProductsScreen inherits Rectangle {
     in property <[ProductItem]> products;
     in property <string> error;
@@ -17,17 +22,35 @@ export component ProductsScreen inherits Rectangle {
     in-out property <string> form-name;
     in-out property <string> form-price;
     in-out property <string> form-barcode;
-    property <string> id;
+    in-out property <string> form-pack-name;
+    in-out property <string> form-pack-size;
+    in-out property <string> form-pack-price;
+    in-out property <string> form-pack-barcode;
+    in-out property <string> form-min-stock;
+    in property <string> stock-now;
+    in property <string> stock-average;
+    in property <int> low-count;
+    in property <bool> only-low;
+    in-out property <string> id;
     property <bool> confirm-archive;
     callback act(string, [string]);
     callback pick-import();
 
-    public function new-product() {
+    function clear-form() {
         self.id = "";
         self.confirm-archive = false;
-        name.text = "";
-        price.text = "";
-        barcode.text = "";
+        self.form-name = "";
+        self.form-price = "";
+        self.form-barcode = "";
+        self.form-pack-name = "";
+        self.form-pack-size = "";
+        self.form-pack-price = "";
+        self.form-pack-barcode = "";
+        self.form-min-stock = "";
+    }
+
+    public function new-product() {
+        self.clear-form();
         name.focus();
     }
 
@@ -37,7 +60,13 @@ export component ProductsScreen inherits Rectangle {
         self.act("edit", ["" + index]);
     }
 
-    function save() { self.act("save-product", [self.id, name.text, price.text, barcode.text]); }
+    function save() {
+        self.act("save-product", [
+            self.id, name.text, price.text, barcode.text,
+            self.form-pack-name, self.form-pack-size, self.form-pack-price, self.form-pack-barcode,
+            self.form-min-stock,
+        ]);
+    }
 
     changed saved => {
         self.new-product();
@@ -54,9 +83,7 @@ export component ProductsScreen inherits Rectangle {
     // The form starts empty each time the screen opens.
     init => {
         self.query = "";
-        self.form-name = "";
-        self.form-price = "";
-        self.form-barcode = "";
+        self.clear-form();
     }
     changed new-request => { self.new-product(); }
     changed want-focus => { if (self.want-focus) { name.focus(); } }
@@ -69,6 +96,10 @@ export component ProductsScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             Heading { text: @tr("Produk"); horizontal-stretch: 1; }
+            Btn {
+                text: root.only-low ? @tr("Ctrl+T Semua barang") : @tr("Ctrl+T Stok menipis ({})", root.low-count);
+                clicked => { root.act("toggle-low", []); }
+            }
             Btn { text: @tr("Unduh templat Excel"); clicked => { root.act("save-template", []); } }
             Btn { text: @tr("Ctrl+I Impor"); clicked => { root.pick-import(); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
@@ -100,42 +131,108 @@ export component ProductsScreen inherits Rectangle {
                                 padding-right: 12px;
                                 spacing: 12px;
                                 Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
-                                Cell { text: item.barcode; width: 180px; color: Theme.muted; }
-                                Cell { text: item.price; width: 120px; horizontal-alignment: right; }
+                                Cell { text: item.stock; width: 150px; horizontal-alignment: right; color: item.low ? Theme.error : Theme.muted; }
+                                Cell { text: item.price; width: 100px; horizontal-alignment: right; }
                             }
                         }
                     }
-                    if root.products.length == 0: Text { text: @tr("Belum ada produk."); color: Theme.muted; }
+                    if root.products.length == 0: Text { text: root.only-low ? @tr("Tidak ada stok yang menipis.") : @tr("Belum ada produk."); color: Theme.muted; }
                 }
                 Label { text: @tr("Daftar menampilkan paling banyak 50 produk. Ketik untuk mencari yang lain."); }
             }
             Panel {
-                width: 380px;
+                width: 440px;
                 VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
+                    padding: 14px;
+                    spacing: 5px;
                     alignment: start;
-                    Text { text: root.id == "" ? @tr("Produk baru") : @tr("Ubah produk"); font-size: Theme.body; color: Theme.ink; font-weight: 700; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: root.id == "" ? @tr("Produk baru") : @tr("Ubah produk"); font-size: Theme.body; color: Theme.ink; font-weight: 700; }
+                        if root.id != "": Label {
+                            text: (root.stock-now == "" ? @tr("stok belum dicatat") : @tr("stok {}", root.stock-now))
+                                + (root.stock-average == "" ? "" : @tr(", modal {}", root.stock-average));
+                            horizontal-stretch: 1;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+                    }
                     Label { text: @tr("Nama"); }
-                    name := LineEdit { text <=> root.form-name; accessible-label: @tr("Nama"); accepted => { price.focus(); price.select-all(); } changed has-focus => { if (self.has-focus) { self.select-all(); } } }
-                    Label { text: @tr("Harga jual"); }
-                    price := LineEdit { text <=> root.form-price; accessible-label: @tr("Harga jual"); accepted => { barcode.focus(); barcode.select-all(); } changed has-focus => { if (self.has-focus) { self.select-all(); } } }
-                    Label { text: @tr("Barcode, boleh kosong"); }
-                    barcode := LineEdit { text <=> root.form-barcode; accessible-label: @tr("Barcode"); accepted => { root.save(); } changed has-focus => { if (self.has-focus) { self.select-all(); } } }
-                    if root.error != "": ErrorText { text: root.error; }
-                    Btn { text: @tr("Simpan"); primary: true; clicked => { root.save(); } }
-                    Btn { text: @tr("Ctrl+N Produk baru"); clicked => { root.new-product(); } }
-                    if root.id != "": Btn {
-                        text: root.confirm-archive ? @tr("Tekan lagi untuk mengarsipkan") : @tr("Arsipkan");
-                        clicked => {
-                            if (root.confirm-archive) {
-                                root.act("archive", [root.id]);
-                                root.new-product();
-                            } else {
-                                root.confirm-archive = true;
+                    name := Field { text <=> root.form-name; accessible-label: @tr("Nama"); accepted => { price.focus(); price.select-all(); } }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Harga jual per pcs"); }
+                            price := Field { text <=> root.form-price; accessible-label: @tr("Harga jual"); accepted => { barcode.focus(); barcode.select-all(); } }
+                        }
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Barcode, boleh kosong"); }
+                            barcode := Field { text <=> root.form-barcode; accessible-label: @tr("Barcode"); accepted => { root.save(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Satuan besar, contoh dus"); }
+                            Field { text <=> root.form-pack-name; accessible-label: @tr("Nama satuan besar"); accepted => { root.save(); } }
+                        }
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Isi, dalam pcs"); }
+                            Field { text <=> root.form-pack-size; accessible-label: @tr("Isi satuan besar"); accepted => { root.save(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Harga satuan besar"); }
+                            Field { text <=> root.form-pack-price; accessible-label: @tr("Harga satuan besar"); accepted => { root.save(); } }
+                        }
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Barcode satuan besar"); }
+                            Field { text <=> root.form-pack-barcode; accessible-label: @tr("Barcode satuan besar"); accepted => { root.save(); } }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout {
+                            spacing: 5px;
+                            Label { text: @tr("Stok minimum, dalam pcs"); }
+                            Field { text <=> root.form-min-stock; accessible-label: @tr("Stok minimum"); accepted => { root.save(); } }
+                        }
+                        VerticalLayout {
+                            alignment: end;
+                            Btn { text: @tr("Simpan"); primary: true; height: 36px; clicked => { root.save(); } }
+                        }
+                    }
+                    if root.error != "": ErrorText { text: root.error; font-size: 16px; }
+                    if root.id != "": HorizontalLayout {
+                        spacing: 8px;
+                        Btn { text: @tr("Ctrl+M Barang masuk"); height: 38px; clicked => { root.act("open-stock-in", [root.id]); } }
+                        Btn { text: @tr("Ctrl+H Hitung stok"); height: 38px; clicked => { root.act("open-stock-count", [root.id]); } }
+                    }
+                    if root.id != "": HorizontalLayout {
+                        spacing: 8px;
+                        Btn { text: @tr("Ctrl+K Kartu stok"); height: 38px; clicked => { root.act("open-stock-card", [root.id]); } }
+                        Btn {
+                            text: root.confirm-archive ? @tr("Tekan lagi") : @tr("Arsipkan");
+                            height: 38px;
+                            clicked => {
+                                if (root.confirm-archive) {
+                                    root.act("archive", [root.id]);
+                                    root.new-product();
+                                } else {
+                                    root.confirm-archive = true;
+                                }
                             }
                         }
                     }
+                    Btn { text: @tr("Ctrl+N Produk baru"); height: 38px; clicked => { root.new-product(); } }
                 }
             }
         }

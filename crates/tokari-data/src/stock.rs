@@ -56,20 +56,24 @@ pub fn level(conn: &Connection, product_id: &str) -> Result<Level, DataError> {
     .ok_or(DataError::NotFound)
 }
 
+struct Change<'a> {
+    kind: &'a str,
+    qty: Qty,
+    cost: Option<UnitCost>,
+    sale_id: Option<&'a str>,
+}
+
 fn record(
     conn: &Connection,
     product_id: &str,
     before: Level,
-    kind: &str,
-    qty: Qty,
-    cost: Option<UnitCost>,
-    sale_id: Option<&str>,
+    change: Change,
     by: By,
 ) -> Result<Qty, DataError> {
     let balance = before
         .stock
         .0
-        .checked_add(qty.0)
+        .checked_add(change.qty.0)
         .ok_or(tokari_domain::DomainError::Overflow)?;
     conn.execute(
         "INSERT INTO stock_move (id, product_id, at, user_id, kind, qty_milli, balance_milli,
@@ -80,11 +84,11 @@ fn record(
             product_id,
             by.now.to_rfc3339_opts(SecondsFormat::Millis, true),
             by.user_id,
-            kind,
-            qty.0,
+            change.kind,
+            change.qty.0,
             balance,
-            cost.map(|c| c.0),
-            sale_id,
+            change.cost.map(|c| c.0),
+            change.sale_id,
         ),
     )?;
     conn.execute(
@@ -116,16 +120,25 @@ pub fn receive(
         let average = moving_average(before.stock, before.average, qty, cost)?;
         set_cost(conn, product_id, average)?;
     }
-    record(conn, product_id, before, "receive", qty, cost, None, by)
+    let change = Change {
+        kind: "receive",
+        qty,
+        cost,
+        sale_id: None,
+    };
+    record(conn, product_id, before, change, by)
 }
 
 /// Replaces the balance with what was counted on the shelf.
 pub fn count(conn: &Connection, product_id: &str, actual: Qty, by: By) -> Result<Qty, DataError> {
     let before = level(conn, product_id)?;
-    let difference = Qty(actual.0 - before.stock.0);
-    record(
-        conn, product_id, before, "count", difference, None, None, by,
-    )
+    let change = Change {
+        kind: "count",
+        qty: Qty(actual.0 - before.stock.0),
+        cost: None,
+        sale_id: None,
+    };
+    record(conn, product_id, before, change, by)
 }
 
 /// Takes sold goods out, below zero if need be, and returns what they cost.
@@ -143,17 +156,13 @@ pub(crate) fn sell(
     )?;
     let before = level(conn, &product_id)?;
     if before.tracked {
-        let taken = Qty(-base.0);
-        record(
-            conn,
-            &product_id,
-            before,
-            "sale",
-            taken,
-            None,
-            Some(sale_id),
-            by,
-        )?;
+        let change = Change {
+            kind: "sale",
+            qty: Qty(-base.0),
+            cost: None,
+            sale_id: Some(sale_id),
+        };
+        record(conn, &product_id, before, change, by)?;
     }
     Ok(match before.average {
         Some(cost) => Some(line_cost(cost, base)?),

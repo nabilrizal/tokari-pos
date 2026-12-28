@@ -111,6 +111,7 @@ impl Ui {
             name: name.into(),
             price: price.into(),
             barcode: barcode.into(),
+            extras: Default::default(),
         });
         self.app.handle(Intent::Back);
     }
@@ -733,4 +734,98 @@ fn a_scan_on_the_report_does_not_open_a_note() {
     assert_eq!(ui.ui.get_dialog(), "");
     ui.enter();
     assert_eq!(ui.ui.get_dialog(), "receipt");
+}
+
+#[test]
+fn stock_is_received_from_the_keyboard_alone() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter(); // Aqua
+    ui.ctrl("m");
+    assert_eq!(ui.ui.get_dialog(), "stock-in");
+    ui.typed("12");
+    ui.key(Key::Return); // to the price
+    ui.typed("3.000");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+    let row = ui.ui.get_products().row_data(0).unwrap();
+    assert_eq!((row.name.as_str(), row.stock.as_str()), ("Aqua", "12 pcs"));
+    ui.ctrl("h");
+    ui.typed("9");
+    ui.enter();
+    assert_eq!(ui.ui.get_products().row_data(0).unwrap().stock, "9 pcs");
+    ui.ctrl("k");
+    assert_eq!(ui.ui.get_stock_card().row_count(), 2);
+    ui.command(Key::Escape);
+    ui.ctrl("t");
+    assert_eq!(ui.ui.get_products().row_count(), 0);
+}
+
+#[test]
+fn stock_keys_do_nothing_without_a_product() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter();
+    ui.ctrl("n");
+    ui.ctrl("m");
+    assert_eq!(ui.ui.get_dialog(), "", "the form is empty again");
+}
+
+#[test]
+fn a_pack_is_saved_from_the_form_and_the_form_empties() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.ctrl("n");
+    ui.typed("Mie");
+    ui.enter();
+    ui.typed("3500");
+    ui.enter();
+    ui.typed("111");
+    for value in ["dus", "40", "130000", "222", "5"] {
+        ui.key(Key::Tab);
+        ui.typed(value);
+    }
+    ui.enter();
+    assert_eq!(ui.ui.get_error(), "");
+    assert_eq!(ui.ui.get_form_pack_size(), "");
+    ui.command(Key::Escape);
+    ui.scan("222");
+    assert_eq!(ui.rows(), [("Mie (dus)".into(), "1".into())]);
+}
+
+/// Whether the margin below the panels is still on screen, untouched.
+fn bottom_margin_is_clear(ui: &Ui) -> bool {
+    let shot = ui.ui.window().take_snapshot().unwrap();
+    let width = shot.width() as usize;
+    let last = &shot.as_slice()[(shot.height() as usize - 1) * width..];
+    last.iter().all(|p| *p == last[0])
+}
+
+#[test]
+fn the_products_form_fits_a_small_laptop() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter();
+    ui.ctrl("m");
+    ui.typed("12");
+    ui.key(Key::Return);
+    ui.enter(); // leaves a notice above the form
+    ui.app.handle(Intent::SaveProduct {
+        id: None,
+        name: "".into(),
+        price: "1".into(),
+        barcode: "".into(),
+        extras: Default::default(),
+    });
+    // 768 pixels less the title bar and the taskbar.
+    ui.window.set_size(PhysicalSize::new(1366, 690));
+    ui.pump();
+    assert_ne!(ui.ui.get_error(), "");
+    assert!(bottom_margin_is_clear(&ui));
+    ui.window.set_size(PhysicalSize::new(1366, 420));
+    ui.pump();
+    assert!(
+        !bottom_margin_is_clear(&ui),
+        "the check sees a form that is cut off"
+    );
 }

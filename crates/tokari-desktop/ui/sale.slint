@@ -118,6 +118,7 @@ export component SaleScreen inherits Rectangle {
                             padding-right: 14px;
                             spacing: 12px;
                             Cell { text: row.name; horizontal-stretch: 1; min-width: 0px; }
+                            if row.warning != "": Cell { text: row.warning; color: Theme.error; font-size: Theme.small; }
                             Cell { text: row.qty; width: 80px; horizontal-alignment: right; }
                             Cell { text: row.price; width: 160px; horizontal-alignment: right; }
                             Cell { text: row.subtotal; width: 180px; horizontal-alignment: right; font-weight: 600; }

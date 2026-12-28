@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use tokari_core::{
-    Core, CoreError, PrintJob, PrinterConfig, Scan, Session, SetupInput, StoreProfile,
+    Core, CoreError, PackForm, PrintJob, PrinterConfig, ProductForm, Scan, Session, SetupInput,
+    StoreProfile,
 };
 use tokari_data::DataError;
 use tokari_data::products::ProductRow;
@@ -56,6 +57,12 @@ pub enum Dialog {
     },
     /// What an import would do; see [`ViewState::import`].
     Import,
+    /// Goods coming in, counted in larger units or in pieces.
+    StockIn {
+        in_pack: bool,
+    },
+    StockCount,
+    StockCard,
     Error {
         message: String,
     },
@@ -103,6 +110,7 @@ pub enum Intent {
         name: String,
         price: String,
         barcode: String,
+        extras: ProductExtras,
     },
     ArchiveProduct(String),
     OpenSettings,
@@ -130,6 +138,22 @@ pub enum Intent {
     ConfirmImport,
     SaveImportFailures,
     SaveTemplate,
+    /// These name the product on the form, so a stale one is never changed.
+    OpenStockIn(String),
+    OpenStockCount(String),
+    OpenStockCard(String),
+    /// Switches goods coming in between the larger unit and pieces.
+    StockUnit,
+    StockIn {
+        count: String,
+        price: String,
+    },
+    StockCount {
+        packs: String,
+        pieces: String,
+    },
+    /// Shows only products that need buying, or all again.
+    ToggleLow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -150,6 +174,8 @@ pub struct LineView {
     pub qty: String,
     pub price: String,
     pub subtotal: String,
+    /// What is on record when the note asks for more than that.
+    pub warning: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +184,12 @@ pub struct ProductView {
     pub name: String,
     pub price: String,
     pub barcode: String,
+    /// Empty until stock is counted.
+    pub stock: String,
+    pub low: bool,
+    /// Average cost of a piece; empty while unknown.
+    pub average: String,
+    pub extras: ProductExtras,
 }
 
 /// Everything a screen needs, already formatted.
@@ -199,7 +231,20 @@ pub struct ViewState {
     pub store: Option<StoreProfile>,
     pub printer: PrinterConfig,
     pub report: Option<ReportView>,
+    pub stock_card: Vec<MoveView>,
+    /// How many products need buying.
+    pub low_count: usize,
+    pub only_low: bool,
     pub import: Option<ImportView>,
+}
+
+/// A product form as typed.
+#[derive(Clone, PartialEq)]
+struct TypedProduct {
+    name: String,
+    price: String,
+    barcode: String,
+    extras: ProductExtras,
 }
 
 /// A product waiting for the cashier to confirm a price of zero.
@@ -207,6 +252,8 @@ struct Unconfirmed {
     id: Option<String>,
     name: String,
     barcode: String,
+    pack: Option<PackForm>,
+    min_stock: u32,
     /// The quick add dialog it came from, `None` for the products screen.
     quick_add: Option<String>,
 }
@@ -226,7 +273,7 @@ pub struct App {
     edits: u32,
     error: String,
     search_query: String,
-    search: Vec<ProductRow>,
+    search: Vec<SearchHit>,
     product_query: String,
     products: Vec<ProductRow>,
     unconfirmed: Option<Unconfirmed>,
@@ -239,10 +286,13 @@ pub struct App {
     last_copies: (Option<String>, Option<String>),
     restoring: Option<PathBuf>,
     /// The new product just saved, until anything else happens.
-    just_added: Option<(String, String, String)>,
+    just_added: Option<TypedProduct>,
     saved: u32,
     report: Option<report::Opened>,
     import: Option<import::Pending>,
+    stock_card: Vec<MoveView>,
+    only_low: bool,
+    low_count: usize,
 }
 
 fn message(error: &CoreError) -> String {
@@ -282,6 +332,13 @@ fn domain_message(error: &DomainError) -> &'static str {
 
 fn product_view(row: &ProductRow) -> ProductView {
     ProductView {
+        stock: stock_text(row),
+        low: row.is_low(),
+        average: row
+            .average
+            .map(|c| format_rupiah(c.rupiah()))
+            .unwrap_or_default(),
+        extras: ProductExtras::of(row),
         id: row.product_id.clone(),
         name: row.name.clone(),
         price: format_rupiah(row.price),
@@ -323,6 +380,9 @@ impl App {
             saved: 0,
             report: None,
             import: None,
+            stock_card: Vec::new(),
+            only_low: false,
+            low_count: 0,
         })
     }
 
@@ -401,10 +461,15 @@ impl App {
         }
         if status.folder.is_some() {
             if let Some(cause) = status.external_error.or_else(|| self.last_copies.1.clone()) {
-                parts.push(format!(
-                    "Salinan ke folder backup gagal ({cause}). Pasang flashdisknya, \
-                     lalu buka Pengaturan dan tekan Backup sekarang."
-                ));
+                // The cause already says what to do when it is another drive.
+                parts.push(if cause.contains("pilih lagi") {
+                    format!("Salinan ke folder backup gagal ({cause}).")
+                } else {
+                    format!(
+                        "Salinan ke folder backup gagal ({cause}). Pasang flashdisknya, \
+                         lalu buka Pengaturan dan tekan Backup sekarang."
+                    )
+                });
             } else if status.external_last.is_none() && status.local_last.is_some() {
                 parts.push("Folder backup belum punya salinan.".into());
             }
@@ -533,12 +598,18 @@ impl App {
     }
 
     pub fn view(&self) -> ViewState {
+        let short = self.core.short_lines(&self.cart).unwrap_or_default();
         let rows: Vec<LineView> = self
             .cart
             .lines()
             .iter()
-            .map(|line| LineView {
-                name: line.unit.name.clone(),
+            .enumerate()
+            .map(|(i, line)| LineView {
+                name: unit_label(&line.unit.name, &line.unit.unit_name),
+                warning: match short.get(i) {
+                    Some(Some(left)) => format!("stok tercatat {}", format_stock(*left, None)),
+                    _ => String::new(),
+                },
                 qty: (line.qty.0 / 1000).to_string(),
                 price: format_rupiah(line.unit.price),
                 subtotal: line_subtotal(line.unit.price, line.qty)
@@ -574,7 +645,7 @@ impl App {
             edits: self.edits,
             error: self.error.clone(),
             search_query: self.search_query.clone(),
-            search: self.search.iter().map(product_view).collect(),
+            search: self.search.iter().map(SearchHit::view).collect(),
             products: self.products.iter().map(product_view).collect(),
             saved: self.saved,
             users: self.core.users().unwrap_or_default(),
@@ -586,6 +657,9 @@ impl App {
             store: self.core.store().ok(),
             printer: self.core.printer().unwrap_or_default(),
             report: self.report_view(),
+            stock_card: self.stock_card.clone(),
+            low_count: self.low_count,
+            only_low: self.only_low,
             import: self.import_view(),
         }
     }
@@ -657,13 +731,14 @@ impl App {
             }
             Intent::OpenSearch if idle => self.open_search(String::new())?,
             Intent::Search(query) if self.dialog == Dialog::Search => {
-                self.search = self.core.search(&query)?;
+                self.search = self.find(&query)?;
                 self.search_query = query;
             }
             Intent::Pick(index) if self.dialog == Dialog::Search => {
-                if let Some(row) = self.search.get(index).cloned() {
+                if let Some(hit) = self.search.get(index) {
+                    let unit = hit.unit.clone();
                     self.dialog = Dialog::None;
-                    return Ok(vec![self.add(tokari_core::sellable(row))]);
+                    return Ok(vec![self.add(unit)]);
                 }
             }
             Intent::SelectLine(index) if idle => {
@@ -706,9 +781,12 @@ impl App {
                     return self.save_product(
                         s,
                         None,
-                        name,
-                        &price,
-                        barcode.clone(),
+                        TypedProduct {
+                            name,
+                            price,
+                            barcode: barcode.clone(),
+                            extras: ProductExtras::default(),
+                        },
                         Some(barcode),
                     );
                 }
@@ -744,6 +822,7 @@ impl App {
             Intent::DismissPrintWarning => self.unprinted.clear(),
             Intent::OpenProducts if idle => {
                 self.product_query.clear();
+                self.only_low = false;
                 self.refresh_products()?;
                 self.screen = Screen::Products;
             }
@@ -788,16 +867,21 @@ impl App {
             name,
             price,
             barcode,
+            extras,
         } = &intent
         {
-            let sent = (name.clone(), price.clone(), barcode.clone());
+            let sent = TypedProduct {
+                name: name.clone(),
+                price: price.clone(),
+                barcode: barcode.clone(),
+                extras: extras.clone(),
+            };
             if just_added == Some(sent.clone()) {
                 self.just_added = just_added;
                 return Ok(Vec::new());
             }
             let before = self.saved;
-            let effects =
-                self.save_product(s, None, sent.0.clone(), price, barcode.clone(), None)?;
+            let effects = self.save_product(s, None, sent.clone(), None)?;
             if self.saved != before {
                 self.just_added = Some(sent);
             }
@@ -808,6 +892,13 @@ impl App {
                 return self.confirm_zero_price(s);
             }
             _ if self.dialog == Dialog::Import => self.import_dialog(s, intent)?,
+            _ if matches!(
+                self.dialog,
+                Dialog::StockIn { .. } | Dialog::StockCount | Dialog::StockCard
+            ) =>
+            {
+                self.stock_dialog(s, intent)?
+            }
             Intent::Escape if self.dialog != Dialog::None => self.escape(),
             Intent::Escape | Intent::Back => self.screen = Screen::Sale,
             _ if self.dialog != Dialog::None => {}
@@ -831,7 +922,23 @@ impl App {
                 name,
                 price,
                 barcode,
-            } => return self.save_product(s, id, name, &price, barcode, None),
+                extras,
+            } => {
+                let typed = TypedProduct {
+                    name,
+                    price,
+                    barcode,
+                    extras,
+                };
+                return self.save_product(s, id, typed, None);
+            }
+            Intent::OpenStockIn(id) => self.open_stock(&id, StockTask::In)?,
+            Intent::OpenStockCount(id) => self.open_stock(&id, StockTask::Count)?,
+            Intent::OpenStockCard(id) => self.open_stock(&id, StockTask::Card)?,
+            Intent::ToggleLow => {
+                self.only_low = !self.only_low;
+                self.refresh_products()?;
+            }
             Intent::ArchiveProduct(id) => {
                 self.core.archive_product(s, &id)?;
                 self.refresh_products()?;
@@ -896,7 +1003,7 @@ impl App {
     }
 
     fn open_search(&mut self, query: String) -> Result<(), CoreError> {
-        self.search = self.core.search(&query)?;
+        self.search = self.find(&query)?;
         self.search_query = query;
         self.dialog = Dialog::Search;
         Ok(())
@@ -983,10 +1090,14 @@ impl App {
         }
     }
 
+    fn is_registered(&self, text: &str) -> Result<bool, CoreError> {
+        Ok(matches!(self.core.scan(text)?, Scan::Found(_)))
+    }
+
     /// Money typed into a field, refusing what a scanner would have put there.
     fn typed_amount(&self, text: &str, hint: &'static str) -> Result<i64, CoreError> {
         let text = text.trim();
-        let registered = !text.contains('.') && matches!(self.core.scan(text)?, Scan::Found(_));
+        let registered = !text.contains('.') && self.is_registered(text)?;
         if registered || looks_like_barcode(text) {
             return Err(CoreError::InvalidInput(
                 "Itu barcode, bukan nominal. Untuk angka besar pakai titik, contoh 50.000.",
@@ -999,16 +1110,18 @@ impl App {
         &mut self,
         s: &Session,
         id: Option<String>,
-        name: String,
-        price: &str,
-        barcode: String,
+        typed: TypedProduct,
         quick_add: Option<String>,
     ) -> Result<Vec<Effect>, CoreError> {
-        let price = self.typed_amount(price, "Isi harga dengan angka saja, contoh 3500.")?;
+        let extras = &typed.extras;
+        let price = self.typed_amount(&typed.price, "Isi harga dengan angka saja, contoh 3500.")?;
         let product = Unconfirmed {
             id,
-            name,
-            barcode,
+            pack: self.typed_pack(extras)?,
+            min_stock: Self::typed_count(&extras.min_stock, "Isi stok minimum dengan angka saja.")?
+                .unwrap_or(0),
+            name: typed.name,
+            barcode: typed.barcode,
             quick_add,
         };
         if price == 0 {
@@ -1040,15 +1153,17 @@ impl App {
         p: Unconfirmed,
         price: Money,
     ) -> Result<Vec<Effect>, CoreError> {
-        if let Some(id) = &p.id {
-            self.core
-                .update_product(s, id, &p.name, price, &p.barcode)?;
-        } else {
-            let unit = self.core.add_product(s, &p.name, price, &p.barcode)?;
-            if p.quick_add.is_some() {
-                self.dialog = Dialog::None;
-                return Ok(vec![self.add(unit)]);
-            }
+        let form = ProductForm {
+            name: p.name,
+            price,
+            barcode: p.barcode,
+            pack: p.pack,
+            min_stock: p.min_stock,
+        };
+        let row = self.core.save_product(s, p.id.as_deref(), &form)?;
+        if p.quick_add.is_some() {
+            self.dialog = Dialog::None;
+            return Ok(vec![self.add(tokari_core::sellable(row))]);
         }
         self.saved += 1;
         self.notice = "Barang disimpan.".into();
@@ -1057,15 +1172,24 @@ impl App {
     }
 
     fn refresh_products(&mut self) -> Result<(), CoreError> {
-        self.products = self.core.search(&self.product_query)?;
+        let low = self.core.low_stock()?;
+        self.low_count = low.len();
+        self.products = if self.only_low {
+            low
+        } else {
+            self.core.search(&self.product_query)?
+        };
         Ok(())
     }
 }
 
 mod import;
 mod report;
+mod stock;
 #[cfg(test)]
 mod tests;
 
 pub use import::ImportView;
 pub use report::{BestView, NoteView, ReportView};
+pub use stock::{MoveView, ProductExtras};
+use stock::{SearchHit, StockTask, stock_text, unit_label};

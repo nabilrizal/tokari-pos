@@ -40,6 +40,7 @@ fn app_with(db: Db, printer: PrinterConfig, clock: Box<dyn Clock>, out: PathBuf)
         name: "Indomie".into(),
         price: "3.500".into(),
         barcode: INDOMIE.into(),
+        extras: Default::default(),
     });
     app.handle(Intent::Back);
     app
@@ -341,6 +342,7 @@ fn products_can_be_edited_and_archived() {
         name: "Indomie Goreng".into(),
         price: "4000".into(),
         barcode: INDOMIE.into(),
+        extras: Default::default(),
     });
     assert_eq!(app.view().products[0].price, "4.000");
     app.handle(Intent::ArchiveProduct(id));
@@ -420,6 +422,7 @@ fn picking_a_product_to_edit_uses_the_latest_search() {
         name: "Aqua".into(),
         price: "4000".into(),
         barcode: "555".into(),
+        extras: Default::default(),
     });
     app.handle(Intent::Search("555".into()));
     app.handle(Intent::PickProduct(0));
@@ -497,6 +500,7 @@ fn the_same_new_product_sent_twice_in_a_row_is_saved_once() {
         name: "Roti".into(),
         price: "5000".into(),
         barcode: "".into(),
+        extras: Default::default(),
     };
     app.handle(roti());
     app.handle(roti());
@@ -529,6 +533,7 @@ fn moving_the_selection_counts_every_press() {
             name: name.into(),
             price: "1000".into(),
             barcode: name.into(),
+            extras: Default::default(),
         });
         app.handle(Intent::Back);
         scan(&mut app, name);
@@ -1044,4 +1049,337 @@ fn a_failed_reprint_is_told_where_the_note_is_open() {
         "{}",
         app.view().print_warning
     );
+}
+
+fn save(app: &mut App, name: &str, barcode: &str, extras: ProductExtras) {
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::SaveProduct {
+        id: None,
+        name: name.into(),
+        price: "3500".into(),
+        barcode: barcode.into(),
+        extras,
+    });
+    assert_eq!(app.view().error, "");
+    app.handle(Intent::Back);
+}
+
+fn dus(barcode: &str) -> ProductExtras {
+    ProductExtras {
+        pack_name: "".into(),
+        pack_size: "40".into(),
+        pack_price: "130.000".into(),
+        pack_barcode: barcode.into(),
+        min_stock: "10".into(),
+    }
+}
+
+/// Opens the products screen with `name` picked for editing.
+fn edit(app: &mut App, name: &str) -> String {
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::Search(name.into()));
+    app.handle(Intent::PickProduct(0));
+    app.view().editing.unwrap().id
+}
+
+#[test]
+fn a_box_can_be_scanned_and_searched_for() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    scan(&mut app, "222");
+    scan(&mut app, "111");
+    let rows = app.view().rows;
+    assert_eq!(
+        (rows[0].name.as_str(), rows[0].subtotal.as_str()),
+        ("Mie (dus)", "130.000")
+    );
+    assert_eq!(rows[1].name, "Mie");
+    pay(&mut app, "");
+    app.handle(Intent::CloseDone);
+    app.handle(Intent::OpenReport);
+    let best: Vec<String> = report(&app).best.iter().map(|b| b.name.clone()).collect();
+    assert_eq!(best, ["Mie (dus)", "Mie"]);
+    app.handle(Intent::Back);
+    scan(&mut app, "222");
+    app.handle(Intent::OpenSearch);
+    app.handle(Intent::Search("mie".into()));
+    let names: Vec<String> = app.view().search.iter().map(|p| p.name.clone()).collect();
+    assert_eq!(names, ["Indomie", "Mie", "Mie (dus isi 40)"]);
+    app.handle(Intent::Pick(2));
+    assert_eq!(app.view().rows[0].qty, "2");
+    app.handle(Intent::OpenSearch);
+    app.handle(Intent::Search("222".into()));
+    assert_eq!(
+        app.view().search[0].name,
+        "Mie (dus isi 40)",
+        "its own barcode first"
+    );
+}
+
+#[test]
+fn half_a_pack_or_a_scan_in_its_fields_is_refused() {
+    let mut app = app();
+    app.handle(Intent::OpenProducts);
+    let good = dus("");
+    for bad in [
+        ProductExtras {
+            pack_size: "".into(),
+            ..good.clone()
+        },
+        ProductExtras {
+            pack_size: "1".into(),
+            ..good.clone()
+        },
+        ProductExtras {
+            pack_size: "8992761002015".into(),
+            ..good.clone()
+        },
+        ProductExtras {
+            pack_price: "".into(),
+            ..good.clone()
+        },
+        ProductExtras {
+            pack_price: "0".into(),
+            ..good.clone()
+        },
+        ProductExtras {
+            min_stock: "8992761002015".into(),
+            ..good.clone()
+        },
+    ] {
+        app.handle(Intent::SaveProduct {
+            id: None,
+            name: "Mie".into(),
+            price: "3500".into(),
+            barcode: "".into(),
+            extras: bad.clone(),
+        });
+        assert!(!app.view().error.is_empty(), "{bad:?}");
+    }
+    assert_eq!(app.view().products.len(), 1);
+}
+
+#[test]
+fn editing_shows_and_keeps_the_pack() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    edit(&mut app, "111");
+    let p = app.view().editing.unwrap();
+    assert_eq!(
+        p.extras,
+        ProductExtras {
+            pack_name: "dus".into(),
+            ..dus("222")
+        }
+    );
+}
+
+#[test]
+fn goods_received_and_counted_show_in_boxes() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    let id = edit(&mut app, "111");
+    app.handle(Intent::OpenStockIn(id.clone()));
+    assert_eq!(app.view().dialog, Dialog::StockIn { in_pack: true });
+    app.handle(Intent::StockIn {
+        count: "3".into(),
+        price: "110.000".into(),
+    });
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert!(app.view().notice.contains("3 dus"), "{}", app.view().notice);
+    assert_eq!(app.view().products[0].stock, "3 dus");
+    let stock = app.view().editing.unwrap();
+    assert_eq!(
+        (stock.stock.as_str(), stock.average.as_str()),
+        ("3 dus", "2.750")
+    );
+    app.handle(Intent::OpenStockIn(id.clone()));
+    app.handle(Intent::StockUnit);
+    app.handle(Intent::StockIn {
+        count: "5".into(),
+        price: "".into(),
+    });
+    assert_eq!(app.view().products[0].stock, "3 dus 5 pcs");
+    app.handle(Intent::OpenStockCount(id.clone()));
+    app.handle(Intent::StockCount {
+        packs: "".into(),
+        pieces: "".into(),
+    });
+    assert_eq!(
+        app.view().dialog,
+        Dialog::StockCount,
+        "nothing typed is not zero"
+    );
+    app.handle(Intent::StockCount {
+        packs: "2".into(),
+        pieces: "".into(),
+    });
+    assert_eq!(app.view().products[0].stock, "2 dus");
+    app.handle(Intent::OpenStockCard(id));
+    let moves = app.view().stock_card;
+    let got: Vec<(&str, &str, &str)> = moves
+        .iter()
+        .map(|m| (m.kind.as_str(), m.qty.as_str(), m.balance.as_str()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("Hitung stok", "-45", "80"),
+            ("Barang masuk", "+5", "125"),
+            ("Barang masuk", "+120", "120")
+        ]
+    );
+    app.handle(Intent::Escape);
+    assert_eq!(
+        (app.view().dialog, app.view().screen),
+        (Dialog::None, Screen::Products)
+    );
+}
+
+#[test]
+fn a_scan_into_the_stock_fields_changes_nothing() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    let id = edit(&mut app, "111");
+    app.handle(Intent::OpenStockIn(id));
+    for (count, price) in [
+        ("8992761002015", ""),
+        ("0", ""),
+        ("", ""),
+        ("2", "8992761002015"),
+    ] {
+        app.handle(Intent::StockIn {
+            count: count.into(),
+            price: price.into(),
+        });
+        assert!(
+            matches!(app.view().dialog, Dialog::StockIn { .. }),
+            "{count} {price}"
+        );
+        assert!(!app.view().error.is_empty());
+    }
+    assert_eq!(app.view().products[0].stock, "");
+}
+
+#[test]
+fn a_note_that_exceeds_the_stock_is_marked_and_still_sold() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    assert_eq!(
+        app.view().rows[0].warning,
+        "",
+        "never counted, so no word about stock"
+    );
+    app.handle(Intent::RemoveSelected);
+    let id = edit(&mut app, "Indomie");
+    app.handle(Intent::OpenStockCount(id));
+    app.handle(Intent::StockCount {
+        packs: "".into(),
+        pieces: "1".into(),
+    });
+    app.handle(Intent::Back);
+    scan(&mut app, INDOMIE);
+    assert_eq!(app.view().rows[0].warning, "");
+    scan(&mut app, INDOMIE);
+    assert_eq!(app.view().rows[0].warning, "stok tercatat 1 pcs");
+    pay(&mut app, "");
+    app.handle(Intent::CloseDone);
+    scan(&mut app, INDOMIE);
+    assert_eq!(app.view().rows[0].warning, "stok tercatat -1 pcs");
+    app.handle(Intent::RemoveSelected);
+    app.handle(Intent::OpenProducts);
+    let view = app.view();
+    assert_eq!(
+        (view.products[0].stock.as_str(), view.products[0].low),
+        ("-1 pcs", true)
+    );
+}
+
+#[test]
+fn low_stock_can_be_listed_alone() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    let id = edit(&mut app, "111");
+    app.handle(Intent::OpenStockCount(id));
+    app.handle(Intent::StockCount {
+        packs: "".into(),
+        pieces: "10".into(),
+    });
+    app.handle(Intent::Search("".into()));
+    assert_eq!((app.view().products.len(), app.view().low_count), (2, 1));
+    app.handle(Intent::ToggleLow);
+    assert_eq!(app.view().products[0].name, "Mie");
+    assert_eq!((app.view().products.len(), app.view().only_low), (1, true));
+    app.handle(Intent::ToggleLow);
+    assert_eq!(app.view().products.len(), 2);
+}
+
+#[test]
+fn the_report_tells_profit_and_what_it_leaves_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    let id = edit(&mut app, "Indomie");
+    app.handle(Intent::OpenStockIn(id));
+    app.handle(Intent::StockIn {
+        count: "10".into(),
+        price: "2.500".into(),
+    });
+    app.handle(Intent::Back);
+    save(&mut app, "Teh", "333", ProductExtras::default());
+    buy(&mut app, 2);
+    app.handle(Intent::OpenReport);
+    assert_eq!(
+        (
+            report(&app).profit.as_str(),
+            report(&app).profit_note.as_str()
+        ),
+        ("2.000", "")
+    );
+    app.handle(Intent::Back);
+    scan(&mut app, "333");
+    pay(&mut app, "");
+    app.handle(Intent::CloseDone);
+    app.handle(Intent::OpenReport);
+    assert_eq!(report(&app).profit, "2.000");
+    assert!(
+        report(&app).profit_note.contains("3.500"),
+        "{}",
+        report(&app).profit_note
+    );
+}
+
+#[test]
+fn a_short_product_code_can_still_be_a_count() {
+    let mut app = app();
+    save(&mut app, "Es batu", "12", ProductExtras::default());
+    let id = edit(&mut app, "Es batu");
+    app.handle(Intent::OpenStockIn(id));
+    app.handle(Intent::StockIn {
+        count: "12".into(),
+        price: "".into(),
+    });
+    assert_eq!(
+        app.view().products[0].stock,
+        "12 pcs",
+        "{}",
+        app.view().error
+    );
+}
+
+#[test]
+fn the_same_goods_with_a_pack_are_not_taken_for_a_double_enter() {
+    let mut app = app();
+    app.handle(Intent::OpenProducts);
+    let save = |extras| Intent::SaveProduct {
+        id: None,
+        name: "Mie".into(),
+        price: "3500".into(),
+        barcode: "".into(),
+        extras,
+    };
+    app.handle(save(ProductExtras::default()));
+    app.handle(save(ProductExtras::default()));
+    assert_eq!(app.view().products.len(), 2);
+    app.handle(save(dus("")));
+    assert_eq!(app.view().products.len(), 3);
 }

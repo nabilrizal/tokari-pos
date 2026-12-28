@@ -1,0 +1,133 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, MoveItem } from "theme.slint";
+import { Modal, Cell, Label, ErrorText } from "widgets.slint";
+
+export component StockInDialog inherits Modal {
+    in property <string> name;
+    in property <string> now;
+    in property <string> pack;
+    in property <string> pack-size;
+    in property <bool> in-pack;
+    in property <string> error;
+    property <string> unit: root.in-pack ? root.pack : "pcs";
+    callback save(string, string);
+    callback toggle-unit();
+    callback cancel();
+
+    card-width: 560px;
+
+    Text { text: @tr("Barang masuk: {}", root.name); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    Label { text: root.now == "" ? @tr("Stok belum pernah dicatat.") : @tr("Stok sekarang {}.", root.now); }
+    if root.pack != "": HorizontalLayout {
+        alignment: start;
+        Btn {
+            text: root.in-pack ? @tr("Ctrl+U Hitung per pcs") : @tr("Ctrl+U Hitung per {} isi {}", root.pack, root.pack-size);
+            clicked => { root.toggle-unit(); count.focus(); }
+        }
+    }
+    count := LineEdit {
+        placeholder-text: @tr("Jumlah {} yang masuk", root.unit);
+        font-size: Theme.large;
+        accessible-label: @tr("Jumlah masuk");
+        accepted => { price.focus(); price.select-all(); }
+        init => { self.focus(); }
+    }
+    price := LineEdit {
+        placeholder-text: @tr("Harga beli per {}, boleh kosong", root.unit);
+        font-size: Theme.large;
+        accessible-label: @tr("Harga beli");
+        accepted => { root.save(count.text, self.text); self.select-all(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan stok"); primary: true; clicked => { root.save(count.text, price.text); } }
+    }
+}
+
+export component StockCountDialog inherits Modal {
+    in property <string> name;
+    in property <string> now;
+    in property <string> pack;
+    in property <string> pack-size;
+    in property <string> error;
+    callback save(string, string);
+    callback cancel();
+
+    card-width: 560px;
+
+    Text { text: @tr("Hitung stok: {}", root.name); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    Label { text: root.now == "" ? @tr("Stok belum pernah dicatat.") : @tr("Stok tercatat {}. Isi jumlah yang benar-benar ada di rak.", root.now); }
+    packs := LineEdit {
+        visible: root.pack != "";
+        height: root.pack != "" ? self.preferred-height : 0px;
+        enabled: root.pack != "";
+        placeholder-text: @tr("Jumlah {} isi {}", root.pack, root.pack-size);
+        font-size: Theme.large;
+        accessible-label: @tr("Jumlah satuan besar");
+        accepted => { pieces.focus(); pieces.select-all(); }
+    }
+    pieces := LineEdit {
+        placeholder-text: root.pack != "" ? @tr("Jumlah pcs lepas") : @tr("Jumlah pcs");
+        font-size: Theme.large;
+        accessible-label: @tr("Jumlah pcs");
+        accepted => { root.save(packs.text, self.text); self.select-all(); }
+    }
+    init => {
+        if (root.pack != "") { packs.focus(); } else { pieces.focus(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan stok"); primary: true; clicked => { root.save(packs.text, pieces.text); } }
+    }
+}
+
+export component StockCardDialog inherits Modal {
+    in property <string> name;
+    in property <string> now;
+    in property <[MoveItem]> moves;
+    callback cancel();
+
+    card-width: 720px;
+
+    Text { text: @tr("Kartu stok: {}", root.name); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    Label { text: root.now == "" ? @tr("Stok belum pernah dicatat.") : @tr("Stok sekarang {}. Jumlah di bawah dalam pcs.", root.now); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Cell { text: @tr("Waktu"); width: 170px; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Kejadian"); horizontal-stretch: 1; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Oleh"); width: 110px; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Jumlah"); width: 80px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Saldo"); width: 80px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+    }
+    Rectangle {
+        height: 320px;
+        border-color: Theme.line;
+        border-width: 1px;
+        ListView {
+            for item in root.moves: HorizontalLayout {
+                height: 34px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Cell { text: item.time; width: 170px; color: Theme.muted; font-size: 16px; }
+                Cell { text: item.kind; horizontal-stretch: 1; font-size: 16px; }
+                Cell { text: item.user; width: 110px; font-size: 16px; }
+                Cell { text: item.qty; width: 80px; horizontal-alignment: right; font-size: 16px; }
+                Cell { text: item.balance; width: 80px; horizontal-alignment: right; font-weight: 600; font-size: 16px; }
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        Btn { text: @tr("Esc Tutup"); clicked => { root.cancel(); } }
+    }
+}

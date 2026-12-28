@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem } from "theme.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem } from "theme.slint";
 import { SaleScreen } from "sale.slint";
 import { PayDialog, QtyDialog, ConfirmDialog } from "pay.slint";
 import { SearchDialog } from "search.slint";
@@ -13,8 +13,9 @@ import { Btn } from "button.slint";
 import { ReportScreen } from "report.slint";
 import { ReceiptDialog } from "receipt.slint";
 import { ImportDialog } from "import.slint";
+import { StockInDialog, StockCountDialog, StockCardDialog } from "stock.slint";
 
-export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem }
+export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
@@ -80,6 +81,8 @@ export component MainWindow inherits Window {
     in property <string> report-total;
     in property <string> report-notes;
     in property <string> report-items;
+    in property <string> report-profit;
+    in property <string> report-profit-note;
     in property <[BestItem]> report-best;
     in property <[NoteItem]> report-sales;
     in property <int> report-selected;
@@ -109,6 +112,22 @@ export component MainWindow inherits Window {
     in-out property <string> form-name;
     in-out property <string> form-price;
     in-out property <string> form-barcode;
+    in-out property <string> form-pack-name;
+    in-out property <string> form-pack-size;
+    in-out property <string> form-pack-price;
+    in-out property <string> form-pack-barcode;
+    in-out property <string> form-min-stock;
+    /// The product on the form; empty for a new one.
+    in-out property <string> form-id;
+    in property <string> stock-name;
+    in property <string> stock-now;
+    in property <string> stock-average;
+    in property <string> stock-pack;
+    in property <string> stock-pack-size;
+    in property <bool> stock-in-pack;
+    in property <[MoveItem]> stock-card;
+    in property <int> low-count;
+    in property <bool> only-low;
     property <int> new-request;
 
     property <bool> scan-focused;
@@ -166,7 +185,7 @@ export component MainWindow inherits Window {
         self.typed = false;
         self.armed = false;
         // These dialogs have no input field, so the window itself takes the keys.
-        if (self.confirming() || self.dialog == "receipt") { keys.focus(); }
+        if (self.confirming() || self.dialog == "receipt" || self.dialog == "stock-card") { keys.focus(); }
         if (self.dialog == "") {
             self.pay-amount = "";
             self.quick-name = "";
@@ -213,7 +232,18 @@ export component MainWindow inherits Window {
         if (self.screen == "products") {
             if (event.text == Key.UpArrow) { self.picked = max(0, self.picked - 1); return accept; }
             if (event.text == Key.DownArrow) { self.picked = min(self.products.length - 1, self.picked + 1); return accept; }
-            if (self.dialog == "" && event.modifiers.control && event.text.to-lowercase() == "i") {
+            if (self.dialog == "stock-in" && event.modifiers.control && event.text.to-lowercase() == "u") {
+                self.act("stock-unit", []);
+                return accept;
+            }
+            if (self.dialog != "") { return reject; }
+            if (event.modifiers.control && event.text.to-lowercase() == "t") { self.act("toggle-low", []); return accept; }
+            if (event.modifiers.control && self.form-id != "") {
+                if (event.text.to-lowercase() == "m") { self.act("open-stock-in", [self.form-id]); return accept; }
+                if (event.text.to-lowercase() == "h") { self.act("open-stock-count", [self.form-id]); return accept; }
+                if (event.text.to-lowercase() == "k") { self.act("open-stock-card", [self.form-id]); return accept; }
+            }
+            if (event.modifiers.control && event.text.to-lowercase() == "i") {
                 self.pick-import-file();
                 return accept;
             }
@@ -347,6 +377,16 @@ export component MainWindow inherits Window {
             form-name <=> root.form-name;
             form-price <=> root.form-price;
             form-barcode <=> root.form-barcode;
+            form-pack-name <=> root.form-pack-name;
+            form-pack-size <=> root.form-pack-size;
+            form-pack-price <=> root.form-pack-price;
+            form-pack-barcode <=> root.form-pack-barcode;
+            form-min-stock <=> root.form-min-stock;
+            id <=> root.form-id;
+            stock-now: root.stock-now;
+            stock-average: root.stock-average;
+            low-count: root.low-count;
+            only-low: root.only-low;
             pick-import => { root.pick-import-file(); }
             act(name, args) => { root.act(name, args); }
         }
@@ -356,6 +396,8 @@ export component MainWindow inherits Window {
             total: root.report-total;
             notes-count: root.report-notes;
             items: root.report-items;
+            profit: root.report-profit;
+            profit-note: root.report-profit-note;
             best: root.report-best;
             notes: root.report-sales;
             selected: root.report-selected;
@@ -471,6 +513,32 @@ export component MainWindow inherits Window {
             toggle-update => { root.toggle-update(); }
             save-failures => { root.act("save-failures", []); }
             accept => { root.confirm(); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "stock-in": StockInDialog {
+            name: root.stock-name;
+            now: root.stock-now;
+            pack: root.stock-pack;
+            pack-size: root.stock-pack-size;
+            in-pack: root.stock-in-pack;
+            error: root.error;
+            save(count, price) => { root.act("stock-in", [count, price]); }
+            toggle-unit => { root.act("stock-unit", []); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "stock-count": StockCountDialog {
+            name: root.stock-name;
+            now: root.stock-now;
+            pack: root.stock-pack;
+            pack-size: root.stock-pack-size;
+            error: root.error;
+            save(packs, pieces) => { root.act("stock-count", [packs, pieces]); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "stock-card": StockCardDialog {
+            name: root.stock-name;
+            now: root.stock-now;
+            moves: root.stock-card;
             cancel => { root.act("escape", []); }
         }
         if root.dialog == "clear": ConfirmDialog {

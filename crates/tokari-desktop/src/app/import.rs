@@ -58,7 +58,14 @@ fn changes(plan: &ImportPlan) -> Vec<(u32, String)> {
         }
         _ => None,
     });
-    low.chain(changed).collect()
+    let costs = plan.doubtful_costs().filter_map(|i| {
+        let (cost, price) = (format_rupiah(i.cost?), format_rupiah(i.price));
+        Some((
+            i.row,
+            format!("{}: modal {cost}, harga jual {price}, periksa lagi", i.name),
+        ))
+    });
+    low.chain(changed).chain(costs).collect()
 }
 
 impl App {

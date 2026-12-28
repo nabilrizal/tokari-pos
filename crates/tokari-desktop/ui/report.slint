@@ -7,10 +7,12 @@ component Figure inherits Panel {
     in property <string> title;
     in property <string> value;
     horizontal-stretch: 1;
+    min-width: 0px;
+    preferred-width: 200px;
     VerticalLayout {
         padding: 14px;
         spacing: 2px;
-        Text { text: root.title; color: Theme.muted; font-size: Theme.small; }
+        Text { text: root.title; color: Theme.muted; font-size: Theme.small; overflow: elide; }
         Text { text: root.value; color: Theme.ink; font-size: Theme.large; font-weight: 700; overflow: elide; }
     }
 }
@@ -21,6 +23,8 @@ export component ReportScreen inherits Rectangle {
     in property <string> total;
     in property <string> notes-count;
     in property <string> items;
+    in property <string> profit;
+    in property <string> profit-note;
     in property <[BestItem]> best;
     in property <[NoteItem]> notes;
     in property <int> selected;
@@ -57,9 +61,11 @@ export component ReportScreen inherits Rectangle {
             spacing: 12px;
             vertical-stretch: 0;
             Figure { title: @tr("Omzet"); value: "Rp " + root.total; }
+            Figure { title: @tr("Laba kotor"); value: "Rp " + root.profit; }
             Figure { title: @tr("Nota"); value: root.notes-count; }
             Figure { title: @tr("Barang terjual"); value: root.items; }
         }
+        if root.profit-note != "": Text { text: root.profit-note; color: Theme.muted; font-size: Theme.small; overflow: elide; }
         HorizontalLayout {
             spacing: 12px;
             vertical-stretch: 1;

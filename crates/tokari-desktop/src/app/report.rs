@@ -4,6 +4,7 @@ use chrono::{Datelike, Days, NaiveDate};
 use tokari_core::{CoreError, DayReport, Session};
 use tokari_domain::format_rupiah;
 
+use super::stock::unit_label;
 use super::{App, Dialog, Effect, Intent, Screen};
 
 pub(super) struct Opened {
@@ -34,6 +35,9 @@ pub struct ReportView {
     pub total: String,
     pub notes: String,
     pub items: String,
+    pub profit: String,
+    /// What the profit leaves out, if anything.
+    pub profit_note: String,
     pub best: Vec<BestView>,
     pub sales: Vec<NoteView>,
     pub selected: usize,
@@ -131,11 +135,19 @@ impl App {
             total: format_rupiah(day.summary.total),
             notes: day.summary.sales.to_string(),
             items: whole(day.summary.qty.0),
+            profit: format_rupiah(day.summary.profit),
+            profit_note: match day.summary.without_cost.0 {
+                0 => String::new(),
+                _ => format!(
+                    "Laba kotor belum menghitung penjualan Rp {} yang modalnya belum diisi.",
+                    format_rupiah(day.summary.without_cost)
+                ),
+            },
             best: day
                 .best
                 .iter()
                 .map(|b| BestView {
-                    name: b.name.clone(),
+                    name: unit_label(&b.name, &b.unit_name),
                     qty: whole(b.qty.0),
                     total: format_rupiah(b.total),
                 })

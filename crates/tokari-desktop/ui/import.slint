@@ -52,8 +52,8 @@ export component ImportDialog inherits Modal {
     }
     Label {
         text: root.update-existing
-            ? @tr("Barang yang barcodenya sudah ada mendapat nama dan harga dari berkas.")
-            : @tr("Barang yang sudah ada dilewati, nama dan harganya tidak berubah.");
+            ? @tr("Barang yang sudah ada mendapat nama, harga, dan barcode dari berkas. Stok dan modalnya tetap.")
+            : @tr("Barang yang sudah ada dilewati, tidak ada yang berubah.");
     }
     HorizontalLayout {
         alignment: start;

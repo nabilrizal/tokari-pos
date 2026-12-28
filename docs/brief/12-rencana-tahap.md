@@ -101,9 +101,9 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 - [ ] Kelola produk, ubah massal, riwayat harga
 - [ ] Impor dan ekspor Excel dengan laporan baris gagal (impor selesai di 0.3.0)
 - [ ] Label rak dan barcode sebagai PDF
-- [ ] Barang masuk, diskon bertingkat, bonus, utang supplier
-- [ ] Opname, penyesuaian, kartu stok, stok minimum
-- [ ] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional (laporan harian selesai di 0.3.0)
+- [ ] Barang masuk (dasar selesai di 0.4.0), diskon bertingkat, bonus, utang supplier
+- [x] Opname, penyesuaian, kartu stok, stok minimum (0.4.0)
+- [ ] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional (laporan harian selesai di 0.3.0, laba kotor di 0.4.0)
 
 **Syarat lanjut:** impor 10.000 produk berhasil, dan setiap angka laporan bisa ditelusuri ke nota
 

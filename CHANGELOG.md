@@ -1,5 +1,21 @@
 # Catatan perubahan
 
+## 0.4.0 - 2026-12-28
+
+- Satuan besar per barang, misalnya dus isi 40, dengan harga dan barcode sendiri
+- Stok: barang masuk, hitung stok, kartu stok, stok minimum, dan daftar stok
+  menipis. Barang yang belum pernah dihitung tidak dipantau
+- Barang tetap bisa dijual saat stok tercatat habis; barisnya ditandai dan stok
+  menjadi minus
+- Modal rata-rata dari harga beli, dan laba kotor di laporan harian. Penjualan
+  yang modalnya belum diisi disebutkan terpisah
+- Ekspor laporan memuat satuan, modal, dan laba
+- Impor menerima kolom `stok` dan `modal` untuk barang baru
+- Barang yang dulu disimpan tanpa barcode tidak lagi menjadi ganda saat berkas
+  impor memuat barcodenya
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.3.0 tidak bisa membuka data 0.4.0
+
 ## 0.3.0 - 2026-12-28
 
 - Laporan harian (Ctrl+R): omzet, jumlah nota, barang terlaris, dan daftar nota
