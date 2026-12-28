@@ -44,23 +44,22 @@ export component ReportScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 8px;
             Heading { text: root.full ? @tr("Laporan") : @tr("Nota"); }
-            Rectangle { width: 12px; }
-            Btn { text: "←"; clicked => { root.act("report-day", ["-1"]); } }
+            Btn { compact: true; text: "←"; clicked => { root.act("report-day", ["-1"]); } }
             Text {
                 text: root.date + (root.today ? @tr(" (hari ini)") : "");
                 color: Theme.ink;
                 font-size: Theme.body;
                 font-weight: 700;
-                min-width: 290px;
+                min-width: 240px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
-            if !root.today: Btn { text: "→"; clicked => { root.act("report-day", ["1"]); } }
+            if !root.today: Btn { compact: true; text: "→"; clicked => { root.act("report-day", ["1"]); } }
             Rectangle { horizontal-stretch: 1; }
-            Btn { text: @tr("Ctrl+F Cari nota"); clicked => { root.act("open-find-note", []); } }
-            if root.full: Btn { text: @tr("Ctrl+O Lainnya"); clicked => { root.act("open-office", []); } }
-            if root.full: Btn { text: @tr("Ctrl+E Ekspor"); clicked => { root.act("export-report", []); } }
-            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+            Btn { compact: true; text: @tr("Ctrl+F Cari nota"); clicked => { root.act("open-find-note", []); } }
+            if root.full: Btn { compact: true; text: @tr("Ctrl+O Lainnya"); clicked => { root.act("open-office", []); } }
+            if root.full: Btn { compact: true; text: @tr("Ctrl+E Ekspor"); clicked => { root.act("export-report", []); } }
+            Btn { compact: true; text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
         if root.notice != "" || root.error != "": Notice { text: root.error != "" ? root.error : root.notice; }
         if root.full: HorizontalLayout {

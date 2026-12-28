@@ -341,7 +341,7 @@ impl App {
             text("Jatuh tempo, dalam hari", days.to_string()),
         ];
         self.ask_form(
-            Form::new(FormKind::BuyHead, "Kepala faktur", fields, "Lanjut")
+            Form::new(FormKind::BuyHead, "Data faktur", fields, "Lanjut")
                 .hint("Nama yang belum ada menjadi supplier baru."),
         );
         Ok(())

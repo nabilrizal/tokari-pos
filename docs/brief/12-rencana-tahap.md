@@ -80,7 +80,7 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 - [x] Multi-satuan, multi-barcode, dan tampilan dus + pcs (0.8.0)
 - [x] Harga eceran, grosir, member, dan bertingkat (0.8.0)
 - [x] Diskon item dan nota, pembagian proporsional, pembulatan (0.8.0)
-- [ ] Buku mutasi stok dan modal rata-rata bergerak
+- [x] Buku mutasi stok dan modal rata-rata bergerak (0.4.0, koreksi di 0.9.0)
 - [x] Kerangka tarif pajak berdasarkan tanggal berlaku (0.8.0)
 
 **Syarat lanjut:** jumlah mutasi selalu sama dengan saldo pada uji data acak, dan contoh hitungan dari toko cocok
@@ -91,7 +91,7 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 - [x] Tahan dan panggil nota, undo, pemulihan nota (KSR-06, 11, 13)
 - [x] Barang timbang dan harga terbuka (KSR-09) (0.8.0, barcode timbangan belum)
 - [x] Bayar campuran, QRIS statis, catat EDC (BYR-01, 02, 03, 05) (0.6.0)
-- [x] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05) (0.6.0, kecuali kategori uang keluar)
+- [x] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05) (0.6.0, kategori uang keluar di 0.9.0)
 - [x] Retur, tukar, void dengan izin (KSR-16) (0.5.0, tukar di 0.8.0)
 - [x] Kasbon, limit, dan cicilan (BYR-07, PLG-01, PLG-02) (0.6.0)
 - [ ] Uji printer fisik 58 mm dan 80 mm, laci, dan koneksi COM
@@ -100,12 +100,12 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 
 ## M5 - Produk, pembelian, stok, laporan
 
-- [ ] Kelola produk, ubah massal, riwayat harga
+- [ ] Kelola produk, ubah massal, riwayat harga (kategori dan riwayat harga selesai di 0.9.0)
 - [ ] Impor dan ekspor Excel dengan laporan baris gagal (impor selesai di 0.3.0)
 - [ ] Label rak dan barcode sebagai PDF
-- [ ] Barang masuk (dasar selesai di 0.4.0), diskon bertingkat, bonus, utang supplier
-- [x] Opname, penyesuaian, kartu stok, stok minimum (0.4.0)
-- [ ] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional (laporan harian selesai di 0.3.0, laba kotor di 0.4.0)
+- [x] Barang masuk, diskon bertingkat, bonus, utang supplier (0.4.0 dan 0.9.0)
+- [x] Opname, penyesuaian, kartu stok, stok minimum (0.4.0, opname penuh di 0.9.0)
+- [x] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional (0.9.0)
 
 **Syarat lanjut:** impor 10.000 produk berhasil, dan setiap angka laporan bisa ditelusuri ke nota
 

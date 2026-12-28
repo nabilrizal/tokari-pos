@@ -246,16 +246,16 @@ export component ProductsScreen inherits Rectangle {
                     if root.error != "": ErrorText { text: root.error; font-size: 16px; }
                     if root.id != "": HorizontalLayout {
                         spacing: 8px;
-                        if root.rights.receive: Btn { text: @tr("Ctrl+M Barang masuk"); height: 38px; clicked => { root.act("open-stock-in", [root.id]); } }
-                        if root.rights.receive: Btn { text: @tr("Ctrl+H Hitung stok"); height: 38px; clicked => { root.act("open-stock-count", [root.id]); } }
+                        if root.rights.receive: Btn { text: @tr("Ctrl+M Barang masuk"); height: 36px; clicked => { root.act("open-stock-in", [root.id]); } }
+                        if root.rights.receive: Btn { text: @tr("Ctrl+H Hitung stok"); height: 36px; clicked => { root.act("open-stock-count", [root.id]); } }
                     }
                     if root.id != "": HorizontalLayout {
                         spacing: 8px;
-                        Btn { text: @tr("Ctrl+K Kartu stok"); height: 38px; clicked => { root.act("open-stock-card", [root.id]); } }
-                        if root.rights.office: Btn { text: @tr("Ctrl+D Rincian"); height: 38px; clicked => { root.act("open-details", [root.id]); } }
+                        Btn { text: @tr("Ctrl+K Kartu stok"); height: 36px; clicked => { root.act("open-stock-card", [root.id]); } }
+                        if root.rights.office: Btn { text: @tr("Ctrl+D Rincian"); height: 36px; clicked => { root.act("open-details", [root.id]); } }
                         if root.rights.price: Btn {
                             text: root.confirm-archive ? @tr("Tekan lagi") : @tr("Arsipkan");
-                            height: 38px;
+                            height: 36px;
                             clicked => {
                                 if (root.confirm-archive) {
                                     root.act("archive", [root.id]);
@@ -268,9 +268,9 @@ export component ProductsScreen inherits Rectangle {
                     }
                     if root.rights.price: HorizontalLayout {
                         spacing: 8px;
-                        if root.id != "": Btn { compact: true; text: @tr("Ctrl+U Satuan"); height: 38px; clicked => { root.act("open-units", [root.id]); } }
-                        if root.id != "": Btn { compact: true; text: @tr("Ctrl+G Harga khusus"); height: 38px; clicked => { root.act("open-offers", [root.id]); } }
-                        Btn { compact: true; text: @tr("Ctrl+N Baru"); height: 38px; clicked => { root.new-product(); } }
+                        if root.id != "": Btn { compact: true; text: @tr("Ctrl+U Satuan"); height: 36px; clicked => { root.act("open-units", [root.id]); } }
+                        if root.id != "": Btn { compact: true; text: @tr("Ctrl+G Harga khusus"); height: 36px; clicked => { root.act("open-offers", [root.id]); } }
+                        Btn { compact: true; text: @tr("Ctrl+N Baru"); height: 36px; clicked => { root.new-product(); } }
                     }
                 }
             }

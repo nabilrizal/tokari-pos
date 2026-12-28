@@ -1440,6 +1440,13 @@ fn the_new_screens_fit_a_small_laptop() {
     assert!(ui.ui.get_cash_open());
     assert!(right_margin_is_clear(&ui), "cash");
     ui.command(Key::Escape);
+    ui.ctrl("r");
+    assert!(right_margin_is_clear(&ui), "report today");
+    ui.command(Key::LeftArrow);
+    assert!(right_margin_is_clear(&ui), "report yesterday");
+    ui.command(Key::Escape);
+    ui.ctrl("k");
+    ui.command(Key::Escape);
     ui.ctrl(",");
     ui.ctrl("u");
     assert!(right_margin_is_clear(&ui), "users");
@@ -2155,6 +2162,13 @@ fn the_back_office_fits_a_small_laptop() {
     ui.window.set_size(PhysicalSize::new(1000, 600));
     buy_aqua(&mut ui);
     assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.enter();
+    assert_eq!(ui.ui.get_office_title(), "Aqua");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.ctrl("k");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
     for _ in 0..2 {
         ui.command(Key::Escape);
     }

@@ -376,7 +376,7 @@ impl App {
                 "Harga",
                 "Diskon",
                 "Bersih",
-                "Modal dasar",
+                "Modal satuan dasar",
             ],
         );
         report.table.period = match form.invoice.trim() {
@@ -676,10 +676,10 @@ impl App {
             }
             Page::Entries { .. } | Page::Customer(_) | Page::Prices(_) => {}
             Page::Buying => {
-                add("k", "Kepala faktur");
+                add("k", "Data faktur");
                 add("d", "Hapus baris");
                 add("b", "Buang");
-                add("s", "Simpan");
+                add("s", "Simpan faktur");
             }
             Page::Purchase(_) => {
                 add("k", "Koreksi harga");
@@ -696,16 +696,16 @@ impl App {
                 add("b", "Batalkan");
                 add("s", "Selesai");
             }
-            Page::Stocktake => add("n", "Mulai"),
+            Page::Stocktake => add("n", "Mulai opname"),
             Page::Product(_) => {
                 if may(Right::ChangePrice) {
-                    add("k", "Kategori dan rak");
+                    add("k", "Rincian");
                 }
                 if may(Right::Receive) {
-                    add("r", "Rusak atau hilang");
+                    add("r", "Sesuaikan");
                 }
                 if may(Right::Purchase) {
-                    add("m", "Ubah modal");
+                    add("m", "Modal");
                 }
                 add("h", "Riwayat harga");
             }
@@ -967,7 +967,7 @@ impl App {
                     .buy_item(hit.product_id(), unit.map(String::as_str))?;
                 self.ask_line(item, None)
             }
-            Some(Page::Stocktake) => self.ask_count(&hit.product_id().to_string()),
+            Some(Page::Stocktake) => self.ask_count(hit.product_id()),
             _ => Ok(()),
         }
     }

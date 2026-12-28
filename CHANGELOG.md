@@ -1,5 +1,29 @@
 # Catatan perubahan
 
+## 0.9.0 - 2026-12-29
+
+- Menu Toko (Ctrl+O): pembelian, supplier, biaya, opname, dan semua laporan
+- Faktur supplier dengan banyak barang: diskon bertingkat seperti `10%+5%`,
+  bonus, diskon faktur, PPN, dan ongkir. Semuanya masuk ke modal per barang
+- Utang supplier: jatuh tempo, bayar sebagian, dan riwayat. Faktur yang salah
+  bisa dikoreksi harganya atau dibatalkan
+- Modal yang terlanjur salah bisa diubah dari rincian barang. Laba nota yang
+  sudah terjual tidak berubah, selisihnya tampil di laba rugi
+- Opname satu rak atau seluruh toko. Penjualan setelah barang dihitung ikut
+  diperhitungkan
+- Barang rusak, hilang, atau dipakai sendiri dicatat dengan sebabnya
+- Kategori, merek, dan rak per barang, riwayat harga beli dan jual, dan aturan
+  saat stok kurang: biarkan, beri peringatan, atau tolak
+- Biaya toko dengan kategori. Uang keluar dari laci juga memakai kategori itu
+- Laporan per jam, hari, bulan, kasir, cara bayar, nota, barang, kategori, dan
+  merek; laba rugi; nilai stok; penyesuaian stok; kasbon; utang supplier; dan
+  batal, retur, serta buka laci. Enter membuka rincian sampai ke notanya
+- Ekspor Excel, PDF A4, dan CSV dari setiap laporan
+- Pemeriksaan harian: stok, utang, dan kas dicocokkan dengan catatannya
+- Tombol di Laporan tidak lagi terpotong di layar kecil
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.8.0 tidak bisa membuka data 0.9.0
+
 ## 0.8.0 - 2026-12-29
 
 - Diskon per barang atau seluruh nota, persen atau rupiah (F5). Di atas batas

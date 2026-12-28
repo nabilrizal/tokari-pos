@@ -28,19 +28,23 @@ perlu server, browser, atau runtime tambahan.
 |---|---|
 | ![Retur barang](docs/screenshots/retur.png) | ![Hitung uang di laci](docs/screenshots/kas.png) |
 
+| Faktur supplier | Laba rugi |
+|---|---|
+| ![Faktur supplier](docs/screenshots/pembelian.png) | ![Laba rugi](docs/screenshots/laba-rugi.png) |
+
 ![Kelola produk](docs/screenshots/produk.png)
 
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.8.0-setup.exe`.
+   unduh `tokari-pos-0.9.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.8.0-setup.exe
+   Get-FileHash .\tokari-pos-0.9.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -56,6 +60,10 @@ Butuh Windows 10 atau 11 64-bit.
 - Produk dengan nama, harga, barcode, dan satuan besar (misalnya dus isi 40)
 - Stok: barang masuk, hitung stok, kartu stok, dan daftar stok menipis
 - Modal rata-rata dan laba kotor harian
+- Faktur supplier dengan diskon bertingkat, bonus, PPN, dan ongkir, serta utang dan pembayarannya
+- Opname satu rak atau seluruh toko, dan catatan barang rusak atau hilang
+- Kategori, merek, rak, dan riwayat harga
+- Biaya toko dan laba rugi
 - Jual lewat scan atau pencarian, seluruhnya bisa lewat keyboard
 - Diskon per barang dan per nota, harga grosir, member, jumlah tertentu, dan per pelanggan
 - Banyak satuan dan barcode per barang, barang timbang, dan harga yang diketik kasir
@@ -71,12 +79,13 @@ Butuh Windows 10 atau 11 64-bit.
 - Peringatan bila Windows gagal mencetak struk
 - Struk PDF, pratinjau, dan cetak ulang bertanda SALINAN
 - Log audit berantai (SHA-256)
-- Laporan penjualan harian, dengan ekspor CSV
+- Laporan harian dan 15 laporan lain, bisa dibuka sampai ke notanya, dengan ekspor Excel, PDF, dan CSV
+- Pemeriksaan harian stok, utang, dan kas terhadap catatannya
 - Impor barang dari Excel atau CSV
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: supplier, promo berjadwal, barcode timbangan, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
+Belum ada: pesanan ke supplier (PO), konsinyasi, kedaluwarsa, promo berjadwal, barcode timbangan, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
 
 ## Tombol
 
@@ -103,7 +112,9 @@ Belum ada: supplier, promo berjadwal, barcode timbangan, dan katalog barang. Lih
 | Esc | Tutup dialog, atau kosongkan nota |
 | Ctrl+S | Simpan struk sebagai PDF |
 | Ctrl+K | Kas (di layar jual) |
+| Ctrl+O | Toko: pembelian, supplier, biaya, opname, dan laporan (di layar jual) |
 | Ctrl+P | Produk (Ctrl+N: produk baru) |
+| Ctrl+D | Rincian barang: kategori, penyesuaian, modal, dan riwayat harga, untuk produk yang sedang dibuka |
 | Ctrl+M | Barang masuk, untuk produk yang sedang dibuka |
 | Ctrl+H | Hitung stok, untuk produk yang sedang dibuka |
 | Ctrl+K | Kartu stok, untuk produk yang sedang dibuka |
@@ -126,7 +137,7 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 | Backup otomatis | `%LOCALAPPDATA%\TokariPOS\backup\` |
 | Catatan galat | `%LOCALAPPDATA%\TokariPOS\log\` |
 | Struk PDF | `Documents\Tokari\struk\` |
-| Laporan CSV | `Documents\Tokari\laporan\` |
+| Laporan (Excel, PDF, CSV) | `Documents\Tokari\laporan\` |
 | Templat dan daftar gagal impor | `Documents\Tokari\` |
 
 Aplikasi tidak mengirim data ke mana pun. Bila folder `Documents` Anda
@@ -157,8 +168,8 @@ sendiri.
 | Peran | Bisa |
 |---|---|
 | Pemilik | Semuanya |
-| Admin | Semuanya, kecuali mengatur pemilik dan admin lain. Modal, laba, dan laporan bila diizinkan pemilik |
-| Supervisor | Berjualan, membatalkan, meretur, dan memberi izin kepada kasir |
+| Admin | Semuanya, kecuali mengatur pemilik dan admin lain. Modal, laba, pembelian, biaya, dan laporan bila diizinkan pemilik |
+| Supervisor | Berjualan, membatalkan, meretur, dan memberi izin kepada kasir. Modal, pembelian, dan biaya bila diizinkan pemilik |
 | Gudang | Barang masuk. Hasil hitung stok perlu izin |
 | Kasir | Berjualan dan memegang kas |
 
@@ -179,15 +190,50 @@ Pilih barang di layar Produk, lalu tekan **Ctrl+M** untuk barang masuk atau
 tiap kali terjual. Barang yang belum pernah diisi tidak dipantau.
 
 Stok yang habis tidak menghalangi penjualan. Barisnya ditandai di layar jual
-dan stoknya menjadi minus sampai Anda menghitung ulang.
+dan stoknya menjadi minus sampai Anda menghitung ulang. Di **Rincian**
+(Ctrl+D, lalu Ctrl+K) aturan ini bisa diubah per barang: biarkan, beri
+peringatan, atau tolak.
 
 Harga beli yang tampak keliru, misalnya harga dus untuk satu pcs, harus
-dikonfirmasi dengan Ctrl+B. Bila terlanjur salah, hitung stok menjadi 0, lalu
-catat lagi barang masuk dengan harga yang benar.
+dikonfirmasi dengan Ctrl+B. Bila terlanjur salah, ubah modalnya di Rincian
+dengan **Ctrl+M**. Barang rusak, hilang, atau dipakai sendiri dicatat di sana
+dengan **Ctrl+R**.
 
 Modal dihitung rata-rata tiap kali barang masuk dengan harga beli. Laba kotor
 adalah harga jual dikurangi modal saat barang itu terjual, jadi mengisi harga
 beli belakangan tidak mengubah laporan yang lama.
+
+## Pembelian dan supplier
+
+Tekan **Ctrl+O**, pilih **Pembelian**, lalu **Ctrl+N**. Isi nama supplier dan
+data fakturnya, lalu scan barangnya satu per satu. Diskon bertingkat ditulis
+seperti `10%+5%`. Bonus ikut masuk stok. Diskon faktur, ongkir, dan PPN dibagi
+ke modal tiap barang. **Ctrl+S** menyimpan faktur; yang belum dibayar menjadi
+utang.
+
+Harga yang salah dikoreksi dari fakturnya dengan **Ctrl+K**, dan faktur
+dibatalkan dengan **Ctrl+B**. Laba nota yang sudah terjual tidak berubah;
+selisihnya tampil sebagai baris tersendiri di laba rugi. Utang dibayar dari
+halaman supplier dengan **Ctrl+T**.
+
+Faktur yang belum disimpan hilang bila aplikasi berhenti.
+
+## Opname
+
+Di **Opname stok**, **Ctrl+N** mulai menghitung satu rak atau seluruh toko. Scan
+barang, isi jumlahnya, lalu **Ctrl+S** bila selesai. Toko boleh tetap berjualan:
+yang terjual setelah barang dihitung ikut diperhitungkan. Barang yang belum
+dihitung dibiarkan, atau dijadikan 0 bila Anda memilihnya.
+
+## Biaya dan laporan
+
+Biaya yang dibayar dari laci dicatat di Kas (Ctrl+K). Yang lain, misalnya
+transfer sewa, dicatat di **Biaya**. Keduanya masuk ke laba rugi.
+
+Semua laporan ada di bawah menu Toko. **Ctrl+P** mengganti periode, **Enter**
+membuka rincian, dan **Ctrl+E** mengekspor ke Excel, PDF, atau CSV. Laba tidak
+menghitung barang yang modalnya belum diisi; jumlahnya ditulis di bawah tabel.
+Laba rugi ini ringkasan untuk pemilik toko, bukan laporan pajak.
 
 ## Harga, diskon, dan PPN
 
@@ -310,7 +356,7 @@ Argon2id untuk PIN, `krilla` untuk PDF, dan Inno Setup untuk installer.
 | `tokari-data` | SQLite, migrasi, dan audit |
 | `tokari-print` | Susun struk, ESC/POS, PDF |
 | `tokari-devices` | Printer Windows dan LAN |
-| `tokari-sheet` | Baca Excel dan CSV, tulis CSV |
+| `tokari-sheet` | Baca dan tulis Excel dan CSV |
 | `tokari-core` | Alur: login, produk, jual, cetak |
 | `tokari-desktop` | Layar dan aplikasi |
 
@@ -348,6 +394,7 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.6.0](docs/superpowers/specs/2026-12-29-tokari-0.6.0-design.md)
 - [Rancangan 0.7.0](docs/superpowers/specs/2026-12-29-tokari-0.7.0-design.md)
 - [Rancangan 0.8.0](docs/superpowers/specs/2026-12-29-tokari-0.8.0-design.md)
+- [Rancangan 0.9.0](docs/superpowers/specs/2026-12-29-tokari-0.9.0-design.md)
 - [Rencana sampai 1.0](docs/rencana-1.0.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)

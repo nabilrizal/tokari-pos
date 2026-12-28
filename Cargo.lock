@@ -5210,7 +5210,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokari-core"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "argon2",
  "chrono",
@@ -5229,7 +5229,7 @@ dependencies = [
 
 [[package]]
 name = "tokari-data"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "rusqlite",
@@ -5241,7 +5241,7 @@ dependencies = [
 
 [[package]]
 name = "tokari-desktop"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
  "dirs",
@@ -5263,7 +5263,7 @@ dependencies = [
 
 [[package]]
 name = "tokari-devices"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "lopdf",
  "pdf-extract",
@@ -5274,14 +5274,14 @@ dependencies = [
 
 [[package]]
 name = "tokari-domain"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "chrono",
 ]
 
 [[package]]
 name = "tokari-print"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "krilla",
  "lopdf",
@@ -5292,7 +5292,7 @@ dependencies = [
 
 [[package]]
 name = "tokari-sheet"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "calamine",
  "csv",
