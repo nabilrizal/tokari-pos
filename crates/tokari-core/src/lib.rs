@@ -21,7 +21,7 @@ pub use catalog::*;
 pub use checkout::Checkout;
 pub use clock::*;
 pub use config::*;
-pub use import::{ImportAction, ImportFailure, ImportItem, ImportPlan};
+pub use import::{ImportAction, ImportFailure, ImportItem, ImportPlan, unlikely_cost};
 pub use printing::PrintJob;
 pub use report::DayReport;
 

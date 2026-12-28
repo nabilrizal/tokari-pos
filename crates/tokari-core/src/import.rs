@@ -49,6 +49,11 @@ pub struct ImportPlan {
     pub failures: Vec<ImportFailure>,
 }
 
+/// Above the selling price, or so low that zeros or a unit went missing.
+pub fn unlikely_cost(cost: Money, price: Money) -> bool {
+    cost > price || cost.0 * 20 < price.0
+}
+
 impl ImportPlan {
     fn count(&self, wanted: fn(&ImportAction) -> bool) -> usize {
         self.items.iter().filter(|i| wanted(&i.action)).count()
@@ -66,8 +71,7 @@ impl ImportPlan {
     /// three zeros.
     pub fn doubtful_costs(&self) -> impl Iterator<Item = &ImportItem> {
         self.items.iter().filter(|i| {
-            i.action == ImportAction::Add
-                && i.cost.is_some_and(|c| c > i.price || c.0 * 20 < i.price.0)
+            i.action == ImportAction::Add && i.cost.is_some_and(|c| unlikely_cost(c, i.price))
         })
     }
 
@@ -139,7 +143,12 @@ fn price(cell: &Cell) -> Result<Money, &'static str> {
 }
 
 fn cost(cell: &Cell) -> Result<Option<Money>, &'static str> {
-    match (cell, amount(cell)) {
+    // The price of a box divided by what is in it is seldom whole.
+    let read = match cell {
+        Cell::Number(n) => whole(n.round()),
+        _ => amount(cell),
+    };
+    match (cell, read) {
         (Cell::Empty, _) | (_, Some(0)) => Ok(None),
         (_, Some(n)) if n <= MAX_PRICE => Ok(Some(Money(n))),
         _ => Err("Modal tidak terbaca. Isi angka saja, contoh 2750."),

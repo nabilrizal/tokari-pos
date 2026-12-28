@@ -1,9 +1,11 @@
 //! Larger units and stock on the products screen.
 
-use tokari_core::{CoreError, PackForm, Session, sellable, sellable_pack};
+use tokari_core::{CoreError, PackForm, Session, sellable, sellable_pack, unlikely_cost};
 use tokari_data::products::ProductRow;
 use tokari_data::stock::MoveKind;
-use tokari_domain::{Money, SellableUnit, format_rupiah, format_stock, normalize_barcode};
+use tokari_domain::{
+    Money, SellableUnit, UnitCost, format_rupiah, format_stock, normalize_barcode,
+};
 
 use super::{App, Dialog, Intent, ProductView, product_view};
 
@@ -189,6 +191,28 @@ impl App {
         Ok(())
     }
 
+    /// Why a purchase price looks wrong, if it does: often the price of the
+    /// other unit.
+    fn doubt(&self, price: Money, in_pack: bool) -> Result<Option<String>, CoreError> {
+        let Some(row) = &self.editing else {
+            return Ok(None);
+        };
+        let size = match &row.pack {
+            Some(pack) if in_pack => pack.size,
+            _ => 1,
+        };
+        let cost = UnitCost::per_base(price, size)?.rupiah();
+        if row.price == Money(0) || !unlikely_cost(cost, row.price) {
+            return Ok(None);
+        }
+        Ok(Some(format!(
+            "Harga beli {} berarti modal {} per pcs, padahal dijual {}. Periksa harga dan satuannya.",
+            format_rupiah(price),
+            format_rupiah(cost),
+            format_rupiah(row.price)
+        )))
+    }
+
     pub(super) fn stock_dialog(&mut self, s: &Session, intent: Intent) -> Result<(), CoreError> {
         let Some(id) = self.editing.as_ref().map(|p| p.product_id.clone()) else {
             self.dialog = Dialog::None;
@@ -196,17 +220,31 @@ impl App {
         };
         let row = match (&self.dialog, intent) {
             (_, Intent::Escape) => {
+                self.doubted = None;
                 self.dialog = Dialog::None;
                 return Ok(());
             }
             (Dialog::StockIn { in_pack }, Intent::StockUnit) => {
                 let has_pack = self.editing.as_ref().is_some_and(|p| p.pack.is_some());
+                self.doubted = None;
                 self.dialog = Dialog::StockIn {
                     in_pack: has_pack && !in_pack,
                 };
                 return Ok(());
             }
+            (Dialog::StockIn { .. }, Intent::StockInEdited) => {
+                self.doubted = None;
+                return Ok(());
+            }
+            (Dialog::StockIn { in_pack }, Intent::StockInAnyway) => {
+                let Some((count, price)) = self.doubted.take() else {
+                    return Ok(());
+                };
+                self.core
+                    .receive_stock(s, &id, count, *in_pack, Some(price))?
+            }
             (Dialog::StockIn { in_pack }, Intent::StockIn { count, price }) => {
+                self.doubted = None;
                 const COUNT: &str = "Isi jumlah yang masuk, 1 sampai 99999.";
                 let count = Self::typed_count(&count, COUNT)?
                     .filter(|n| *n > 0)
@@ -218,6 +256,13 @@ impl App {
                         "Isi harga beli dengan angka saja, atau kosongkan.",
                     )?)),
                 };
+                if let Some(price) = price
+                    && let Some(why) = self.doubt(price, *in_pack)?
+                {
+                    self.doubted = Some((count, price));
+                    self.error = why;
+                    return Ok(());
+                }
                 self.core.receive_stock(s, &id, count, *in_pack, price)?
             }
             (Dialog::StockCount, Intent::StockCount { packs, pieces }) => {
@@ -232,7 +277,10 @@ impl App {
             }
             _ => return Ok(()),
         };
-        self.notice = format!("Stok {} sekarang {}.", row.name, stock_text(&row));
+        let average = row.average.map_or(String::new(), |c| {
+            format!(", modal {} per pcs", format_rupiah(c.rupiah()))
+        });
+        self.notice = format!("Stok {} sekarang {}{average}.", row.name, stock_text(&row));
         self.editing = Some(row);
         self.dialog = Dialog::None;
         self.refresh_products()

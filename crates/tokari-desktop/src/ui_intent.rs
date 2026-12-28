@@ -65,6 +65,8 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
             count: arg(0)?,
             price: arg(1)?,
         },
+        "stock-in-edited" => Intent::StockInEdited,
+        "stock-in-anyway" => Intent::StockInAnyway,
         "stock-count" => Intent::StockCount {
             packs: arg(0)?,
             pieces: arg(1)?,

@@ -13,7 +13,8 @@ export component ProductsScreen inherits Rectangle {
     in property <string> error;
     in property <string> notice;
     in property <int> saved;
-    in property <bool> want-focus;
+    in property <string> dialog;
+    property <string> last-dialog;
     in property <int> new-request;
     in property <string> edit-id;
     in property <int> edits;
@@ -86,7 +87,21 @@ export component ProductsScreen inherits Rectangle {
         self.clear-form();
     }
     changed new-request => { self.new-product(); }
-    changed want-focus => { if (self.want-focus) { name.focus(); } }
+    // Back to the form if it is still being filled in, or on to the next product.
+    changed dialog => {
+        if (self.dialog == "" && self.last-dialog == "zero") {
+            name.focus();
+        } else if (self.dialog == "") {
+            search.focus();
+            search.select-all();
+        }
+        self.last-dialog = self.dialog;
+    }
+    changed only-low => {
+        self.picked = 0;
+        if (self.only-low) { self.query = ""; }
+        search.focus();
+    }
 
     background: Theme.ground;
 

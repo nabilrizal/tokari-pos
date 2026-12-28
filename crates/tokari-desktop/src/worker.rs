@@ -415,6 +415,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     }
     ui.set_low_count(view.low_count as i32);
     ui.set_only_low(view.only_low);
+    ui.set_stock_in_doubt(view.stock_in_doubt);
     ui.set_stock_card(model(view.stock_card.iter().map(|m| MoveItem {
         time: m.time.as_str().into(),
         kind: m.kind.as_str().into(),

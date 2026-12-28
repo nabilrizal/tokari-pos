@@ -82,7 +82,7 @@ pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataErr
     })
 }
 
-/// Most sold first; the larger turnover wins a tie.
+/// Most pieces sold first; the larger turnover wins a tie.
 pub fn best_sellers(
     conn: &Connection,
     date: NaiveDate,
@@ -96,7 +96,7 @@ pub fn best_sellers(
          FROM sale s JOIN sale_item i ON i.sale_id = s.id
          WHERE s.business_date = ?1
          GROUP BY i.product_unit_id
-         ORDER BY qty DESC, total DESC, i.name LIMIT ?2",
+         ORDER BY sum(i.qty_milli * i.factor_milli) DESC, total DESC, i.name LIMIT ?2",
     )?;
     let rows = stmt.query_map((key(date), limit as i64), |r| {
         Ok(BestSeller {

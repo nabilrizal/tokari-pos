@@ -148,6 +148,10 @@ pub enum Intent {
         count: String,
         price: String,
     },
+    /// The count or price was changed after it was doubted.
+    StockInEdited,
+    /// Keeps the purchase price that was doubted.
+    StockInAnyway,
     StockCount {
         packs: String,
         pieces: String,
@@ -232,6 +236,7 @@ pub struct ViewState {
     pub printer: PrinterConfig,
     pub report: Option<ReportView>,
     pub stock_card: Vec<MoveView>,
+    pub stock_in_doubt: bool,
     /// How many products need buying.
     pub low_count: usize,
     pub only_low: bool,
@@ -291,6 +296,8 @@ pub struct App {
     report: Option<report::Opened>,
     import: Option<import::Pending>,
     stock_card: Vec<MoveView>,
+    /// Goods in with a purchase price that looks wrong.
+    doubted: Option<(u32, Money)>,
     only_low: bool,
     low_count: usize,
 }
@@ -381,6 +388,7 @@ impl App {
             report: None,
             import: None,
             stock_card: Vec::new(),
+            doubted: None,
             only_low: false,
             low_count: 0,
         })
@@ -389,6 +397,12 @@ impl App {
     /// Applies one action. Actions that do not fit the current screen and
     /// dialog are ignored, so a stray key or scan cannot do harm.
     pub fn handle(&mut self, intent: Intent) -> Vec<Effect> {
+        // A second Enter, sent before the dialog had closed.
+        if matches!(intent, Intent::StockIn { .. } | Intent::StockCount { .. })
+            && self.dialog == Dialog::None
+        {
+            return Vec::new();
+        }
         self.notice.clear();
         self.error.clear();
         match self.apply(intent) {
@@ -658,6 +672,7 @@ impl App {
             printer: self.core.printer().unwrap_or_default(),
             report: self.report_view(),
             stock_card: self.stock_card.clone(),
+            stock_in_doubt: self.doubted.is_some(),
             low_count: self.low_count,
             only_low: self.only_low,
             import: self.import_view(),
@@ -908,6 +923,9 @@ impl App {
                 self.notice = format!("Templat disimpan: {}", path.display());
             }
             Intent::Search(query) => {
+                if !query.trim().is_empty() {
+                    self.only_low = false;
+                }
                 self.product_query = query;
                 self.refresh_products()?;
             }
@@ -937,6 +955,7 @@ impl App {
             Intent::OpenStockCard(id) => self.open_stock(&id, StockTask::Card)?,
             Intent::ToggleLow => {
                 self.only_low = !self.only_low;
+                self.product_query.clear();
                 self.refresh_products()?;
             }
             Intent::ArchiveProduct(id) => {
@@ -1166,7 +1185,11 @@ impl App {
             return Ok(vec![self.add(tokari_core::sellable(row))]);
         }
         self.saved += 1;
-        self.notice = "Barang disimpan.".into();
+        self.notice = if self.core.refresh_cart(&mut self.cart)? {
+            "Barang disimpan. Isi nota yang terbuka ikut berubah.".into()
+        } else {
+            "Barang disimpan.".into()
+        };
         self.refresh_products()?;
         Ok(Vec::new())
     }

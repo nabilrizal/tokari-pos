@@ -126,6 +126,7 @@ impl App {
         let plan = self
             .core
             .run_import(s, &import.file, &import.rows, import.update)?;
+        self.core.refresh_cart(&mut self.cart)?;
         self.import = None;
         self.dialog = Dialog::None;
         self.notice = format!(

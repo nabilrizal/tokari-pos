@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 
+use tokari_data::DataError;
 use tokari_data::audit;
 use tokari_data::products::{self, ProductRow};
 use tokari_data::stock::{self, By, Move};
-use tokari_domain::{Cart, Money, Qty, UnitCost, base_qty};
+use tokari_domain::{Cart, DomainError, MAX_PRICE, Money, Qty, UnitCost, base_qty};
 
-use crate::{Core, CoreError, Session};
+use crate::{Core, CoreError, Session, sellable, sellable_pack};
 
 const MAX_COUNT: u32 = 99_999;
 const CARD_LENGTH: usize = 100;
@@ -24,6 +25,9 @@ impl Core {
     ) -> Result<ProductRow, CoreError> {
         if !(1..=MAX_COUNT).contains(&count) {
             return Err(CoreError::InvalidInput("Jumlah harus 1 sampai 99.999."));
+        }
+        if price.is_some_and(|p| !(0..=MAX_PRICE).contains(&p.0)) {
+            return Err(DomainError::PriceOutOfRange.into());
         }
         let row = products::get(self.db.read(), product_id)?;
         let size = match (&row.pack, in_pack) {
@@ -92,6 +96,32 @@ impl Core {
 
     pub fn low_stock(&self) -> Result<Vec<ProductRow>, CoreError> {
         Ok(products::low_stock(self.db.read(), LOW_LIMIT)?)
+    }
+
+    /// Brings an open note in line with products changed since. Returns whether
+    /// anything on it changed. What is no longer sold stays as it was.
+    pub fn refresh_cart(&self, cart: &mut Cart) -> Result<bool, CoreError> {
+        let mut changed = false;
+        for index in 0..cart.lines().len() {
+            let old = &cart.lines()[index].unit;
+            let Some((product, _)) = stock::on_hand(self.db.read(), &old.unit_id)? else {
+                continue;
+            };
+            let row = match products::get(self.db.read(), &product) {
+                Err(DataError::NotFound) => continue,
+                row => row?,
+            };
+            let units = [sellable_pack(row.clone()), Some(sellable(row))];
+            let now = units
+                .into_iter()
+                .flatten()
+                .find(|u| u.unit_id == old.unit_id);
+            if let Some(unit) = now.filter(|u| u != old) {
+                cart.set_unit(index, unit);
+                changed = true;
+            }
+        }
+        Ok(changed)
     }
 
     /// For each line, what is left on record if the note asks for more of that

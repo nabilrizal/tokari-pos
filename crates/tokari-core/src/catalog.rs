@@ -66,6 +66,11 @@ fn pack_input(pack: &PackForm) -> Result<PackInput, CoreError> {
             "Isi nama satuan besar, contoh dus, paling banyak 12 huruf.",
         ));
     }
+    if holds_barcode(name) {
+        return Err(CoreError::InvalidInput(
+            "Nama satuan memuat barcode. Ketik namanya saja, contoh dus.",
+        ));
+    }
     if name.eq_ignore_ascii_case("pcs") {
         return Err(CoreError::InvalidInput(
             "Satuan besar tidak boleh bernama pcs.",
@@ -87,6 +92,12 @@ fn pack_input(pack: &PackForm) -> Result<PackInput, CoreError> {
     })
 }
 
+/// A scanner fired while a name field had focus.
+fn holds_barcode(name: &str) -> bool {
+    name.split(|c: char| !c.is_ascii_digit())
+        .any(|digits| digits.len() >= 8)
+}
+
 pub(crate) fn product_input(
     name: &str,
     price: Money,
@@ -98,13 +109,7 @@ pub(crate) fn product_input(
             "Isi nama barang, paling banyak 100 huruf.",
         ));
     }
-    // A scanner fired while the name field had focus.
-    let longest_number = name
-        .split(|c: char| !c.is_ascii_digit())
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    if longest_number >= 8 {
+    if holds_barcode(name) {
         return Err(CoreError::InvalidInput(
             "Nama memuat barcode. Ketik nama barang saja.",
         ));

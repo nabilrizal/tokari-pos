@@ -12,7 +12,11 @@ export component StockInDialog inherits Modal {
     in property <string> error;
     property <string> unit: root.in-pack ? root.pack : "pcs";
     callback save(string, string);
+    /// The purchase price looks wrong and has not been changed since.
+    in property <bool> doubt;
     callback toggle-unit();
+    callback edited();
+    callback save-anyway();
     callback cancel();
 
     card-width: 560px;
@@ -30,6 +34,7 @@ export component StockInDialog inherits Modal {
         placeholder-text: @tr("Jumlah {} yang masuk", root.unit);
         font-size: Theme.large;
         accessible-label: @tr("Jumlah masuk");
+        edited => { if (root.doubt) { root.edited(); } }
         accepted => { price.focus(); price.select-all(); }
         init => { self.focus(); }
     }
@@ -37,9 +42,14 @@ export component StockInDialog inherits Modal {
         placeholder-text: @tr("Harga beli per {}, boleh kosong", root.unit);
         font-size: Theme.large;
         accessible-label: @tr("Harga beli");
+        edited => { if (root.doubt) { root.edited(); } }
         accepted => { root.save(count.text, self.text); self.select-all(); }
     }
     if root.error != "": ErrorText { text: root.error; }
+    if root.doubt: HorizontalLayout {
+        alignment: start;
+        Btn { text: @tr("Ctrl+B Sudah benar, simpan"); clicked => { root.save-anyway(); } }
+    }
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }

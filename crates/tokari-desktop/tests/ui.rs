@@ -829,3 +829,57 @@ fn the_products_form_fits_a_small_laptop() {
         "the check sees a form that is cut off"
     );
 }
+
+#[test]
+fn goods_are_received_one_product_after_another() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    let stocks = |ui: &Ui| -> Vec<String> {
+        let rows = ui.ui.get_products();
+        rows.iter().map(|p| p.stock.to_string()).collect()
+    };
+    ui.ctrl("p");
+    ui.enter(); // Aqua
+    ui.ctrl("m");
+    ui.typed("12");
+    ui.enter();
+    ui.enter();
+    ui.command(Key::DownArrow);
+    ui.enter(); // Indomie
+    ui.ctrl("m");
+    assert_eq!(ui.ui.get_stock_name(), "Indomie");
+    ui.typed("5");
+    ui.enter();
+    ui.enter();
+    assert_eq!(stocks(&ui), ["12 pcs", "5 pcs"]);
+    // Typing goes to the search box and replaces what was there.
+    ui.typed("aqua");
+    ui.enter();
+    assert_eq!(ui.ui.get_product_query(), "aqua");
+    assert_eq!(ui.ui.get_form_name(), "Aqua");
+}
+
+#[test]
+fn an_unlikely_purchase_price_is_kept_only_by_its_own_key() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter();
+    ui.ctrl("m");
+    ui.typed("1");
+    ui.enter();
+    ui.typed("900.000");
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "stock-in");
+    ui.ctrl("b");
+    assert_eq!(ui.ui.get_dialog(), "");
+}
+
+#[test]
+fn turning_the_low_list_on_empties_the_search_box() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.typed("aqua");
+    ui.pump();
+    ui.ctrl("t");
+    assert_eq!(ui.ui.get_product_query(), "");
+}

@@ -79,6 +79,13 @@ impl Cart {
         Ok(())
     }
 
+    /// Replaces what a line sells, keeping its quantity.
+    pub fn set_unit(&mut self, index: usize, unit: SellableUnit) {
+        if let Some(line) = self.lines.get_mut(index) {
+            line.unit = unit;
+        }
+    }
+
     pub fn clear(&mut self) {
         self.lines.clear();
         self.added.clear();

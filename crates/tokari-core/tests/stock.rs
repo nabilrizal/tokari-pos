@@ -231,3 +231,58 @@ fn the_export_has_cost_and_profit_where_known() {
     );
     assert!(lines[2].ends_with("Teh;pcs;1;3500;3500;;"), "{}", lines[2]);
 }
+
+#[test]
+fn a_barcode_is_not_a_pack_name_and_a_carton_code_not_a_price() {
+    let (mut core, s, id) = shop();
+    let mut pack = dus("");
+    pack.name = "089686010947".into();
+    assert!(
+        core.save_product(&s, Some(&id), &form("Indomie", "111", Some(pack)))
+            .is_err()
+    );
+    assert!(
+        core.receive_stock(&s, &id, 1, false, Some(Money(1_234_567_890)))
+            .is_err()
+    );
+}
+
+#[test]
+fn a_cost_worked_out_by_a_formula_is_rounded() {
+    use tokari_sheet::{Cell, Row};
+    let (core, ..) = shop();
+    let row = Row {
+        number: 2,
+        name: Cell::Text("Kopi".into()),
+        price: Cell::Number(6000.0),
+        cost: Cell::Number(100_000.0 / 24.0),
+        ..Default::default()
+    };
+    let plan = core.plan_import(&[row], false).unwrap();
+    assert_eq!(plan.items[0].cost, Some(Money(4167)));
+}
+
+#[test]
+fn an_open_note_follows_a_corrected_product() {
+    let (mut core, s, id) = shop();
+    let mut cart = Cart::default();
+    cart.add(scanned(&core, "222")).unwrap();
+    cart.add(scanned(&core, "111")).unwrap();
+    assert!(!core.refresh_cart(&mut cart).unwrap(), "nothing changed");
+    let pack = PackForm {
+        size: 24,
+        price: Money(80_000),
+        ..dus("222")
+    };
+    core.save_product(&s, Some(&id), &form("Mie", "111", Some(pack)))
+        .unwrap();
+    assert!(core.refresh_cart(&mut cart).unwrap());
+    let unit = &cart.lines()[0].unit;
+    assert_eq!((unit.factor_milli, unit.price), (24_000, Money(80_000)));
+    assert_eq!(cart.lines()[1].unit.name, "Mie");
+    // A pack taken off sale stays on the note as it was.
+    core.save_product(&s, Some(&id), &form("Mie", "111", None))
+        .unwrap();
+    assert!(!core.refresh_cart(&mut cart).unwrap());
+    assert_eq!(cart.lines().len(), 2);
+}

@@ -125,6 +125,7 @@ export component MainWindow inherits Window {
     in property <string> stock-pack;
     in property <string> stock-pack-size;
     in property <bool> stock-in-pack;
+    in property <bool> stock-in-doubt;
     in property <[MoveItem]> stock-card;
     in property <int> low-count;
     in property <bool> only-low;
@@ -234,6 +235,10 @@ export component MainWindow inherits Window {
             if (event.text == Key.DownArrow) { self.picked = min(self.products.length - 1, self.picked + 1); return accept; }
             if (self.dialog == "stock-in" && event.modifiers.control && event.text.to-lowercase() == "u") {
                 self.act("stock-unit", []);
+                return accept;
+            }
+            if (self.dialog == "stock-in" && self.stock-in-doubt && event.modifiers.control && event.text.to-lowercase() == "b") {
+                self.act("stock-in-anyway", []);
                 return accept;
             }
             if (self.dialog != "") { return reject; }
@@ -371,7 +376,7 @@ export component MainWindow inherits Window {
             new-request: root.new-request;
             edit-id: root.edit-id;
             edits: root.edits;
-            want-focus: root.dialog == "";
+            dialog: root.dialog;
             picked <=> root.picked;
             query <=> root.product-query;
             form-name <=> root.form-name;
@@ -523,7 +528,10 @@ export component MainWindow inherits Window {
             in-pack: root.stock-in-pack;
             error: root.error;
             save(count, price) => { root.act("stock-in", [count, price]); }
+            doubt: root.stock-in-doubt;
             toggle-unit => { root.act("stock-unit", []); }
+            edited => { root.act("stock-in-edited", []); }
+            save-anyway => { root.act("stock-in-anyway", []); }
             cancel => { root.act("escape", []); }
         }
         if root.dialog == "stock-count": StockCountDialog {

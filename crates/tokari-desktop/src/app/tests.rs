@@ -1383,3 +1383,102 @@ fn the_same_goods_with_a_pack_are_not_taken_for_a_double_enter() {
     app.handle(save(dus("")));
     assert_eq!(app.view().products.len(), 3);
 }
+
+#[test]
+fn saving_a_product_corrects_the_open_note() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    scan(&mut app, "222");
+    let id = edit(&mut app, "111");
+    app.handle(Intent::SaveProduct {
+        id: Some(id),
+        name: "Mie".into(),
+        price: "3500".into(),
+        barcode: "111".into(),
+        extras: ProductExtras {
+            pack_size: "24".into(),
+            pack_price: "80.000".into(),
+            ..dus("222")
+        },
+    });
+    assert!(app.view().notice.contains("nota"), "{}", app.view().notice);
+    app.handle(Intent::Back);
+    scan(&mut app, "222");
+    assert_eq!(app.view().rows[0].subtotal, "160.000");
+}
+
+#[test]
+fn searching_leaves_the_low_stock_list() {
+    let mut app = app();
+    save(&mut app, "Aqua", "555", ProductExtras::default());
+    let id = edit(&mut app, "Aqua");
+    app.handle(Intent::OpenStockCount(id));
+    app.handle(Intent::StockCount {
+        packs: "".into(),
+        pieces: "0".into(),
+    });
+    app.handle(Intent::ToggleLow);
+    assert_eq!(app.view().products[0].name, "Aqua");
+    app.handle(Intent::Search("Indomie".into()));
+    assert_eq!(app.view().products[0].name, "Indomie");
+    assert!(!app.view().only_low);
+    app.handle(Intent::ToggleLow);
+    app.handle(Intent::ToggleLow);
+    assert_eq!(app.view().products.len(), 2, "the old search is gone");
+}
+
+#[test]
+fn an_unlikely_purchase_price_has_to_be_confirmed() {
+    let mut app = app();
+    save(&mut app, "Mie", "111", dus("222"));
+    let id = edit(&mut app, "111");
+    let receive = |app: &mut App, price: &str| {
+        app.handle(Intent::StockIn {
+            count: "2".into(),
+            price: price.into(),
+        });
+    };
+    app.handle(Intent::OpenStockIn(id.clone()));
+    app.handle(Intent::StockUnit); // pieces, with the price of a box
+    for _ in 0..2 {
+        receive(&mut app, "110.000");
+        assert!(app.view().stock_in_doubt, "Enter alone is not enough");
+        assert!(app.view().error.contains("110.000"));
+    }
+    app.handle(Intent::StockInEdited);
+    app.handle(Intent::StockInAnyway);
+    assert!(
+        matches!(app.view().dialog, Dialog::StockIn { .. }),
+        "edited since"
+    );
+    receive(&mut app, "110.000");
+    app.handle(Intent::StockInAnyway);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert_eq!(app.view().products[0].stock, "2 pcs");
+    assert!(
+        app.view().notice.contains("modal 110.000"),
+        "{}",
+        app.view().notice
+    );
+    // The price of a piece for a whole box.
+    app.handle(Intent::OpenStockIn(id));
+    receive(&mut app, "2.750");
+    assert!(app.view().stock_in_doubt);
+    app.handle(Intent::Escape);
+    assert!(!app.view().stock_in_doubt);
+}
+
+#[test]
+fn a_second_enter_keeps_the_stock_notice() {
+    let mut app = app();
+    let id = edit(&mut app, "Indomie");
+    app.handle(Intent::OpenStockIn(id));
+    for _ in 0..2 {
+        app.handle(Intent::StockIn {
+            count: "5".into(),
+            price: "".into(),
+        });
+    }
+    assert!(app.view().notice.contains("5 pcs"));
+    assert_eq!(app.view().products[0].stock, "5 pcs");
+}

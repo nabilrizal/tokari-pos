@@ -127,6 +127,10 @@ tiap kali terjual. Barang yang belum pernah diisi tidak dipantau.
 Stok yang habis tidak menghalangi penjualan. Barisnya ditandai di layar jual
 dan stoknya menjadi minus sampai Anda menghitung ulang.
 
+Harga beli yang tampak keliru, misalnya harga dus untuk satu pcs, harus
+dikonfirmasi dengan Ctrl+B. Bila terlanjur salah, hitung stok menjadi 0, lalu
+catat lagi barang masuk dengan harga yang benar.
+
 Modal dihitung rata-rata tiap kali barang masuk dengan harga beli. Laba kotor
 adalah harga jual dikurangi modal saat barang itu terjual, jadi mengisi harga
 beli belakangan tidak mengubah laporan yang lama.

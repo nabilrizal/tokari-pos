@@ -369,3 +369,48 @@ fn a_0_3_0_backup_can_be_restored_and_used_at_once() {
         .unwrap();
     assert_eq!(version, 1, "the backup itself is not changed");
 }
+
+#[test]
+fn a_backup_that_cannot_be_brought_up_to_date_replaces_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("tokari-backup-old.db");
+    version_1(&old);
+    // Makes the upgrade fail halfway.
+    rusqlite::Connection::open(&old)
+        .unwrap()
+        .execute_batch("CREATE TABLE stock_move (x);")
+        .unwrap();
+    let (mut db, p) = shop();
+    assert!(backup::restore(&mut db, &old).is_err());
+    let row = products::get(db.read(), &p.product_id).unwrap();
+    assert_eq!(row.name, "Indomie");
+    let version: i64 = db
+        .read()
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 2);
+}
+
+#[test]
+fn an_old_backup_in_wal_mode_can_be_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("tokari-backup-old.db");
+    version_1(&old);
+    rusqlite::Connection::open(&old)
+        .unwrap()
+        .pragma_update(None, "journal_mode", "WAL")
+        .unwrap();
+    let mut db = Db::open(&dir.path().join("tokari.db")).unwrap();
+    backup::restore(&mut db, &old).unwrap();
+    works_as_new(&mut db);
+}
+
+#[test]
+fn best_sellers_are_ranked_by_pieces() {
+    let (mut db, p) = shop();
+    let tea = product(&mut db, "Teh", None);
+    sell(&mut db, &[boxes(&p, 2), piece(&tea, 3)]);
+    let best = reports::best_sellers(db.read(), day(), 9).unwrap();
+    let names: Vec<&str> = best.iter().map(|b| b.name.as_str()).collect();
+    assert_eq!(names, ["Indomie", "Teh"], "two boxes are eighty pieces");
+}

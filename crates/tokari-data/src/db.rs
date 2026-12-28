@@ -84,22 +84,27 @@ impl Db {
         // Read-only, so a file that has just vanished is an error and is not
         // created empty and copied over the shop.
         let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let step = Backup::new(&source, &mut self.conn)?.step(-1)?;
-        if step != StepResult::Done {
-            return Err(DataError::File("database sedang dipakai".into()));
-        }
+        let version: i64 = source.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        // A backup from an older version is brought up to date on the side, so
+        // that one that cannot be leaves this database as it was.
+        let source = if version < SCHEMA_VERSION {
+            let mut upgraded = Db {
+                conn: Connection::open_in_memory()?,
+            };
+            copy_all(&source, &mut upgraded.conn)?;
+            upgraded.apply_migrations(version)?;
+            upgraded.conn
+        } else {
+            source
+        };
+        copy_all(&source, &mut self.conn)?;
+
         // The copy brought the backup's journal mode with it. Failing to set it
         // is not a failed restore; the next open sets it again.
         let _ = self
             .conn
             .query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()));
-        // A backup from an older version is brought up to date at once.
-        let version: i64 = self
-            .conn
-            .query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version < SCHEMA_VERSION {
-            self.apply_migrations(version)?;
-        }
+
         Ok(())
     }
 
@@ -166,6 +171,13 @@ fn backup_path(db: &Path, from: i64) -> PathBuf {
         candidate = PathBuf::from(format!("{base}-{n}"));
     }
     candidate
+}
+
+fn copy_all(from: &Connection, to: &mut Connection) -> Result<(), DataError> {
+    if Backup::new(from, to)?.step(-1)? != StepResult::Done {
+        return Err(DataError::File("database sedang dipakai".into()));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
