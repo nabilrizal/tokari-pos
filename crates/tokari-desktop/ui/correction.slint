@@ -52,7 +52,8 @@ export component ReturnItemsDialog inherits Modal {
         Cell { text: @tr("Diretur"); width: 156px; horizontal-alignment: center; color: Theme.muted; font-size: Theme.small; }
     }
     Rectangle {
-        height: 264px;
+        // Four rows, so that the dialog fits a window 600 high.
+        height: 212px;
         border-color: Theme.line;
         border-width: 1px;
         ListView {
@@ -104,6 +105,7 @@ export component ReturnItemsDialog inherits Modal {
             color: root.restocked ? Theme.ink : Theme.error;
             font-size: Theme.body;
             vertical-alignment: center;
+            horizontal-stretch: 1;
         }
     }
     Text { text: @tr("Uang kembali Rp {}", root.refund); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
@@ -118,6 +120,7 @@ export component ReturnItemsDialog inherits Modal {
 
 export component ApproveDialog inherits Modal {
     in property <bool> voiding;
+    in property <bool> restocked;
     in property <string> refund;
     in property <string> error;
     callback approve(string, string);
@@ -131,6 +134,11 @@ export component ApproveDialog inherits Modal {
         color: Theme.ink;
     }
     Text { text: @tr("Uang kembali Rp {}", root.refund); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    Text {
+        text: root.restocked ? @tr("Barang masuk stok lagi.") : @tr("Barang rusak, tidak masuk stok.");
+        color: root.restocked ? Theme.ink : Theme.error;
+        font-size: Theme.body;
+    }
     reason := LineEdit {
         placeholder-text: @tr("Alasan");
         font-size: Theme.large;
@@ -141,7 +149,7 @@ export component ApproveDialog inherits Modal {
     HorizontalLayout {
         spacing: 8px;
         alignment: start;
-        for text in [@tr("Salah input"), @tr("Pembeli batal"), @tr("Barang rusak")]: Btn {
+        for text in [@tr("Salah input"), @tr("Pembeli batal"), root.restocked ? @tr("Salah barang") : @tr("Barang rusak")]: Btn {
             text: text;
             clicked => { reason.text = text; pin.focus(); }
         }

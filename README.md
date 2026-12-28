@@ -24,6 +24,10 @@ perlu server, browser, atau runtime tambahan.
 |---|---|
 | ![Laporan harian](docs/screenshots/laporan.png) | ![Pratinjau impor](docs/screenshots/impor.png) |
 
+| Retur | Tutup kas |
+|---|---|
+| ![Retur barang](docs/screenshots/retur.png) | ![Hitung uang di laci](docs/screenshots/kas.png) |
+
 ![Kelola produk](docs/screenshots/produk.png)
 
 ## Unduh dan pasang

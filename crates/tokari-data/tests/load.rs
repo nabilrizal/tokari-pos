@@ -60,11 +60,17 @@ fn day_report_under_1s_with_100k_sales() {
              INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)
                VALUES ('pu', 'p', 'pcs', 1000, 1, 3000);
              WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 99999)
-             INSERT INTO sale SELECT 's' || i, 'K01-' || i, date('2026-01-01', '+' || (i / 300) || ' days'),
+             INSERT INTO sale (id, number, business_date, created_at, user_id, currency, total)
+               SELECT 's' || i, 'K01-' || i, date('2026-01-01', '+' || (i / 300) || ' days'),
                '2026-01-01T03:00:00.000Z', 'u', 'IDR', 9000 FROM n;
              WITH RECURSIVE k(j) AS (SELECT 1 UNION ALL SELECT j + 1 FROM k WHERE j < 3)
              INSERT INTO sale_item SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000, 2000
-               FROM sale s, k;",
+               FROM sale s, k;
+             INSERT INTO sale_return
+               SELECT 'r' || id, 'R-' || number, id, 'return', business_date, created_at, user_id, 'x', 3000, NULL
+               FROM sale;
+             INSERT INTO sale_return_item
+               SELECT 'r' || id, 'r' || sale_id, id, 1000, 3000, 2000, 1 FROM sale_item WHERE line_no = 1;",
         )?;
         Ok(())
     })
@@ -76,6 +82,6 @@ fn day_report_under_1s_with_100k_sales() {
     reports::sales_on(db.read(), date).unwrap();
     let took = start.elapsed();
     println!("day report {took:?}");
-    assert_eq!((summary.sales, summary.profit), (300, Money(300_000 * 3)));
+    assert_eq!((summary.sales, summary.profit), (300, Money(300_000 * 2)));
     assert!(took < Duration::from_secs(1), "{took:?}");
 }

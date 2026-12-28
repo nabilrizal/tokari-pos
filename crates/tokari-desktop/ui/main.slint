@@ -611,6 +611,7 @@ export component MainWindow inherits Window {
         }
         if root.dialog == "approve": ApproveDialog {
             voiding: root.voiding;
+            restocked: root.restocked;
             refund: root.refund;
             error: root.error;
             approve(reason, pin) => { root.act("approve", [reason, pin]); }
