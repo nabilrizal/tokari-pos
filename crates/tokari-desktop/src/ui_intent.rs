@@ -1,6 +1,8 @@
 //! Turns what a screen reports into an [`Intent`].
 
 use tokari_core::PrinterConfig;
+use tokari_data::shifts::CashKind;
+use tokari_domain::Method;
 use tokari_print::Paper;
 
 use crate::app::{Intent, ProductExtras};
@@ -40,6 +42,40 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         },
         "open-pay" => Intent::OpenPay,
         "pay" => Intent::Pay(arg(0)?),
+        "pay-part" => Intent::PayPartCash(arg(0)?),
+        "pay-with" => Intent::PayWith {
+            method: Method::from_code(&arg(0)?)?,
+            amount: arg(1)?,
+        },
+        "pay-reference" => Intent::PayReference(arg(0)?),
+        "toggle-pending" => Intent::TogglePending,
+        "search-customer" => Intent::SearchCustomer(arg(0)?),
+        "pick-customer" => Intent::PickCustomer(index(0)?),
+        "move-customer" => Intent::MoveCustomer(arg(0)?.parse().ok()?),
+        "open-new-customer" => Intent::OpenNewCustomer,
+        "new-customer" => Intent::NewCustomer {
+            name: arg(0)?,
+            phone: arg(1)?,
+        },
+        "open-customers" => Intent::OpenCustomers,
+        "save-customer" => Intent::SaveCustomer {
+            id: arg(0)?,
+            name: arg(1)?,
+            phone: arg(2)?,
+            limit: arg(3)?,
+        },
+        "open-debt-pay" => Intent::OpenDebtPay,
+        "debt-method" => Intent::DebtMethod(index(0)?),
+        "pay-debt" => Intent::PayDebt {
+            amount: arg(0)?,
+            reference: arg(1)?,
+        },
+        "open-debt-card" => Intent::OpenDebtCard,
+        "open-erase" => Intent::OpenErase,
+        "confirm-erase" => Intent::ConfirmErase,
+        "confirm-payment" => Intent::ConfirmPayment,
+        "next-refund-method" => Intent::NextRefundMethod,
+        "open-x-report" => Intent::OpenXReport,
         "reprint" => Intent::Reprint,
         "save-pdf" => Intent::SavePdf,
         "close-done" => Intent::CloseDone,
@@ -99,7 +135,11 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         "open-cash" => Intent::OpenCash,
         "open-shift" => Intent::OpenShift(arg(0)?),
         "open-cash-move" => Intent::OpenCashMove {
-            out: arg(0)? == "out",
+            kind: match arg(0)?.as_str() {
+                "in" => CashKind::In,
+                "drop" => CashKind::Drop,
+                _ => CashKind::Out,
+            },
         },
         "cash-move" => Intent::CashMove {
             amount: arg(0)?,

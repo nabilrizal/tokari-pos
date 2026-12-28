@@ -1,24 +1,36 @@
 import { LineEdit } from "std-widgets.slint";
 import { Btn } from "button.slint";
-import { Theme } from "theme.slint";
-import { Modal, ErrorText } from "widgets.slint";
+import { Theme, PartItem } from "theme.slint";
+import { Modal, Cell, Label, ErrorText } from "widgets.slint";
 
 export component PayDialog inherits Modal {
     in property <string> total;
     in property <string> error;
     in property <string> change;
+    in property <string> rest;
+    in property <[PartItem]> parts;
     in-out property <string> amount;
     callback pay();
+    callback part();
+    callback with(string);
     callback cancel();
 
-    card-width: 560px;
+    card-width: 720px;
 
     changed error => { if (self.error != "") { cash.select-all(); } }
 
     Text { text: @tr("Total Rp {}", root.total); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
+    if root.parts.length > 0: VerticalLayout {
+        for item in root.parts: HorizontalLayout {
+            height: 30px;
+            Cell { text: item.label; horizontal-stretch: 1; min-width: 0px; }
+            Cell { text: "Rp " + item.amount; }
+        }
+        Text { text: @tr("Sisa Rp {}", root.rest); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    }
     cash := LineEdit {
         text <=> root.amount;
-        placeholder-text: @tr("Uang diterima, kosongkan bila uang pas");
+        placeholder-text: root.parts.length > 0 ? @tr("Uang diterima untuk sisanya") : @tr("Uang diterima, kosongkan bila uang pas");
         font-size: Theme.large;
         accessible-label: @tr("Uang diterima");
         accepted => {
@@ -29,7 +41,7 @@ export component PayDialog inherits Modal {
     }
     HorizontalLayout {
         spacing: 8px;
-        Btn { text: @tr("Uang pas"); clicked => { root.amount = root.total; } }
+        Btn { text: @tr("Uang pas"); clicked => { root.amount = root.rest; } }
         for note in ["10.000", "20.000", "50.000", "100.000"]: Btn {
             text: note;
             clicked => { root.amount = note; }
@@ -37,11 +49,59 @@ export component PayDialog inherits Modal {
     }
     Text { text: root.change; font-size: Theme.large; color: Theme.accent; font-weight: 700; }
     if root.error != "": ErrorText { text: root.error; }
+    Label { text: @tr("Bukan tunai semua? Ketik nominalnya, atau kosongkan untuk seluruh sisa, lalu pilih:"); }
     HorizontalLayout {
         spacing: 8px;
-        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Btn { text: @tr("F4 Tunai sebagian"); clicked => { root.part(); } }
+        Btn { text: @tr("F5 QRIS"); clicked => { root.with("qris"); } }
+        Btn { text: @tr("F6 Transfer"); clicked => { root.with("transfer"); } }
+        Btn { text: @tr("F7 Kartu"); clicked => { root.with("card"); } }
+        Btn { text: @tr("F8 Kasbon"); clicked => { root.with("credit"); } }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: @tr("Enter Bayar"); primary: true; clicked => { root.pay(); } }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: root.parts.length > 0 ? @tr("Esc Hapus bagian terakhir") : @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Bayar tunai"); primary: true; clicked => { root.pay(); } }
+    }
+}
+
+export component PayReferenceDialog inherits Modal {
+    in property <string> method;
+    in property <string> amount;
+    in property <bool> transfer;
+    in property <bool> pending;
+    in property <string> error;
+    callback save(string);
+    callback toggle-pending();
+    callback cancel();
+
+    card-width: 600px;
+
+    changed error => { if (self.error != "") { reference.select-all(); } }
+
+    Text { text: @tr("{} Rp {}", root.method, root.amount); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
+    Text {
+        text: root.pending ? @tr("Dicatat menunggu. Tandai sudah masuk nanti dari Laporan.") : @tr("Pastikan uangnya sudah masuk sebelum menekan Enter.");
+        font-size: Theme.body;
+        color: root.pending ? Theme.error : Theme.ink;
+        wrap: word-wrap;
+    }
+    reference := LineEdit {
+        placeholder-text: @tr("Nomor referensi, boleh kosong");
+        font-size: Theme.large;
+        accessible-label: @tr("Nomor referensi");
+        accepted(text) => { root.save(text); }
+        init => { self.focus(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Kembali"); clicked => { root.cancel(); } }
+        if root.transfer: Btn { text: root.pending ? @tr("Ctrl+B Sudah masuk") : @tr("Ctrl+B Belum masuk"); clicked => { root.toggle-pending(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: root.pending ? @tr("Enter Simpan") : @tr("Enter Uang masuk"); primary: true; clicked => { root.save(reference.text); } }
     }
 }
 

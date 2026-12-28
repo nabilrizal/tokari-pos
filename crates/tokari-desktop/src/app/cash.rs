@@ -1,7 +1,7 @@
 //! The cash drawer screen.
 
 use tokari_core::{CoreError, DENOMINATIONS, DrawerCount, Session, signed_rupiah};
-use tokari_data::shifts::{CashMove, Shift};
+use tokari_data::shifts::{CashKind, CashMove, Shift};
 use tokari_domain::{Money, format_rupiah};
 
 use super::{App, Dialog, Effect, Intent, Screen};
@@ -118,17 +118,29 @@ impl App {
                 self.load_drawer()?;
                 self.notice = "Kas dibuka.".into();
             }
-            (Dialog::None, Intent::OpenCashMove { out }) if open => {
-                self.dialog = Dialog::CashMove { out };
+            (Dialog::None, Intent::OpenCashMove { kind }) if open => {
+                self.dialog = Dialog::CashMove { kind };
             }
-            (Dialog::CashMove { out }, Intent::CashMove { amount, reason }) => {
+            (Dialog::CashMove { kind }, Intent::CashMove { amount, reason }) => {
                 let amount =
                     self.typed_amount(&amount, "Isi nominal dengan angka saja, contoh 50000.")?;
-                self.core.move_cash(s, out, Money(amount), &reason)?;
+                self.core.move_cash(s, kind, Money(amount), &reason)?;
                 self.dialog = Dialog::None;
                 self.load_drawer()?;
-                let what = if out { "keluar" } else { "masuk" };
-                self.notice = format!("Uang {what} Rp {} dicatat.", format_rupiah(Money(amount)));
+                let what = match kind {
+                    CashKind::In => "Uang masuk",
+                    CashKind::Out => "Uang keluar",
+                    CashKind::Drop => "Setoran",
+                };
+                self.notice = format!("{what} Rp {} dicatat.", format_rupiah(Money(amount)));
+            }
+            (Dialog::None, Intent::OpenXReport) => {
+                if let Some(shift) = self.core.shift()? {
+                    self.dialog = Dialog::ShiftReport {
+                        shift_id: shift.id,
+                        preview: self.core.x_report(s)?,
+                    };
+                }
             }
             (Dialog::None, Intent::OpenCashCount) if open => {
                 if !self.cart.lines().is_empty() {
@@ -243,8 +255,14 @@ impl App {
                 .map(|m| CashMoveView {
                     time: self.core.clock_time(m.at),
                     user: m.user.clone(),
-                    reason: m.reason.clone(),
-                    amount: signed_rupiah(Money(if m.out { -m.amount.0 } else { m.amount.0 })),
+                    reason: match m.kind {
+                        CashKind::Drop => format!("Setor: {}", m.reason),
+                        _ => m.reason.clone(),
+                    },
+                    amount: signed_rupiah(Money(match m.kind {
+                        CashKind::In => m.amount.0,
+                        _ => -m.amount.0,
+                    })),
                 })
                 .collect(),
             history: history.collect(),

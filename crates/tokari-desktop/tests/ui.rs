@@ -1077,3 +1077,84 @@ fn the_setting_to_insist_on_the_drawer_is_kept() {
     ui.ctrl(",");
     assert!(ui.ui.get_require_shift());
 }
+
+#[test]
+fn a_note_is_split_over_qris_and_a_debt_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    ui.typed("1500");
+    ui.command(Key::F5);
+    assert_eq!(ui.ui.get_dialog(), "pay-reference");
+    ui.typed("77");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "pay");
+    assert_eq!(ui.ui.get_pay_rest(), "2.000");
+    assert_eq!(ui.ui.get_pay_amount(), "");
+    // The payment box has the keys again.
+    ui.typed("5000");
+    assert_eq!(ui.ui.get_pay_preview(), "Kembali Rp 3.000");
+    for _ in 0..4 {
+        ui.key(Key::Backspace);
+    }
+    ui.command(Key::F8);
+    ui.ctrl("n");
+    ui.typed("Bu Siti");
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+
+    ui.advance(600);
+    ui.enter();
+    ui.ctrl("b");
+    assert_eq!(ui.ui.get_screen(), "customers");
+    assert_eq!(ui.ui.get_customer_name(), "Bu Siti");
+    ui.ctrl("t");
+    ui.typed("500");
+    ui.command(Key::F6);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.ui.get_customer_debt(), "1.500");
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_screen(), "sale");
+    ui.scan(AQUA);
+    assert_eq!(ui.rows().len(), 1);
+}
+
+#[test]
+fn a_customer_is_added_and_changed_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("b");
+    ui.ctrl("n");
+    ui.typed("Pak Budi");
+    ui.enter();
+    ui.typed("0813");
+    ui.enter();
+    ui.typed("50000");
+    ui.enter();
+    assert_ne!(ui.ui.get_customer_id(), "", "{}", ui.ui.get_error());
+    assert_eq!(ui.ui.get_customer_limit(), "50.000");
+    ui.ctrl("n");
+    assert_eq!(ui.ui.get_customer_name(), "");
+    ui.command(Key::DownArrow);
+    assert_eq!(ui.ui.get_customer_name(), "Pak Budi");
+}
+
+#[test]
+fn every_payment_dialog_fits_a_small_laptop() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    for _ in 0..2 {
+        ui.typed("1000");
+        ui.command(Key::F5);
+        ui.enter();
+    }
+    ui.typed("9");
+    ui.command(Key::F7);
+    ui.typed("4111111111111111");
+    ui.enter();
+    assert!(ui.ui.get_error().contains("nomor kartu"));
+    assert!(bottom_margin_is_clear(&ui));
+}

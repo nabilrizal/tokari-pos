@@ -98,6 +98,16 @@ impl Core {
         })
     }
 
+    /// Refuses a part whose reference may not be kept.
+    pub fn check_tender(&self, tender: &Tender) -> Result<(), CoreError> {
+        checked(std::slice::from_ref(tender)).map(|_| ())
+    }
+
+    pub fn awaits_payment(&self, sale_id: &str) -> Result<bool, CoreError> {
+        let sale = sales::load(self.db.read(), sale_id)?;
+        Ok(sale.payments.iter().any(|p| p.pending))
+    }
+
     /// Marks an awaited transfer as arrived.
     pub fn confirm_payment(&mut self, s: &Session, sale_id: &str) -> Result<bool, CoreError> {
         let by = By {

@@ -53,6 +53,8 @@ export component CashScreen inherits Rectangle {
             Heading { text: @tr("Kas"); vertical-alignment: center; horizontal-stretch: 1; }
             if root.open: Btn { text: @tr("Ctrl+M Uang masuk"); clicked => { root.act("open-cash-move", ["in"]); } }
             if root.open: Btn { text: @tr("Ctrl+K Uang keluar"); clicked => { root.act("open-cash-move", ["out"]); } }
+            if root.open: Btn { text: @tr("Ctrl+S Setor"); clicked => { root.act("open-cash-move", ["drop"]); } }
+            if root.open: Btn { text: @tr("Ctrl+X Laporan X"); clicked => { root.act("open-x-report", []); } }
             if root.open: Btn { text: @tr("Ctrl+T Tutup kas"); primary: true; clicked => { root.act("open-cash-count", []); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
@@ -164,7 +166,8 @@ export component CashScreen inherits Rectangle {
 }
 
 export component CashMoveDialog inherits Modal {
-    in property <bool> out;
+    /// "in", "out", or "drop".
+    in property <string> kind;
     in property <string> error;
     callback save(string, string);
     callback cancel();
@@ -172,7 +175,7 @@ export component CashMoveDialog inherits Modal {
     card-width: 560px;
 
     Text {
-        text: root.out ? @tr("Uang keluar dari laci") : @tr("Uang masuk ke laci");
+        text: root.kind == "in" ? @tr("Uang masuk ke laci") : root.kind == "drop" ? @tr("Setoran dari laci") : @tr("Uang keluar dari laci");
         font-size: Theme.large;
         color: Theme.ink;
     }
@@ -184,7 +187,7 @@ export component CashMoveDialog inherits Modal {
         init => { self.focus(); }
     }
     reason := LineEdit {
-        placeholder-text: root.out ? @tr("Untuk apa, contoh beli es batu") : @tr("Dari mana, contoh tambah uang receh");
+        placeholder-text: root.kind == "in" ? @tr("Dari mana, contoh tambah uang receh") : root.kind == "drop" ? @tr("Diserahkan ke siapa, contoh pemilik") : @tr("Untuk apa, contoh beli es batu");
         font-size: Theme.large;
         accessible-label: @tr("Alasan");
         accepted => { root.save(amount.text, self.text); }

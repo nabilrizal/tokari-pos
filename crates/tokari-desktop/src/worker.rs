@@ -8,18 +8,19 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::app::{
-    App, BeepKind, CashView, CorrectionView, Dialog, Effect, ImportView, Intent, ProductView,
-    ReportView, Screen, ViewState,
+    App, BeepKind, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect,
+    ImportView, Intent, PayView, ProductView, ReportView, Screen, ViewState,
 };
 use crate::platform;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokari_core::PrintJob;
-use tokari_domain::format_rupiah;
+use tokari_data::shifts::CashKind;
+use tokari_domain::{Method, format_rupiah};
 use tokari_print::Line;
 
 use crate::ui::{
-    BestItem, CashMoveItem, FailureItem, LineRow, MainWindow, MoveItem, NoteItem, ProductItem,
-    ReceiptLine, ReturnItem, ShiftItem,
+    BestItem, CashMoveItem, CustomerItem, DebtItem, FailureItem, LineRow, MainWindow, MoveItem,
+    NoteItem, PartItem, ProductItem, ReceiptLine, ReturnItem, ShiftItem,
 };
 
 pub enum Msg {
@@ -244,6 +245,7 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
         ui.set_address(store.address.as_str().into());
         ui.set_terminal(store.terminal.as_str().into());
         ui.set_require_shift(store.require_shift);
+        ui.set_credit_days(store.credit_days.to_string().into());
     }
     let paper_index = |p: &Paper| i32::from(*p == Paper::Mm80);
     match &view.printer {
@@ -281,6 +283,7 @@ fn fill_report(ui: &MainWindow, report: &ReportView) {
     ui.set_report_notes(report.notes.as_str().into());
     ui.set_report_items(report.items.as_str().into());
     ui.set_report_profit(report.profit.as_str().into());
+    ui.set_report_methods(report.methods.as_str().into());
     ui.set_report_profit_note(report.profit_note.as_str().into());
     ui.set_report_best(model(report.best.iter().map(|b| BestItem {
         name: b.name.as_str().into(),
@@ -308,6 +311,48 @@ fn fill_correction(ui: &MainWindow, view: &CorrectionView) {
     ui.set_return_selected(view.selected as i32);
     ui.set_restocked(view.restocked);
     ui.set_refund(view.refund.as_str().into());
+    ui.set_refund_note(view.refund_note.as_str().into());
+    ui.set_refund_method(view.method.as_str().into());
+    ui.set_refund_methods(view.methods as i32);
+}
+
+fn customers(rows: &[CustomerRow]) -> ModelRc<CustomerItem> {
+    model(rows.iter().map(|c| CustomerItem {
+        name: c.name.as_str().into(),
+        phone: c.phone.as_str().into(),
+        debt: c.debt.as_str().into(),
+    }))
+}
+
+fn fill_pay(ui: &MainWindow, view: &PayView) {
+    ui.set_pay_rest(view.rest.as_str().into());
+    ui.set_pay_parts(model(view.parts.iter().map(|(label, amount)| PartItem {
+        label: label.as_str().into(),
+        amount: amount.as_str().into(),
+    })));
+    ui.set_payers(customers(&view.customers));
+}
+
+fn fill_customers(ui: &MainWindow, view: &CustomersView, loads: u32) {
+    ui.set_customers(customers(&view.rows));
+    ui.set_customer_selected(view.selected as i32);
+    ui.set_customer_id(view.id.as_str().into());
+    ui.set_customer_debt(view.debt.as_str().into());
+    ui.set_customer_owes(view.owes);
+    ui.set_customer_summary(view.summary.as_str().into());
+    ui.set_customer_moves(model(view.moves.iter().map(|m| DebtItem {
+        date: m.date.as_str().into(),
+        what: m.what.as_str().into(),
+        amount: m.amount.as_str().into(),
+        balance: m.balance.as_str().into(),
+    })));
+    ui.set_debt_method(view.method as i32);
+    if loads as i32 != ui.get_customer_loads() {
+        ui.set_customer_name(view.name.as_str().into());
+        ui.set_customer_phone(view.phone.as_str().into());
+        ui.set_customer_limit(view.limit.as_str().into());
+        ui.set_customer_loads(loads as i32);
+    }
 }
 
 fn fill_cash(ui: &MainWindow, view: &CashView) {
@@ -359,6 +404,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Screen::Settings => "settings",
         Screen::Report => "report",
         Screen::Cash => "cash",
+        Screen::Customers => "customers",
     };
     let dialog = match &view.dialog {
         Dialog::None => "",
@@ -373,6 +419,25 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             "qty"
         }
         Dialog::Pay => "pay",
+        Dialog::PayReference {
+            method,
+            amount,
+            pending,
+        } => {
+            ui.set_pay_method(method.label().into());
+            ui.set_pay_transfer(*method == Method::Transfer);
+            ui.set_pay_pending(*pending);
+            ui.set_part_amount(format_rupiah(*amount).into());
+            "pay-reference"
+        }
+        Dialog::PickCustomer { amount } => {
+            ui.set_part_amount(format_rupiah(*amount).into());
+            "pick-customer"
+        }
+        Dialog::NewCustomer { .. } => "new-customer",
+        Dialog::DebtPay => "debt-pay",
+        Dialog::DebtCard => "debt-card",
+        Dialog::ConfirmErase => "erase",
         Dialog::Done {
             change, preview, ..
         } => {
@@ -386,7 +451,13 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             ui.set_restore_summary(summary.as_str().into());
             "restore"
         }
-        Dialog::Receipt { preview, can, .. } => {
+        Dialog::Receipt {
+            preview,
+            can,
+            pending,
+            ..
+        } => {
+            ui.set_pending(*pending);
             ui.set_preview(receipt(preview));
             ui.set_can_void(can.void);
             ui.set_can_return(can.returns);
@@ -395,8 +466,13 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Dialog::FindNote => "find-note",
         Dialog::ReturnItems => "return-items",
         Dialog::Approve => "approve",
-        Dialog::CashMove { out } => {
-            ui.set_cash_out(*out);
+        Dialog::CashMove { kind } => {
+            let kind = match kind {
+                CashKind::In => "in",
+                CashKind::Out => "out",
+                CashKind::Drop => "drop",
+            };
+            ui.set_cash_move_kind(kind.into());
             "cash-move"
         }
         Dialog::CashCount => "cash-count",
@@ -494,6 +570,10 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     }
     if let Some(correction) = &view.correction {
         fill_correction(ui, correction);
+    }
+    fill_pay(ui, &view.pay);
+    if let Some(book) = &view.customers {
+        fill_customers(ui, book, view.customer_loads);
     }
     if let Some(cash) = &view.cash {
         fill_cash(ui, cash);

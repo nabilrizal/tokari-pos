@@ -73,6 +73,24 @@ export struct ShiftItem {
     matches: bool,
 }
 
+export struct PartItem {
+    label: string,
+    amount: string,
+}
+
+export struct CustomerItem {
+    name: string,
+    phone: string,
+    debt: string,
+}
+
+export struct DebtItem {
+    date: string,
+    what: string,
+    amount: string,
+    balance: string,
+}
+
 export struct FailureItem {
     row: int,
     reason: string,

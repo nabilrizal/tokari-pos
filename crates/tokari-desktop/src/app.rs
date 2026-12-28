@@ -11,6 +11,7 @@ use tokari_core::{
 };
 use tokari_data::DataError;
 use tokari_data::products::ProductRow;
+use tokari_data::shifts::CashKind;
 use tokari_domain::*;
 use tokari_print::Line;
 
@@ -29,6 +30,7 @@ pub enum Screen {
     Settings,
     Report,
     Cash,
+    Customers,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -41,6 +43,24 @@ pub enum Dialog {
     },
     Qty,
     Pay,
+    /// Asks for the reference of a part not paid in cash.
+    PayReference {
+        method: Method,
+        amount: Money,
+        /// The money has not been seen to arrive.
+        pending: bool,
+    },
+    /// Who will owe `amount`; see [`ViewState::pay`].
+    PickCustomer {
+        amount: Money,
+    },
+    NewCustomer {
+        amount: Money,
+    },
+    /// A payment of the customer on screen.
+    DebtPay,
+    DebtCard,
+    ConfirmErase,
     Done {
         sale_id: String,
         change: Money,
@@ -56,6 +76,8 @@ pub enum Dialog {
         sale_id: String,
         preview: Vec<Line>,
         can: Correctable,
+        /// Money is still awaited.
+        pending: bool,
     },
     /// Asks which note to open.
     FindNote,
@@ -65,7 +87,7 @@ pub enum Dialog {
     Approve,
     /// Money put in the drawer or taken out.
     CashMove {
-        out: bool,
+        kind: CashKind,
     },
     CashCount,
     /// What was counted is not what should be there.
@@ -124,6 +146,44 @@ pub enum Intent {
     ConfirmZeroPrice,
     OpenPay,
     Pay(String),
+    /// Cash for part of what is due.
+    PayPartCash(String),
+    PayWith {
+        method: Method,
+        amount: String,
+    },
+    PayReference(String),
+    TogglePending,
+    SearchCustomer(String),
+    PickCustomer(usize),
+    MoveCustomer(isize),
+    OpenNewCustomer,
+    NewCustomer {
+        name: String,
+        phone: String,
+    },
+    OpenCustomers,
+    SaveCustomer {
+        /// Empty for a new one.
+        id: String,
+        name: String,
+        phone: String,
+        limit: String,
+    },
+    OpenDebtPay,
+    DebtMethod(usize),
+    PayDebt {
+        amount: String,
+        reference: String,
+    },
+    OpenDebtCard,
+    OpenErase,
+    ConfirmErase,
+    /// The transfer awaited for the open note has arrived.
+    ConfirmPayment,
+    /// Another way to hand money back.
+    NextRefundMethod,
+    OpenXReport,
     Reprint,
     SavePdf,
     CloseDone,
@@ -178,7 +238,7 @@ pub enum Intent {
     OpenCash,
     OpenShift(String),
     OpenCashMove {
-        out: bool,
+        kind: CashKind,
     },
     CashMove {
         amount: String,
@@ -303,6 +363,10 @@ pub struct ViewState {
     pub import: Option<ImportView>,
     pub correction: Option<CorrectionView>,
     pub cash: Option<CashView>,
+    pub pay: PayView,
+    pub customers: Option<CustomersView>,
+    /// Counts customers put on the form, so that typing is not overwritten.
+    pub customer_loads: u32,
 }
 
 /// A product form as typed.
@@ -366,6 +430,9 @@ pub struct App {
     drawer: Option<cash::Drawer>,
     /// The count waiting for a reason why it differs.
     counted: Option<DrawerCount>,
+    paying: payment::Paying,
+    book: customers::Book,
+    customer_loads: u32,
 }
 
 fn message(error: &CoreError) -> String {
@@ -397,7 +464,10 @@ fn message(error: &CoreError) -> String {
 
 fn domain_message(error: &DomainError) -> &'static str {
     match error {
-        DomainError::NotEnoughCash => "Uang kurang dari total.",
+        DomainError::NotEnoughCash => {
+            "Uang kurang dari tagihan. Tekan F4 bila sisanya dibayar cara lain."
+        }
+        DomainError::TooMuchPaid => "Lebih dari sisa tagihan. Hanya tunai yang diberi kembalian.",
         DomainError::TooMuchCash => "Nominal terlalu besar. Ketik ulang.",
         DomainError::PriceOutOfRange => "Harga harus 0 sampai 1.000.000.000.",
         DomainError::QtyOutOfRange => "Jumlah harus 1 sampai 9999.",
@@ -463,6 +533,9 @@ impl App {
             correcting: None,
             drawer: None,
             counted: None,
+            paying: Default::default(),
+            book: Default::default(),
+            customer_loads: 0,
         })
     }
 
@@ -471,9 +544,10 @@ impl App {
     pub fn handle(&mut self, intent: Intent) -> Vec<Effect> {
         // A second Enter, sent before the dialog had closed.
         let late = match &intent {
-            Intent::StockIn { .. } | Intent::StockCount { .. } | Intent::CashMove { .. } => {
-                self.dialog == Dialog::None
-            }
+            Intent::StockIn { .. }
+            | Intent::StockCount { .. }
+            | Intent::CashMove { .. }
+            | Intent::PayDebt { .. } => self.dialog == Dialog::None,
             Intent::Approve { .. } => self.dialog != Dialog::Approve,
             Intent::CashCount(_) => self.dialog != Dialog::CashCount,
             Intent::CloseShift(_) => !matches!(self.dialog, Dialog::CashDiff { .. }),
@@ -764,6 +838,9 @@ impl App {
             import: self.import_view(),
             correction: self.correction_view(),
             cash: self.cash_view(),
+            pay: self.pay_view(),
+            customers: self.customers_view(),
+            customer_loads: self.customer_loads,
         }
     }
 
@@ -773,7 +850,12 @@ impl App {
                 self.signed_out(intent)?;
                 Ok(Vec::new())
             }
-            Screen::Sale | Screen::Products | Screen::Settings | Screen::Report | Screen::Cash => {
+            Screen::Sale
+            | Screen::Products
+            | Screen::Settings
+            | Screen::Report
+            | Screen::Cash
+            | Screen::Customers => {
                 let Some(session) = self.session.clone() else {
                     return Ok(Vec::new());
                 };
@@ -782,6 +864,7 @@ impl App {
                     Screen::Products => self.products_screen(&session, intent),
                     Screen::Report => self.report_screen(&session, intent),
                     Screen::Cash => self.cash_screen(&session, intent),
+                    Screen::Customers => self.customers_screen(&session, intent),
                     _ => self.settings_screen(&session, intent),
                 }
             }
@@ -826,6 +909,15 @@ impl App {
     }
 
     fn sale(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
+        if matches!(
+            self.dialog,
+            Dialog::Pay
+                | Dialog::PayReference { .. }
+                | Dialog::PickCustomer { .. }
+                | Dialog::NewCustomer { .. }
+        ) {
+            return self.pay_dialog(s, intent);
+        }
         let idle = self.dialog == Dialog::None;
         let done = matches!(self.dialog, Dialog::Done { .. });
         match intent {
@@ -902,14 +994,16 @@ impl App {
             Intent::OpenPay if idle && !self.cart.lines().is_empty() => {
                 // Said on the sale screen, before any money is taken.
                 match self.core.check_drawer() {
-                    Ok(()) => self.dialog = Dialog::Pay,
+                    Ok(()) => {
+                        self.paying = Default::default();
+                        self.dialog = Dialog::Pay;
+                    }
                     Err(e) => {
                         self.notice = message(&e);
                         return Ok(vec![Effect::Beep(BeepKind::Error)]);
                     }
                 }
             }
-            Intent::Pay(amount) if self.dialog == Dialog::Pay => return self.pay(s, &amount),
             Intent::Reprint if idle || done => {
                 // The receipt that failed comes first; otherwise the latest sale.
                 let target = match self.unprinted.first().filter(|_| !done) {
@@ -946,6 +1040,7 @@ impl App {
                 self.open_report()?;
                 self.dialog = Dialog::FindNote;
             }
+            Intent::OpenCustomers if idle => self.open_customers()?,
             Intent::OpenCash if idle => self.open_drawer()?,
             Intent::Logout if idle => {
                 self.session = None;
@@ -1172,49 +1267,6 @@ impl App {
         };
     }
 
-    fn pay(&mut self, s: &Session, amount: &str) -> Result<Vec<Effect>, CoreError> {
-        let total = self.cart.total()?;
-        let tendered = if amount.trim().is_empty() {
-            total.0
-        } else {
-            self.typed_amount(amount, "Isi uang dengan angka saja, contoh 50000.")?
-        };
-        // Wrong amounts are reported beside the input; anything past this point
-        // is a failure to save, which gets its own dialog.
-        check_cash(total, Money(tendered))?;
-        let checkout = match self.core.checkout(s, &self.cart, Money(tendered)) {
-            Ok(checkout) => checkout,
-            Err(e) => {
-                self.dialog = Dialog::Error {
-                    message: format!("Transaksi belum tersimpan. {}", message(&e)),
-                };
-                return Ok(vec![Effect::Beep(BeepKind::Error)]);
-            }
-        };
-        self.cart.clear();
-        self.selected = 0;
-        let sale_id = checkout.sale.id;
-        // The sale is saved, so the screen says so even if what follows fails.
-        self.dialog = Dialog::Done {
-            sale_id: sale_id.clone(),
-            change: checkout.sale.change,
-            preview: self.core.receipt_lines(&sale_id, false).unwrap_or_default(),
-        };
-        if checkout.clock_rolled_back {
-            self.notice = "Jam komputer lebih awal dari transaksi sebelumnya. \
-                           Periksa tanggal dan jam Windows."
-                .into();
-        }
-        match self.core.prepare_print(s, &sale_id, false) {
-            Ok(Some(job)) => Ok(vec![Effect::Print(job)]),
-            Ok(None) => Ok(Vec::new()),
-            Err(e) => {
-                self.notice = format!("Struk tidak tercetak. {} Tekan F9.", message(&e));
-                Ok(Vec::new())
-            }
-        }
-    }
-
     fn is_registered(&self, text: &str) -> Result<bool, CoreError> {
         Ok(matches!(self.core.scan(text)?, Scan::Found(_)))
     }
@@ -1314,7 +1366,9 @@ impl App {
 
 mod cash;
 mod corrections;
+mod customers;
 mod import;
+mod payment;
 mod report;
 mod stock;
 #[cfg(test)]
@@ -1322,7 +1376,9 @@ mod tests;
 
 pub use cash::{CashMoveView, CashView, ShiftView, drawer_count};
 pub use corrections::{CorrectionView, ReturnRow};
+pub use customers::{CustomersView, DebtMoveView};
 pub use import::ImportView;
+pub use payment::{CustomerRow, PayView};
 pub use report::{BestView, NoteView, ReportView};
 pub use stock::{MoveView, ProductExtras};
 use stock::{SearchHit, StockTask, stock_text, unit_label};

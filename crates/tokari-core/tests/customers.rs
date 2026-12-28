@@ -67,8 +67,25 @@ fn a_limit_is_kept_to_the_rupiah() {
         Err(CoreError::Refused(text)) if text.contains("15.000")
     ));
     shop.owe(&id, 5000).unwrap();
-    let none = shop.customer(Some(0));
+    let none = CustomerInput {
+        name: "Pak Budi".into(),
+        phone: String::new(),
+        limit: Some(Money(0)),
+    };
+    let none = shop.core.save_customer(&shop.s, None, &none).unwrap().id;
     assert!(matches!(shop.owe(&none, 1), Err(CoreError::Refused(_))));
+}
+
+#[test]
+fn the_same_customer_is_not_added_twice() {
+    let mut shop = shop();
+    shop.customer(None);
+    let again = CustomerInput {
+        name: "Bu Siti".into(),
+        phone: "0812-3456".into(),
+        limit: None,
+    };
+    assert!(shop.core.save_customer(&shop.s, None, &again).is_err());
 }
 
 #[test]

@@ -1610,7 +1610,9 @@ fn the_drawer_is_counted_before_the_answer_is_shown() {
     app.handle(Intent::OpenShift("50000".into()));
     app.handle(Intent::OpenShift("50000".into()));
     assert_eq!(app.view().error, "");
-    app.handle(Intent::OpenCashMove { out: true });
+    app.handle(Intent::OpenCashMove {
+        kind: CashKind::Out,
+    });
     app.handle(Intent::CashMove {
         amount: "10000".into(),
         reason: "beli galon".into(),
@@ -1709,4 +1711,188 @@ fn a_shop_that_insists_on_the_drawer_is_told_before_paying() {
     app.handle(Intent::Back);
     pay(&mut app, "");
     assert!(matches!(app.view().dialog, Dialog::Done { .. }));
+}
+
+/// A note of 7.000 with the payment dialog open.
+fn paying() -> App {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenPay);
+    app
+}
+
+fn with(app: &mut App, method: Method, amount: &str) {
+    app.handle(Intent::PayWith {
+        method,
+        amount: amount.into(),
+    });
+}
+
+#[test]
+fn a_note_is_paid_in_three_parts() {
+    let mut app = paying();
+    with(&mut app, Method::Qris, "2000");
+    app.handle(Intent::PayReference("881".into()));
+    assert_eq!(app.view().pay.rest, "5.000");
+    app.handle(Intent::PayPartCash("1000".into()));
+    assert_eq!(app.view().pay.rest, "4.000");
+    // Enter pressed twice must not settle the rest in cash.
+    app.handle(Intent::Pay(String::new()));
+    assert_eq!(sales(&app), 0);
+    with(&mut app, Method::Credit, "");
+    app.handle(Intent::OpenNewCustomer);
+    app.handle(Intent::NewCustomer {
+        name: "Bu Siti".into(),
+        phone: String::new(),
+    });
+    let view = app.view();
+    assert!(matches!(
+        view.dialog,
+        Dialog::Done {
+            change: Money(0),
+            ..
+        }
+    ));
+    assert!(view.notice.contains("Bu Siti"), "{}", view.notice);
+    assert_eq!(app.core.customers("siti").unwrap()[0].debt, Money(4000));
+}
+
+#[test]
+fn escape_takes_back_the_last_part_first() {
+    let mut app = paying();
+    with(&mut app, Method::Qris, "2000");
+    app.handle(Intent::PayReference(String::new()));
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().dialog, Dialog::Pay);
+    assert_eq!(app.view().pay.rest, "7.000");
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert_eq!(app.view().rows.len(), 1);
+}
+
+#[test]
+fn more_than_is_due_is_refused_without_cash() {
+    let mut app = paying();
+    with(&mut app, Method::Card, "7001");
+    assert_eq!(app.view().dialog, Dialog::Pay);
+    assert!(app.view().error.contains("Lebih dari sisa"));
+}
+
+#[test]
+fn an_awaited_transfer_is_confirmed_from_the_report() {
+    let mut app = paying();
+    with(&mut app, Method::Transfer, "");
+    app.handle(Intent::TogglePending);
+    app.handle(Intent::PayReference(String::new()));
+    app.handle(Intent::CloseDone);
+    open_last(&mut app);
+    assert!(matches!(
+        app.view().dialog,
+        Dialog::Receipt { pending: true, .. }
+    ));
+    assert_eq!(report(&app).sales[0].status, "Menunggu");
+    app.handle(Intent::ConfirmPayment);
+    assert!(matches!(
+        app.view().dialog,
+        Dialog::Receipt { pending: false, .. }
+    ));
+    assert_eq!(report(&app).sales[0].status, "");
+}
+
+#[test]
+fn money_can_go_back_by_the_way_it_came() {
+    let mut app = paying();
+    with(&mut app, Method::Qris, "");
+    app.handle(Intent::PayReference(String::new()));
+    app.handle(Intent::CloseDone);
+    open_last(&mut app);
+    app.handle(Intent::OpenVoid);
+    assert_eq!(app.view().correction.unwrap().method, "Tunai");
+    app.handle(Intent::NextRefundMethod);
+    assert_eq!(app.view().correction.unwrap().method, "QRIS");
+    approve(&mut app, "123456");
+    assert!(app.view().notice.contains("lewat QRIS"));
+}
+
+/// The customers screen with someone who owes 7.000.
+fn owing() -> App {
+    let mut app = paying();
+    with(&mut app, Method::Credit, "");
+    app.handle(Intent::OpenNewCustomer);
+    app.handle(Intent::NewCustomer {
+        name: "Bu Siti".into(),
+        phone: "0812".into(),
+    });
+    app.handle(Intent::CloseDone);
+    app.handle(Intent::OpenCustomers);
+    app
+}
+
+fn pay_debt(app: &mut App, amount: &str) {
+    app.handle(Intent::PayDebt {
+        amount: amount.into(),
+        reference: String::new(),
+    });
+}
+
+#[test]
+fn a_debt_is_paid_bit_by_bit() {
+    let mut app = owing();
+    app.handle(Intent::OpenDebtPay);
+    pay_debt(&mut app, "8000");
+    assert!(app.view().error.contains("7.000"), "{}", app.view().error);
+    pay_debt(&mut app, "3000");
+    assert!(app.view().notice.contains("Sisa Rp 4.000"));
+    // The second half of a double Enter.
+    pay_debt(&mut app, "3000");
+    assert_eq!(app.view().customers.unwrap().debt, "4.000");
+    app.handle(Intent::OpenErase);
+    assert_eq!(app.view().dialog, Dialog::None);
+    app.handle(Intent::OpenDebtPay);
+    pay_debt(&mut app, "");
+    app.handle(Intent::OpenErase);
+    app.handle(Intent::ConfirmErase);
+    assert!(app.view().customers.unwrap().rows.is_empty());
+}
+
+#[test]
+fn a_limit_stops_the_next_debt_where_it_can_still_be_changed() {
+    let mut app = owing();
+    let id = app.view().customers.unwrap().id;
+    app.handle(Intent::SaveCustomer {
+        id,
+        name: "Bu Siti".into(),
+        phone: "0812".into(),
+        limit: "10.000".into(),
+    });
+    assert_eq!(app.view().customers.unwrap().limit, "10.000");
+    app.handle(Intent::Back);
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenPay);
+    with(&mut app, Method::Credit, "");
+    app.handle(Intent::PickCustomer(0));
+    assert!(matches!(app.view().dialog, Dialog::PickCustomer { .. }));
+    assert!(app.view().error.contains("batas kasbon"));
+}
+
+#[test]
+fn a_running_report_and_a_drop_leave_the_drawer_open() {
+    let mut app = app();
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("100000".into()));
+    app.handle(Intent::OpenXReport);
+    assert!(matches!(app.view().dialog, Dialog::ShiftReport { .. }));
+    app.handle(Intent::Escape);
+    app.handle(Intent::OpenCashMove {
+        kind: CashKind::Drop,
+    });
+    app.handle(Intent::CashMove {
+        amount: "50000".into(),
+        reason: "pemilik".into(),
+    });
+    let cash = app.view().cash.unwrap();
+    assert!(cash.open);
+    assert_eq!(cash.moves[0].amount, "-50.000");
+    assert_eq!(cash.moves[0].reason, "Setor: pemilik");
 }

@@ -1,0 +1,290 @@
+import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, CustomerItem, DebtItem } from "theme.slint";
+import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+
+component CustomerList inherits Rectangle {
+    in property <[CustomerItem]> rows;
+    in property <int> selected;
+    callback pick(int);
+    callback open(int);
+
+    ListView {
+        property <int> follow: root.selected;
+        changed follow => {
+            if (self.follow * 44px + self.content-y < 0px) {
+                self.content-y = -self.follow * 44px;
+            } else if ((self.follow + 1) * 44px + self.content-y > self.visible-height) {
+                self.content-y = self.visible-height - (self.follow + 1) * 44px;
+            }
+        }
+        for item[index] in root.rows: Rectangle {
+            height: 44px;
+            background: index == root.selected ? Theme.selected : transparent;
+            TouchArea {
+                clicked => { root.pick(index); }
+                double-clicked => { root.open(index); }
+            }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 12px;
+                Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                Cell { text: item.phone; width: 130px; color: Theme.muted; }
+                Cell { text: item.debt; width: 110px; horizontal-alignment: right; font-weight: 600; }
+            }
+        }
+    }
+}
+
+component ListHead inherits HorizontalLayout {
+    height: 36px;
+    padding-left: 14px;
+    padding-right: 14px;
+    spacing: 12px;
+    Cell { text: @tr("Nama"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
+    Cell { text: @tr("Nomor HP"); font-size: Theme.small; color: Theme.muted; width: 130px; }
+    Cell { text: @tr("Kasbon"); font-size: Theme.small; color: Theme.muted; width: 110px; horizontal-alignment: right; }
+}
+
+export component CustomersScreen inherits Rectangle {
+    in property <[CustomerItem]> rows;
+    in property <int> selected;
+    in property <string> id;
+    in property <string> debt;
+    in property <bool> owes;
+    in property <string> summary;
+    in property <int> loads;
+    in property <string> notice;
+    in property <string> error;
+    in property <bool> want-focus;
+    in-out property <string> name;
+    in-out property <string> phone;
+    in-out property <string> limit;
+    callback act(string, [string]);
+
+    function save() { root.act("save-customer", [root.id, root.name, root.phone, root.limit]); }
+
+    changed want-focus => { if (self.want-focus) { query.focus(); } }
+    changed loads => { if (self.id == "") { form-name.focus(); } }
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: @tr("Pelanggan"); vertical-alignment: center; horizontal-stretch: 1; }
+            Btn { text: @tr("Ctrl+N Pelanggan baru"); clicked => { root.act("open-new-customer", []); } }
+            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+        }
+        if root.notice != "": Notice { text: root.notice; }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            Panel {
+                horizontal-stretch: 1;
+                preferred-width: 500px;
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+                    query := LineEdit {
+                        placeholder-text: @tr("Cari nama atau nomor HP");
+                        font-size: Theme.body;
+                        accessible-label: @tr("Cari pelanggan");
+                        edited(text) => { root.act("search-customer", [text]); }
+                        init => { self.focus(); }
+                    }
+                    ListHead { }
+                    if root.rows.length == 0: Text {
+                        text: @tr("Belum ada pelanggan di daftar ini.");
+                        color: Theme.muted;
+                        font-size: Theme.body;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        vertical-stretch: 1;
+                    }
+                    if root.rows.length > 0: CustomerList {
+                        vertical-stretch: 1;
+                        rows: root.rows;
+                        selected: root.selected;
+                        pick(index) => { root.act("pick-customer", ["" + index]); }
+                    }
+                }
+            }
+            Panel {
+                width: 420px;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 6px;
+                    alignment: start;
+                    Label { text: @tr("Nama"); }
+                    form-name := LineEdit { text <=> root.name; font-size: Theme.body; accessible-label: @tr("Nama pelanggan"); accepted => { form-phone.focus(); } }
+                    Label { text: @tr("Nomor HP"); }
+                    form-phone := LineEdit { text <=> root.phone; font-size: Theme.body; accessible-label: @tr("Nomor HP"); accepted => { form-limit.focus(); } }
+                    Label { text: @tr("Batas kasbon. Kosong: tanpa batas. 0: tidak boleh kasbon."); }
+                    form-limit := LineEdit { text <=> root.limit; font-size: Theme.body; accessible-label: @tr("Batas kasbon"); accepted => { root.save(); } }
+                    if root.error != "": ErrorText { text: root.error; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Btn { text: root.id == "" ? @tr("Simpan pelanggan baru") : @tr("Simpan"); primary: root.id == ""; clicked => { root.save(); } }
+                        if root.id != "": Btn { text: @tr("Hapus data"); clicked => { root.act("open-erase", []); } }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if root.id != "": VerticalLayout {
+                        spacing: 6px;
+                        Rectangle { height: 1px; background: Theme.line; }
+                        Text { text: @tr("Kasbon Rp {}", root.debt); font-size: Theme.large; font-weight: 700; color: Theme.ink; }
+                        if root.summary != "": Label { text: root.summary; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if root.owes: Btn { text: @tr("Ctrl+T Terima bayaran"); primary: true; clicked => { root.act("open-debt-pay", []); } }
+                            Btn { text: @tr("Ctrl+O Riwayat"); clicked => { root.act("open-debt-card", []); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component PickCustomerDialog inherits Modal {
+    in property <[CustomerItem]> rows;
+    in property <string> amount;
+    in property <string> error;
+    in-out property <int> highlight;
+    callback act(string, [string]);
+
+    card-width: 640px;
+
+    Text { text: @tr("Kasbon Rp {}: siapa yang berutang?", root.amount); font-size: Theme.large; color: Theme.ink; }
+    LineEdit {
+        placeholder-text: @tr("Nama atau nomor HP, panah untuk memilih, Enter untuk memakai");
+        font-size: Theme.body;
+        accessible-label: @tr("Cari pelanggan");
+        edited(text) => { root.highlight = 0; root.act("search-customer", [text]); }
+        accepted => { root.act("pick-customer", ["" + root.highlight]); }
+        init => { self.focus(); }
+    }
+    ListHead { }
+    if root.rows.length == 0: Cell { text: @tr("Tidak ada. Tekan Ctrl+N untuk pelanggan baru."); color: Theme.muted; height: 44px; }
+    if root.rows.length > 0: CustomerList {
+        height: 220px;
+        rows: root.rows;
+        selected: root.highlight;
+        pick(index) => { root.highlight = index; }
+        open(index) => { root.act("pick-customer", ["" + index]); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Kembali"); clicked => { root.act("escape", []); } }
+        Btn { text: @tr("Ctrl+N Pelanggan baru"); clicked => { root.act("open-new-customer", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Pakai"); primary: true; clicked => { root.act("pick-customer", ["" + root.highlight]); } }
+    }
+}
+
+export component NewCustomerDialog inherits Modal {
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 560px;
+
+    Text { text: @tr("Pelanggan baru"); font-size: Theme.large; color: Theme.ink; }
+    name := LineEdit {
+        placeholder-text: @tr("Nama");
+        font-size: Theme.large;
+        accessible-label: @tr("Nama pelanggan");
+        accepted => { phone.focus(); }
+        init => { self.focus(); }
+    }
+    phone := LineEdit {
+        placeholder-text: @tr("Nomor HP, boleh kosong");
+        font-size: Theme.large;
+        accessible-label: @tr("Nomor HP");
+        accepted => { root.act("new-customer", [name.text, self.text]); }
+    }
+    Label { text: @tr("Simpan data ini dengan izin orangnya. Datanya bisa dihapus lagi setelah kasbonnya lunas."); }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Kembali"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan dan pakai"); primary: true; clicked => { root.act("new-customer", [name.text, phone.text]); } }
+    }
+}
+
+export component DebtPayDialog inherits Modal {
+    in property <string> name;
+    in property <string> debt;
+    in property <int> method;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 600px;
+
+    changed error => { if (self.error != "") { amount.focus(); amount.select-all(); } }
+
+    Text { text: @tr("{} membayar kasbon", root.name); font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    Text { text: @tr("Kasbon Rp {}", root.debt); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    amount := LineEdit {
+        placeholder-text: @tr("Nominal, kosongkan bila dilunasi");
+        font-size: Theme.large;
+        accessible-label: @tr("Nominal");
+        accepted => { root.act("pay-debt", [self.text, reference.text]); }
+        init => { self.focus(); }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        for label[index] in [@tr("F4 Tunai"), @tr("F5 QRIS"), @tr("F6 Transfer"), @tr("F7 Kartu")]: Btn {
+            text: label;
+            primary: index == root.method;
+            clicked => { root.act("debt-method", ["" + index]); }
+        }
+        Rectangle { horizontal-stretch: 1; }
+    }
+    reference := LineEdit {
+        placeholder-text: @tr("Nomor referensi, boleh kosong");
+        font-size: Theme.body;
+        accessible-label: @tr("Nomor referensi");
+        accepted => { root.act("pay-debt", [amount.text, self.text]); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan"); primary: true; clicked => { root.act("pay-debt", [amount.text, reference.text]); } }
+    }
+}
+
+export component DebtCardDialog inherits Modal {
+    in property <string> name;
+    in property <string> debt;
+    in property <[DebtItem]> moves;
+    callback cancel();
+
+    card-width: 760px;
+
+    Text { text: root.name; font-size: Theme.large; color: Theme.ink; overflow: elide; }
+    Text { text: @tr("Kasbon sekarang Rp {}", root.debt); font-size: Theme.body; color: Theme.ink; }
+    if root.moves.length == 0: Cell { text: @tr("Belum pernah kasbon."); color: Theme.muted; height: 44px; }
+    if root.moves.length > 0: ListView {
+        height: 320px;
+        for item in root.moves: HorizontalLayout {
+            height: 36px;
+            spacing: 12px;
+            Cell { text: item.date; width: 160px; color: Theme.muted; }
+            Cell { text: item.what; horizontal-stretch: 1; min-width: 0px; }
+            Cell { text: item.amount; width: 120px; horizontal-alignment: right; }
+            Cell { text: item.balance; width: 120px; horizontal-alignment: right; font-weight: 600; }
+        }
+    }
+    HorizontalLayout {
+        Btn { text: @tr("Esc Tutup"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+    }
+}

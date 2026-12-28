@@ -35,6 +35,7 @@ export component ReturnItemsDialog inherits Modal {
     in property <int> selected;
     in property <bool> restocked;
     in property <string> refund;
+    in property <string> refund-note;
     in property <string> error;
     callback act(string, [string]);
 
@@ -109,6 +110,7 @@ export component ReturnItemsDialog inherits Modal {
         }
     }
     Text { text: @tr("Uang kembali Rp {}", root.refund); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    if root.refund-note != "": Text { text: root.refund-note; font-size: Theme.body; color: Theme.ink; wrap: word-wrap; }
     if root.error != "": ErrorText { text: root.error; }
     HorizontalLayout {
         spacing: 8px;
@@ -122,18 +124,35 @@ export component ApproveDialog inherits Modal {
     in property <bool> voiding;
     in property <bool> restocked;
     in property <string> refund;
+    in property <string> refund-note;
+    in property <string> method;
+    in property <int> methods;
     in property <string> error;
+    callback next-method();
     callback approve(string, string);
     callback cancel();
 
-    card-width: 560px;
+    card-width: 640px;
 
     Text {
         text: root.voiding ? @tr("Batalkan seluruh nota ini?") : @tr("Simpan retur ini?");
         font-size: Theme.large;
         color: Theme.ink;
     }
-    Text { text: @tr("Uang kembali Rp {}", root.refund); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            text: root.refund == "0" ? @tr("Tidak ada uang yang dikembalikan") : @tr("Uang kembali Rp {}, {}", root.refund, root.method);
+            font-size: Theme.large;
+            font-weight: 700;
+            color: Theme.accent;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.methods > 1 && root.refund != "0": Btn { text: @tr("Ctrl+G Cara lain"); clicked => { root.next-method(); } }
+    }
+    if root.refund-note != "": Text { text: root.refund-note; font-size: Theme.body; color: Theme.ink; wrap: word-wrap; }
     Text {
         text: root.restocked ? @tr("Barang masuk stok lagi.") : @tr("Barang rusak, tidak masuk stok.");
         color: root.restocked ? Theme.ink : Theme.error;

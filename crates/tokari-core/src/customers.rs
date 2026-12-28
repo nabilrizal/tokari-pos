@@ -83,6 +83,14 @@ impl Core {
         input: &CustomerInput,
     ) -> Result<Customer, CoreError> {
         let input = checked(input)?;
+        let twin = |c: &Customer| {
+            Some(c.id.as_str()) != id && c.name == input.name && c.phone == input.phone
+        };
+        if self.customers(&input.name)?.iter().any(twin) {
+            return Err(CoreError::InvalidInput(
+                "Pelanggan dengan nama dan nomor HP itu sudah ada.",
+            ));
+        }
         let by = By {
             user_id: &s.user_id,
             now: self.clock.now(),
@@ -115,7 +123,7 @@ impl Core {
     pub fn check_limit(&self, customer: &Customer, amount: Money) -> Result<(), CoreError> {
         match customer.limit {
             Some(Money(0)) => Err(CoreError::Refused(format!(
-                "{} tidak boleh kasbon. Ubah batasnya di Pelanggan (Ctrl+P).",
+                "{} tidak boleh kasbon. Ubah batasnya di Pelanggan (Ctrl+B).",
                 customer.name
             ))),
             Some(limit) if customer.debt.0.saturating_add(amount.0) > limit.0 => {

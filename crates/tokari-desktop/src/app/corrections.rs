@@ -3,7 +3,7 @@
 use chrono::NaiveDate;
 use tokari_core::{CoreError, Correction, Session};
 use tokari_data::returns::Returnable;
-use tokari_domain::{Money, Qty, format_rupiah};
+use tokari_domain::{Method, Money, Qty, format_rupiah};
 
 use super::stock::unit_label;
 use super::{App, Dialog, Effect, Intent};
@@ -16,6 +16,8 @@ pub(super) struct Correcting {
     lines: Vec<(Returnable, u32)>,
     selected: usize,
     restocked: bool,
+    /// Ways money can go back, the chosen one first.
+    methods: Vec<Method>,
 }
 
 impl Correcting {
@@ -49,7 +51,12 @@ pub struct CorrectionView {
     pub rows: Vec<ReturnRow>,
     pub selected: usize,
     pub restocked: bool,
+    /// Money handed or sent to the customer.
     pub refund: String,
+    /// What happens to a debt or an awaited transfer, if anything.
+    pub refund_note: String,
+    pub method: String,
+    pub methods: usize,
 }
 
 fn left(line: &Returnable) -> u32 {
@@ -63,6 +70,7 @@ impl App {
             sale_id: sale_id.into(),
             preview: self.core.receipt_lines(sale_id, false)?,
             can: self.core.correctable(sale_id)?,
+            pending: self.core.awaits_payment(sale_id)?,
         };
         Ok(())
     }
@@ -99,6 +107,7 @@ impl App {
             lines,
             selected: 0,
             restocked: true,
+            methods: self.core.refund_methods(sale_id)?,
         });
         self.dialog = if void {
             Dialog::Approve
@@ -150,19 +159,35 @@ impl App {
                 }
                 self.dialog = Dialog::Approve;
             }
+            Intent::NextRefundMethod if !choosing => c.methods.rotate_left(1),
             Intent::Approve { reason, pin } if !choosing => {
                 let (sale_id, what) = (c.sale_id.clone(), c.what());
-                let made = self.core.correct(s, &pin, &sale_id, &what, &reason)?;
+                let method = c.methods.first().copied().unwrap_or(Method::Cash);
+                let made = self
+                    .core
+                    .correct_by(s, &pin, &sale_id, &what, &reason, method)?;
                 // Saved: what follows only shows it.
                 if let Some(day) = self.report_day() {
                     self.show_sale(day, &sale_id)?;
                 }
                 self.open_receipt(&sale_id)?;
-                self.notice = format!(
-                    "{} tersimpan. Kembalikan uang Rp {} ke pembeli.",
-                    made.number,
-                    format_rupiah(made.total)
-                );
+                self.notice = match (made.paid_back.0, method) {
+                    (0, _) => format!(
+                        "{} tersimpan. Tidak ada uang yang dikembalikan.",
+                        made.number
+                    ),
+                    (_, Method::Cash) => format!(
+                        "{} tersimpan. Kembalikan uang Rp {} ke pembeli.",
+                        made.number,
+                        format_rupiah(made.paid_back)
+                    ),
+                    _ => format!(
+                        "{} tersimpan. Kembalikan Rp {} ke pembeli lewat {}.",
+                        made.number,
+                        format_rupiah(made.paid_back),
+                        method.label()
+                    ),
+                };
                 let job = self.core.print_correction(s, &sale_id, &what, &made)?;
                 return Ok(job.map(Effect::Print).into_iter().collect());
             }
@@ -173,7 +198,21 @@ impl App {
 
     pub(super) fn correction_view(&self) -> Option<CorrectionView> {
         let c = self.correcting.as_ref()?;
-        let refund = self.core.refund(&c.sale_id, &c.what()).unwrap_or(Money(0));
+        let total = self.core.refund(&c.sale_id, &c.what()).unwrap_or(Money(0));
+        let refund = self.core.split_refund(&c.sale_id, total).ok()?;
+        let mut notes = Vec::new();
+        if refund.credit.0 > 0 {
+            notes.push(format!(
+                "Kasbon berkurang Rp {}.",
+                format_rupiah(refund.credit)
+            ));
+        }
+        if refund.unpaid.0 > 0 {
+            notes.push(format!(
+                "Transfer Rp {} yang belum masuk tidak ditunggu lagi.",
+                format_rupiah(refund.unpaid)
+            ));
+        }
         Some(CorrectionView {
             void: c.void,
             rows: c
@@ -188,7 +227,10 @@ impl App {
                 .collect(),
             selected: c.selected,
             restocked: c.restocked,
-            refund: format_rupiah(refund),
+            refund: format_rupiah(refund.money),
+            refund_note: notes.join(" "),
+            method: c.methods.first().map_or("", |m| m.label()).into(),
+            methods: c.methods.len(),
         })
     }
 }

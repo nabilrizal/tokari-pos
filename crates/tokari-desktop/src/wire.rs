@@ -68,6 +68,8 @@ fn store_of(ui: &MainWindow) -> StoreProfile {
         address: ui.get_address().into(),
         terminal: ui.get_terminal().into(),
         require_shift: ui.get_require_shift(),
+        // 0 is refused when the settings are saved.
+        credit_days: ui.get_credit_days().trim().parse().unwrap_or(0),
     }
 }
 

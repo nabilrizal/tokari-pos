@@ -3,7 +3,7 @@
 use chrono::{Datelike, Days, NaiveDate};
 use tokari_core::{CoreError, DayReport, Session};
 use tokari_data::reports::DaySummary;
-use tokari_domain::format_rupiah;
+use tokari_domain::{ByMethod, format_rupiah};
 
 use super::stock::unit_label;
 use super::{App, Dialog, Effect, Intent, Screen};
@@ -41,6 +41,8 @@ pub struct ReportView {
     pub profit: String,
     /// What the figures leave out or have taken off, if anything.
     pub profit_note: String,
+    /// How the turnover was paid, and instalments received.
+    pub methods: String,
     pub best: Vec<BestView>,
     pub sales: Vec<NoteView>,
     pub selected: usize,
@@ -51,6 +53,26 @@ fn long_date(date: NaiveDate) -> String {
         "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
     ][date.weekday().num_days_from_monday() as usize];
     format!("{day}, {}", date.format("%d/%m/%Y"))
+}
+
+/// `Tunai Rp 5.000, QRIS Rp 2.000`
+fn listed(sums: &ByMethod) -> String {
+    let parts: Vec<String> = sums
+        .used()
+        .map(|(m, amount)| format!("{} Rp {}", m.label(), format_rupiah(amount)))
+        .collect();
+    parts.join(", ")
+}
+
+fn methods_on(day: &DaySummary) -> String {
+    let mut notes = Vec::new();
+    if day.methods.used().next().is_some() {
+        notes.push(format!("Cara bayar: {}.", listed(&day.methods)));
+    }
+    if day.debts.used().next().is_some() {
+        notes.push(format!("Cicilan kasbon masuk: {}.", listed(&day.debts)));
+    }
+    notes.join(" ")
 }
 
 /// What the figures of the day leave out or have taken off.
@@ -113,6 +135,15 @@ impl App {
                 Intent::Reprint => return self.reprint(s, &sale_id),
                 Intent::SavePdf => self.save_pdf(&sale_id)?,
                 Intent::Escape => self.dialog = Dialog::None,
+                Intent::ConfirmPayment => {
+                    if self.core.confirm_payment(s, &sale_id)? {
+                        if let Some(day) = self.report_day() {
+                            self.show_sale(day, &sale_id)?;
+                        }
+                        self.open_receipt(&sale_id)?;
+                        self.notice = "Transfer ditandai sudah masuk.".into();
+                    }
+                }
                 Intent::OpenVoid => self.start_correction(&sale_id, true)?,
                 Intent::OpenReturn => self.start_correction(&sale_id, false)?,
                 _ => {}
@@ -189,6 +220,7 @@ impl App {
             items: whole(day.summary.qty.0),
             profit: format_rupiah(day.summary.profit),
             profit_note: notes_on(&day.summary),
+            methods: methods_on(&day.summary),
             best: day
                 .best
                 .iter()
@@ -208,6 +240,7 @@ impl App {
                     total: format_rupiah(n.total),
                     status: match (n.voided, n.refunded.0) {
                         (true, _) => "Batal",
+                        (false, _) if n.pending => "Menunggu",
                         (false, 0) => "",
                         _ => "Retur",
                     }

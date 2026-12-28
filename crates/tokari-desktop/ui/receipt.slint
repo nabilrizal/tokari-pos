@@ -25,6 +25,8 @@ export component ReceiptDialog inherits Modal {
     in property <[ReceiptLine]> preview;
     in property <bool> can-void;
     in property <bool> can-return;
+    in property <bool> pending;
+    callback confirm-payment();
     in property <bool> can-save: true;
     callback void();
     callback take-back();
@@ -35,7 +37,12 @@ export component ReceiptDialog inherits Modal {
     card-width: 780px;
 
     if root.notice != "": Notice { text: root.notice; }
-    ReceiptPreview { lines: root.preview; height: 400px; }
+    ReceiptPreview { lines: root.preview; height: root.pending ? 340px : 400px; }
+    if root.pending: HorizontalLayout {
+        spacing: 12px;
+        Text { text: @tr("Transfer nota ini belum masuk."); color: Theme.error; font-size: Theme.body; vertical-alignment: center; horizontal-stretch: 1; }
+        Btn { text: @tr("Ctrl+Y Tandai sudah masuk"); primary: true; clicked => { root.confirm-payment(); } }
+    }
     HorizontalLayout {
         spacing: 8px;
         Btn { text: @tr("Esc Tutup"); clicked => { root.close(); } }
