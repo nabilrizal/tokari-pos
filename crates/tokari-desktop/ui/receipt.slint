@@ -23,11 +23,16 @@ export component ReceiptPreview inherits Rectangle {
 export component ReceiptDialog inherits Modal {
     in property <string> notice;
     in property <[ReceiptLine]> preview;
+    in property <bool> can-void;
+    in property <bool> can-return;
+    in property <bool> can-save: true;
+    callback void();
+    callback take-back();
     callback reprint();
     callback save-pdf();
     callback close();
 
-    card-width: 620px;
+    card-width: 780px;
 
     if root.notice != "": Notice { text: root.notice; }
     ReceiptPreview { lines: root.preview; height: 400px; }
@@ -35,7 +40,9 @@ export component ReceiptDialog inherits Modal {
         spacing: 8px;
         Btn { text: @tr("Esc Tutup"); clicked => { root.close(); } }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: @tr("Ctrl+S Simpan PDF"); clicked => { root.save-pdf(); } }
-        Btn { text: @tr("F9 Cetak ulang"); clicked => { root.reprint(); } }
+        if root.can-void: Btn { text: @tr("Ctrl+B Batalkan"); clicked => { root.void(); } }
+        if root.can-return: Btn { text: @tr("Ctrl+T Retur"); clicked => { root.take-back(); } }
+        if root.can-save: Btn { text: @tr("Ctrl+S Simpan PDF"); clicked => { root.save-pdf(); } }
+        Btn { text: root.can-save ? @tr("F9 Cetak ulang") : @tr("F9 Cetak"); clicked => { root.reprint(); } }
     }
 }

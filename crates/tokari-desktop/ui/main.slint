@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem } from "theme.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem } from "theme.slint";
 import { SaleScreen } from "sale.slint";
 import { PayDialog, QtyDialog, ConfirmDialog } from "pay.slint";
 import { SearchDialog } from "search.slint";
@@ -14,8 +14,10 @@ import { ReportScreen } from "report.slint";
 import { ReceiptDialog } from "receipt.slint";
 import { ImportDialog } from "import.slint";
 import { StockInDialog, StockCountDialog, StockCardDialog } from "stock.slint";
+import { FindNoteDialog, ReturnItemsDialog, ApproveDialog } from "correction.slint";
+import { CashScreen, CashMoveDialog, CashCountDialog, CashDiffDialog } from "cash.slint";
 
-export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem }
+export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
@@ -56,6 +58,7 @@ export component MainWindow inherits Window {
     in-out property <string> store-name;
     in-out property <string> address;
     in-out property <string> terminal: "K01";
+    in-out property <bool> require-shift;
     in-out property <string> admin-name;
     in-out property <string> pin;
     in-out property <string> pin-again;
@@ -86,6 +89,25 @@ export component MainWindow inherits Window {
     in property <[BestItem]> report-best;
     in property <[NoteItem]> report-sales;
     in property <int> report-selected;
+    in property <bool> can-void;
+    in property <bool> can-return;
+    in property <bool> voiding;
+    in property <[ReturnItem]> return-items;
+    in property <int> return-selected;
+    in property <bool> restocked;
+    in property <string> refund;
+    in property <bool> cash-open;
+    in property <string> cash-opened;
+    in property <[CashMoveItem]> cash-moves;
+    in property <[ShiftItem]> shifts;
+    in property <int> shift-selected;
+    in property <bool> cash-out;
+    /// Kept while the difference is on screen, to correct a miscount.
+    in-out property <[string]> cash-counts: ["", "", "", "", "", "", "", "", "", ""];
+    in-out property <string> cash-total: "0";
+    in property <string> cash-expected;
+    in property <string> cash-counted;
+    in property <string> cash-difference;
     in property <string> import-file;
     in property <int> import-added;
     in property <int> import-updated;
@@ -150,6 +172,7 @@ export component MainWindow inherits Window {
     callback open-backup-folder();
     callback pick-import-file();
     pure callback change-for(string, string) -> string;
+    callback sum-counts([string]) -> string;
     pure callback is-printable(string) -> bool;
     pure callback is-listed([string], string) -> bool;
     /// The saved Windows printer is no longer installed.
@@ -176,8 +199,18 @@ export component MainWindow inherits Window {
     }
 
     // The recovery button is not focused: it takes Tab or a click.
+    /// Screens without an input field, once no dialog has one either.
+    function focus-keys() {
+        if (self.dialog == "" && (self.screen == "report" || (self.screen == "cash" && self.cash-open))) {
+            keys.focus();
+        }
+    }
+
+    changed cash-open => { self.focus-keys(); }
+
     changed screen => {
-        if (self.screen == "recovery" || self.screen == "report") { keys.focus(); }
+        if (self.screen == "recovery") { keys.focus(); }
+        self.focus-keys();
         // Half-typed text must not prefix the next cashier's first scan.
         if (self.screen == "login") { self.scan-text = ""; }
     }
@@ -186,11 +219,15 @@ export component MainWindow inherits Window {
         self.typed = false;
         self.armed = false;
         // These dialogs have no input field, so the window itself takes the keys.
-        if (self.confirming() || self.dialog == "receipt" || self.dialog == "stock-card") { keys.focus(); }
+        if (self.confirming() || self.dialog == "receipt" || self.dialog == "stock-card"
+            || self.dialog == "return-items" || self.dialog == "shift-report") { keys.focus(); }
+        self.focus-keys();
         if (self.dialog == "") {
             self.pay-amount = "";
             self.quick-name = "";
             self.quick-price = "";
+            self.cash-counts = ["", "", "", "", "", "", "", "", "", ""];
+            self.cash-total = "0";
         }
         if (self.dialog == "pay") { self.pay-amount = ""; }
         self.highlight = 0;
@@ -206,7 +243,7 @@ export component MainWindow inherits Window {
     function shortcut(event: KeyEvent) -> EventResult {
         if (self.busy) { return accept; }
         if (self.screen != "sale" && self.screen != "products" && self.screen != "settings"
-            && self.screen != "report" && !self.confirming()) {
+            && self.screen != "report" && self.screen != "cash" && !self.confirming()) {
             return reject;
         }
         if (event.text == Key.Escape) { self.act("escape", []); return accept; }
@@ -259,8 +296,26 @@ export component MainWindow inherits Window {
             if (self.dialog == "receipt") {
                 if (event.text == Key.F9) { self.act("reprint", []); return accept; }
                 if (event.modifiers.control && event.text.to-lowercase() == "s") { self.act("save-pdf", []); return accept; }
+                if (event.modifiers.control && self.can-void && event.text.to-lowercase() == "b") { self.act("open-void", []); return accept; }
+                if (event.modifiers.control && self.can-return && event.text.to-lowercase() == "t") { self.act("open-return", []); return accept; }
                 return reject;
             }
+            if (self.dialog == "return-items") {
+                if (event.text == Key.UpArrow) { self.act("move-return", ["-1"]); return accept; }
+                if (event.text == Key.DownArrow) { self.act("move-return", ["1"]); return accept; }
+                if (event.text == Key.LeftArrow) { self.act("return-qty", ["-1"]); return accept; }
+                if (event.text == Key.RightArrow) { self.act("return-qty", ["1"]); return accept; }
+                if (event.modifiers.control && event.text.to-lowercase() == "r") { self.act("toggle-restock", []); return accept; }
+                if (!event.modifiers.control && self.is-printable(event.text)) { self.typed = true; return accept; }
+                // With a button focused by Tab, Enter and Space are for it.
+                if (!keys.has-focus) { return reject; }
+                if (event.text == " ") { self.act("return-all", []); return accept; }
+                if (event.text == Key.Return && self.typed) { self.typed = false; return accept; }
+                if (event.text == Key.Return) { self.act("return-next", []); return accept; }
+                return reject;
+            }
+            if (self.dialog != "") { return reject; }
+            if (event.modifiers.control && event.text.to-lowercase() == "f") { self.act("open-find-note", []); return accept; }
             if (event.text == Key.LeftArrow) { self.act("report-day", ["-1"]); return accept; }
             if (event.text == Key.RightArrow) { self.act("report-day", ["1"]); return accept; }
             if (event.text == Key.UpArrow) { self.act("move-sale", ["-1"]); return accept; }
@@ -270,6 +325,24 @@ export component MainWindow inherits Window {
             if (event.text == Key.Return && self.typed) { self.typed = false; return accept; }
             if (event.text == Key.Return && keys.has-focus) { self.act("open-sale", []); return accept; }
             if (event.modifiers.control && event.text.to-lowercase() == "e") { self.act("export-report", []); return accept; }
+            return reject;
+        }
+
+        if (self.screen == "cash") {
+            if (self.dialog == "shift-report" && event.text == Key.F9) { self.act("reprint", []); return accept; }
+            if (self.dialog == "cash-count" && event.modifiers.control && event.text.to-lowercase() == "s") {
+                self.act("cash-count", self.cash-counts);
+                return accept;
+            }
+            if (self.dialog != "") { return reject; }
+            if (event.text == Key.UpArrow) { self.act("move-shift", ["-1"]); return accept; }
+            if (event.text == Key.DownArrow) { self.act("move-shift", ["1"]); return accept; }
+            if (event.modifiers.control && event.text.to-lowercase() == "o") { self.act("open-shift-report", []); return accept; }
+            if (event.modifiers.control && self.cash-open) {
+                if (event.text.to-lowercase() == "m") { self.act("open-cash-move", ["in"]); return accept; }
+                if (event.text.to-lowercase() == "k") { self.act("open-cash-move", ["out"]); return accept; }
+                if (event.text.to-lowercase() == "t") { self.act("open-cash-count", []); return accept; }
+            }
             return reject;
         }
 
@@ -292,6 +365,7 @@ export component MainWindow inherits Window {
         if (event.text == Key.F2) { self.act("open-search", []); return accept; }
         if (event.text == Key.F3) { self.act("open-qty", []); return accept; }
         if (event.text == Key.F9) { self.act("reprint", []); return accept; }
+        if (event.text == Key.F10) { self.act("open-find-note", []); return accept; }
         if (event.text == Key.F12) { self.act("open-pay", []); return accept; }
         if (event.modifiers.control) {
             if (event.text.to-lowercase() == "z") { self.act("undo", []); return accept; }
@@ -299,6 +373,7 @@ export component MainWindow inherits Window {
             if (event.text.to-lowercase() == "l") { self.act("logout", []); return accept; }
             if (event.text.to-lowercase() == "p") { self.act("open-products", []); return accept; }
             if (event.text == ",") { self.act("open-settings", []); return accept; }
+            if (event.text.to-lowercase() == "k") { self.act("open-cash", []); return accept; }
             if (event.text.to-lowercase() == "r") { self.act("open-report", []); return accept; }
         }
         if (event.text == Key.UpArrow) { self.act("move", ["-1"]); return accept; }
@@ -407,7 +482,18 @@ export component MainWindow inherits Window {
             notes: root.report-sales;
             selected: root.report-selected;
             notice: root.dialog == "" ? root.notice : "";
-            error: root.error;
+            error: root.dialog == "" ? root.error : "";
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.screen == "cash": CashScreen {
+            open: root.cash-open;
+            opened: root.cash-opened;
+            moves: root.cash-moves;
+            history: root.shifts;
+            selected: root.shift-selected;
+            notice: root.dialog == "" ? root.notice : "";
+            error: root.dialog == "" ? root.error : "";
+            want-focus: root.dialog == "";
             act(name, args) => { root.act(name, args); }
         }
         if root.screen == "settings": SettingsScreen {
@@ -430,6 +516,7 @@ export component MainWindow inherits Window {
             store-name <=> root.store-name;
             address <=> root.address;
             terminal <=> root.terminal;
+            require-shift <=> root.require-shift;
             printer-kind <=> root.printer-kind;
             printer-name <=> root.printer-name;
             printer-host <=> root.printer-host;
@@ -501,9 +588,63 @@ export component MainWindow inherits Window {
         if root.dialog == "receipt": ReceiptDialog {
             notice: root.error != "" ? root.error : root.notice != "" ? root.notice : root.print-warning;
             preview: root.preview;
+            can-void: root.can-void;
+            can-return: root.can-return;
+            void => { root.act("open-void", []); }
+            take-back => { root.act("open-return", []); }
             reprint => { root.act("reprint", []); }
             save-pdf => { root.act("save-pdf", []); }
             close => { root.act("escape", []); }
+        }
+        if root.dialog == "find-note": FindNoteDialog {
+            error: root.error;
+            find(text) => { root.act("find-note", [text]); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "return-items": ReturnItemsDialog {
+            rows: root.return-items;
+            selected: root.return-selected;
+            restocked: root.restocked;
+            refund: root.refund;
+            error: root.error;
+            act(name, args) => { root.act(name, args); }
+        }
+        if root.dialog == "approve": ApproveDialog {
+            voiding: root.voiding;
+            refund: root.refund;
+            error: root.error;
+            approve(reason, pin) => { root.act("approve", [reason, pin]); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "shift-report": ReceiptDialog {
+            notice: root.error != "" ? root.error : root.notice;
+            preview: root.preview;
+            can-save: false;
+            reprint => { root.act("reprint", []); }
+            close => { root.act("escape", []); }
+        }
+        if root.dialog == "cash-move": CashMoveDialog {
+            out: root.cash-out;
+            error: root.error;
+            save(amount, reason) => { root.act("cash-move", [amount, reason]); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "cash-count": CashCountDialog {
+            labels: ["100.000", "50.000", "20.000", "10.000", "5.000", "2.000", "1.000", "500", "200", "100"];
+            counts <=> root.cash-counts;
+            total: root.cash-total;
+            error: root.error;
+            changed-counts => { root.cash-total = root.sum-counts(root.cash-counts); }
+            save => { root.act("cash-count", root.cash-counts); }
+            cancel => { root.act("escape", []); }
+        }
+        if root.dialog == "cash-diff": CashDiffDialog {
+            expected: root.cash-expected;
+            counted: root.cash-counted;
+            difference: root.cash-difference;
+            error: root.error;
+            close(note) => { root.act("close-shift", [note]); }
+            recount => { root.act("escape", []); }
         }
         if root.dialog == "import": ImportDialog {
             file: root.import-file;

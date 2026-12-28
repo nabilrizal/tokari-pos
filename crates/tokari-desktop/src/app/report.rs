@@ -2,6 +2,7 @@
 
 use chrono::{Datelike, Days, NaiveDate};
 use tokari_core::{CoreError, DayReport, Session};
+use tokari_data::reports::DaySummary;
 use tokari_domain::format_rupiah;
 
 use super::stock::unit_label;
@@ -25,6 +26,8 @@ pub struct NoteView {
     pub time: String,
     pub cashier: String,
     pub total: String,
+    /// `Batal`, `Retur`, or empty.
+    pub status: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +39,7 @@ pub struct ReportView {
     pub notes: String,
     pub items: String,
     pub profit: String,
-    /// What the profit leaves out, if anything.
+    /// What the figures leave out or have taken off, if anything.
     pub profit_note: String,
     pub best: Vec<BestView>,
     pub sales: Vec<NoteView>,
@@ -48,6 +51,26 @@ fn long_date(date: NaiveDate) -> String {
         "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu",
     ][date.weekday().num_days_from_monday() as usize];
     format!("{day}, {}", date.format("%d/%m/%Y"))
+}
+
+/// What the figures of the day leave out or have taken off.
+fn notes_on(day: &DaySummary) -> String {
+    let mut notes = Vec::new();
+    if day.voids + day.returns > 0 {
+        notes.push(format!(
+            "Sudah dikurangi {} pembatalan dan {} retur, Rp {}.",
+            day.voids,
+            day.returns,
+            format_rupiah(day.refunds)
+        ));
+    }
+    if day.without_cost.0 > 0 {
+        notes.push(format!(
+            "Laba kotor belum menghitung penjualan Rp {} yang modalnya belum diisi.",
+            format_rupiah(day.without_cost)
+        ));
+    }
+    notes.join(" ")
 }
 
 impl App {
@@ -65,6 +88,20 @@ impl App {
         Ok(())
     }
 
+    pub(super) fn report_day(&self) -> Option<NaiveDate> {
+        self.report.as_ref().map(|r| r.day.date)
+    }
+
+    /// Shows the day with this sale selected, if it is in it.
+    pub(super) fn show_sale(&mut self, date: NaiveDate, sale_id: &str) -> Result<(), CoreError> {
+        self.load_report(date)?;
+        if let Some(report) = &mut self.report {
+            let found = report.day.sales.iter().position(|n| n.id == sale_id);
+            report.selected = found.unwrap_or(0);
+        }
+        Ok(())
+    }
+
     pub(super) fn report_screen(
         &mut self,
         s: &Session,
@@ -75,6 +112,22 @@ impl App {
             match intent {
                 Intent::Reprint => return self.reprint(s, &sale_id),
                 Intent::SavePdf => self.save_pdf(&sale_id)?,
+                Intent::Escape => self.dialog = Dialog::None,
+                Intent::OpenVoid => self.start_correction(&sale_id, true)?,
+                Intent::OpenReturn => self.start_correction(&sale_id, false)?,
+                _ => {}
+            }
+            return Ok(Vec::new());
+        }
+        if matches!(self.dialog, Dialog::ReturnItems | Dialog::Approve) {
+            return self.correction_dialog(s, intent);
+        }
+        if self.dialog == Dialog::FindNote {
+            match intent {
+                Intent::FindNote(text) => {
+                    let day = self.report_day().unwrap_or(self.core.today());
+                    self.find_note(&text, day)?;
+                }
                 Intent::Escape => self.dialog = Dialog::None,
                 _ => {}
             }
@@ -107,12 +160,11 @@ impl App {
             }
             Intent::OpenSale => {
                 if let Some(sale) = report.day.sales.get(report.selected) {
-                    self.dialog = Dialog::Receipt {
-                        sale_id: sale.id.clone(),
-                        preview: self.core.receipt_lines(&sale.id, false)?,
-                    };
+                    let id = sale.id.clone();
+                    self.open_receipt(&id)?;
                 }
             }
+            Intent::OpenFindNote => self.dialog = Dialog::FindNote,
             Intent::ExportReport => {
                 let dir = self.output_dir().join("laporan");
                 let date = self.report.as_ref().map(|r| r.day.date);
@@ -136,13 +188,7 @@ impl App {
             notes: day.summary.sales.to_string(),
             items: whole(day.summary.qty.0),
             profit: format_rupiah(day.summary.profit),
-            profit_note: match day.summary.without_cost.0 {
-                0 => String::new(),
-                _ => format!(
-                    "Laba kotor belum menghitung penjualan Rp {} yang modalnya belum diisi.",
-                    format_rupiah(day.summary.without_cost)
-                ),
-            },
+            profit_note: notes_on(&day.summary),
             best: day
                 .best
                 .iter()
@@ -160,6 +206,12 @@ impl App {
                     time: self.core.clock_time(n.created_at),
                     cashier: n.cashier.clone(),
                     total: format_rupiah(n.total),
+                    status: match (n.voided, n.refunded.0) {
+                        (true, _) => "Batal",
+                        (false, 0) => "",
+                        _ => "Retur",
+                    }
+                    .into(),
                 })
                 .collect(),
             selected: *selected,

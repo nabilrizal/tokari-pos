@@ -29,14 +29,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.4.1-setup.exe`.
+   unduh `tokari-pos-0.5.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.4.1-setup.exe
+   Get-FileHash .\tokari-pos-0.5.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -51,6 +51,8 @@ Butuh Windows 10 atau 11 64-bit.
 - Stok: barang masuk, hitung stok, kartu stok, dan daftar stok menipis
 - Modal rata-rata dan laba kotor harian
 - Jual tunai lewat scan atau pencarian, seluruhnya bisa lewat keyboard
+- Batalkan nota dan retur sebagian barang, dengan PIN dan alasan
+- Buka dan tutup kas, uang masuk dan keluar laci, dan selisih saat ditutup
 - Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
 - Struk ke printer biasa, di pojok kertas A4
 - Peringatan bila Windows gagal mencetak struk
@@ -61,7 +63,7 @@ Butuh Windows 10 atau 11 64-bit.
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: kasbon, shift, retur, supplier, dan katalog barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
+Belum ada: bayar non-tunai, kasbon, diskon, supplier, dan katalog barang. Lihat [rencana tahap](docs/brief/12-rencana-tahap.md).
 
 ## Tombol
 
@@ -71,18 +73,20 @@ Belum ada: kasbon, shift, retur, supplier, dan katalog barang. Lihat [rencana ta
 | F2 | Cari barang |
 | F3 | Ubah jumlah |
 | F9 | Cetak ulang (yang gagal tercetak didahulukan) |
+| F10 | Cari nota untuk dibatalkan atau diretur |
 | F12 | Bayar |
 | Ctrl+Z | Batalkan penambahan terakhir |
 | Del | Hapus baris terpilih |
 | Esc | Tutup dialog, atau kosongkan nota |
 | Ctrl+S | Simpan struk sebagai PDF |
+| Ctrl+K | Kas (di layar jual) |
 | Ctrl+P | Produk (Ctrl+N: produk baru) |
 | Ctrl+M | Barang masuk, untuk produk yang sedang dibuka |
 | Ctrl+H | Hitung stok, untuk produk yang sedang dibuka |
 | Ctrl+K | Kartu stok, untuk produk yang sedang dibuka |
 | Ctrl+T | Daftar stok menipis (di layar Produk) |
 | Ctrl+I | Impor barang (di layar Produk) |
-| Ctrl+R | Laporan harian (panah kiri dan kanan: ganti hari, Ctrl+E: ekspor) |
+| Ctrl+R | Laporan harian (panah kiri dan kanan: ganti hari, Ctrl+F: cari nota, Ctrl+E: ekspor) |
 | Ctrl+, | Pengaturan |
 | Ctrl+L | Keluar ke layar login |
 
@@ -137,10 +141,35 @@ Modal dihitung rata-rata tiap kali barang masuk dengan harga beli. Laba kotor
 adalah harga jual dikurangi modal saat barang itu terjual, jadi mengisi harga
 beli belakangan tidak mengubah laporan yang lama.
 
+## Batal dan retur
+
+Tekan **F10**, ketik nomor nota atau angka belakangnya, lalu Enter. Dari nota
+yang terbuka:
+
+- **Ctrl+B** membatalkan seluruh nota. Hanya untuk nota hari ini yang belum
+  diretur. Semua barang masuk stok lagi.
+- **Ctrl+T** meretur sebagian barang, kapan saja. Barang masuk stok lagi, atau
+  tandai rusak supaya tidak dijual lagi.
+
+Nota aslinya tetap tersimpan. Uang kembali selalu tunai, dan mengurangi laporan
+di hari retur itu dibuat, bukan di hari barangnya terjual.
+
+## Kas
+
+Tekan **Ctrl+K**, isi modal awal di laci, lalu mulai berjualan. Uang yang masuk
+atau keluar selain dari penjualan dicatat dengan Ctrl+M dan Ctrl+K di layar itu.
+
+Saat tutup kas (Ctrl+T), isi dulu jumlah tiap pecahan. Uang yang seharusnya ada
+baru tampil setelah itu, dan selisihnya harus diberi alasan. Laporannya bisa
+dicetak. Kas yang sudah ditutup tidak bisa diubah.
+
+Memakai kas tidak wajib. Untuk mewajibkannya, centang **Wajib buka kas sebelum
+berjualan** di Pengaturan.
+
 ## Pindah dari versi lama
 
 Pasang di atas versi lama. Data toko disalin dulu, lalu diubah ke bentuk baru
-saat aplikasi dibuka. Setelah itu versi 0.3.0 tidak bisa membukanya lagi.
+saat aplikasi dibuka. Setelah itu versi yang lebih lama tidak bisa membukanya lagi.
 
 ## Backup
 
@@ -215,6 +244,7 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.3.0](docs/superpowers/specs/2026-12-28-tokari-0.3.0-design.md)
 - [Rancangan 0.4.0](docs/superpowers/specs/2026-12-28-tokari-0.4.0-design.md)
 - [Rancangan 0.4.1](docs/superpowers/specs/2026-12-29-tokari-0.4.1-design.md)
+- [Rancangan 0.5.0](docs/superpowers/specs/2026-12-29-tokari-0.5.0-design.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)
 - [Catatan perubahan](CHANGELOG.md)

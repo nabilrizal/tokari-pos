@@ -1,5 +1,19 @@
 # Catatan perubahan
 
+## 0.5.0 - 2026-12-29
+
+- Batalkan seluruh nota di hari yang sama, atau retur sebagian barang kapan
+  saja. Keduanya butuh PIN dan alasan, dan nota aslinya tetap tersimpan
+- Barang retur masuk stok lagi, atau dicatat rusak dan mengurangi laba
+- Cari nota lewat nomornya (F10), termasuk dari hari lain
+- Kas (Ctrl+K): modal awal, uang masuk dan keluar, lalu tutup kas dengan
+  menghitung uang sebelum melihat jumlah yang seharusnya
+- Pengaturan untuk mewajibkan buka kas sebelum berjualan
+- Omzet, laba, barang terjual, dan ekspor CSV dikurangi pembatalan dan retur.
+  Ekspor mendapat kolom `jenis` dan `alasan`
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.4.1 tidak bisa membuka data 0.5.0
+
 ## 0.4.1 - 2026-12-29
 
 - Jenis printer baru: Printer biasa (A4). Struk dicetak dengan ukuran asli di

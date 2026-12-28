@@ -84,6 +84,7 @@ impl Ui {
                     name: "Toko Maju".into(),
                     address: "".into(),
                     terminal: "K01".into(),
+                    require_shift: false,
                 },
                 admin_name: "Admin".into(),
                 pin: "123456".into(),
@@ -917,4 +918,161 @@ fn a_doubted_price_can_be_typed_again() {
     assert_eq!(ui.ui.get_dialog(), "");
     assert_eq!(ui.ui.get_stock_average(), "2.000");
     assert_eq!(ui.ui.get_product_query(), "aqua");
+}
+
+/// Sells `units` of Indomie and returns to the sale screen.
+fn sell(ui: &mut Ui, units: usize) {
+    for _ in 0..units {
+        ui.scan(INDOMIE);
+    }
+    ui.command(Key::F12);
+    ui.enter();
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+}
+
+#[test]
+fn goods_come_back_from_the_keyboard_alone() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    sell(&mut ui, 3);
+    ui.command(Key::F10);
+    assert_eq!(ui.ui.get_dialog(), "find-note");
+    ui.typed("1");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt");
+    ui.ctrl("t");
+    assert_eq!(ui.ui.get_dialog(), "return-items");
+    // A stray scan moves nothing on.
+    ui.scan(INDOMIE);
+    assert_eq!(ui.ui.get_dialog(), "return-items");
+    ui.key(Key::RightArrow);
+    ui.key(Key::RightArrow);
+    ui.pump();
+    assert_eq!(ui.ui.get_refund(), "7.000");
+    ui.command(" ");
+    assert_eq!(ui.ui.get_refund(), "10.500");
+    ui.command(Key::LeftArrow);
+    ui.ctrl("r");
+    assert!(!ui.ui.get_restocked());
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "approve");
+    ui.typed("pecah");
+    ui.enter();
+    ui.typed("123456");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt", "{}", ui.ui.get_error());
+    assert!(ui.ui.get_notice().contains("Rp 7.000"));
+    ui.command(Key::Escape);
+    let note = ui.ui.get_report_sales().row_data(0).unwrap();
+    assert_eq!(note.status, "Retur");
+    // The keys still belong to the report.
+    ui.command(Key::LeftArrow);
+    assert!(!ui.ui.get_report_today());
+}
+
+#[test]
+fn a_wrong_pin_is_replaced_by_the_next_one() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    sell(&mut ui, 1);
+    ui.command(Key::F10);
+    ui.enter();
+    ui.ctrl("b");
+    ui.typed("salah");
+    ui.enter();
+    ui.typed("000000");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "approve");
+    ui.typed("123456");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt", "{}", ui.ui.get_error());
+    // Nothing is left to undo, so the keys do nothing.
+    ui.ctrl("b");
+    ui.ctrl("t");
+    assert_eq!(ui.ui.get_dialog(), "receipt");
+}
+
+#[test]
+fn the_find_box_keeps_the_keys_after_a_miss_and_the_report_after_escape() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    sell(&mut ui, 1);
+    ui.ctrl("r");
+    ui.ctrl("f");
+    ui.typed("99");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "find-note");
+    ui.typed("1");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt");
+    ui.command(Key::Escape);
+    ui.ctrl("f");
+    ui.command(Key::Escape);
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt");
+}
+
+#[test]
+fn the_drawer_is_opened_used_and_closed_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("k");
+    assert_eq!(ui.ui.get_screen(), "cash");
+    ui.typed("50000");
+    ui.enter();
+    ui.enter();
+    assert!(ui.ui.get_cash_open());
+    assert_eq!(ui.ui.get_error(), "");
+    ui.ctrl("m");
+    ui.typed("5000");
+    ui.enter();
+    ui.typed("receh");
+    ui.enter();
+    assert_eq!(ui.ui.get_cash_moves().row_count(), 1);
+    ui.ctrl("t");
+    assert_eq!(ui.ui.get_dialog(), "cash-count");
+    ui.enter();
+    ui.typed("1");
+    ui.enter();
+    assert_eq!(ui.ui.get_cash_total(), "50.000");
+    ui.ctrl("s");
+    assert_eq!(ui.ui.get_dialog(), "cash-diff");
+    assert_eq!(ui.ui.get_cash_difference(), "-5.000");
+    // Counting again starts from what was typed.
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_cash_counts().row_data(1).unwrap(), "1");
+    for _ in 0..4 {
+        ui.enter();
+    }
+    ui.typed("1");
+    for _ in 0..6 {
+        ui.enter();
+    }
+    assert_eq!(ui.ui.get_dialog(), "shift-report", "{}", ui.ui.get_error());
+    ui.command(Key::Escape);
+    assert!(!ui.ui.get_cash_open());
+    assert_eq!(ui.ui.get_cash_total(), "0");
+    // The box for the next opening has the keys at once.
+    ui.typed("0");
+    ui.enter();
+    assert!(ui.ui.get_cash_open());
+    ui.ctrl("o");
+    assert_eq!(ui.ui.get_dialog(), "shift-report");
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_screen(), "sale");
+    ui.scan(INDOMIE);
+    assert_eq!(ui.rows().len(), 1);
+}
+
+#[test]
+fn the_setting_to_insist_on_the_drawer_is_kept() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl(",");
+    assert!(!ui.ui.get_require_shift());
+    ui.ui.set_require_shift(true);
+    ui.ui.invoke_save_settings();
+    ui.pump();
+    ui.command(Key::Escape);
+    ui.ui.set_require_shift(false);
+    ui.ctrl(",");
+    assert!(ui.ui.get_require_shift());
 }

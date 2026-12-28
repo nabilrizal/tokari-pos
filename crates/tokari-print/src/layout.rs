@@ -17,6 +17,20 @@ pub struct ReceiptData {
     pub tendered: Money,
     pub change: Money,
     pub copy: bool,
+    pub voided: bool,
+    /// What was paid back later, as label and amount.
+    pub returns: Vec<(String, Money)>,
+}
+
+/// A line of a slip that is not a receipt.
+#[derive(Debug, Clone)]
+pub enum Row {
+    Rule,
+    Left(String),
+    /// Text and whether it is bold.
+    Center(String, bool),
+    /// Label, amount, and whether they are bold.
+    Pair(String, String, bool),
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +137,22 @@ fn quantity(qty: Qty) -> String {
     }
 }
 
+pub fn slip(rows: &[Row], paper: Paper) -> Vec<Line> {
+    let mut sheet = Sheet {
+        cols: paper.cols(),
+        lines: Vec::new(),
+    };
+    for row in rows {
+        match row {
+            Row::Rule => sheet.rule(),
+            Row::Left(text) => sheet.left(text),
+            Row::Center(text, bold) => sheet.center(text, *bold),
+            Row::Pair(label, amount, bold) => sheet.pair(label, amount, *bold),
+        }
+    }
+    sheet.lines
+}
+
 pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
     let mut sheet = Sheet {
         cols: paper.cols(),
@@ -136,6 +166,9 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
     sheet.left(&format!("Kasir: {}", data.cashier));
     if data.copy {
         sheet.center("SALINAN", true);
+    }
+    if data.voided {
+        sheet.center("DIBATALKAN", true);
     }
     sheet.rule();
     for item in &data.items {
@@ -155,6 +188,12 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
     sheet.pair("TOTAL", &format_rupiah(data.total), true);
     sheet.pair("Tunai", &format_rupiah(data.tendered), false);
     sheet.pair("Kembali", &format_rupiah(data.change), false);
+    if !data.returns.is_empty() {
+        sheet.rule();
+    }
+    for (label, total) in &data.returns {
+        sheet.pair(label, &format_rupiah(Money(-total.0)), false);
+    }
     sheet.rule();
     sheet.center("Terima kasih", false);
     sheet.lines

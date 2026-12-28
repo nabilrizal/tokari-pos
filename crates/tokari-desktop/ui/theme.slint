@@ -48,6 +48,29 @@ export struct NoteItem {
     time: string,
     cashier: string,
     total: string,
+    status: string,
+}
+
+export struct ReturnItem {
+    name: string,
+    price: string,
+    left: string,
+    qty: string,
+}
+
+export struct CashMoveItem {
+    time: string,
+    user: string,
+    reason: string,
+    amount: string,
+}
+
+export struct ShiftItem {
+    closed: string,
+    by: string,
+    counted: string,
+    difference: string,
+    matches: bool,
 }
 
 export struct FailureItem {

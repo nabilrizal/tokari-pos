@@ -46,6 +46,9 @@ pub struct StoreProfile {
     pub address: String,
     /// Prefix of receipt numbers, such as `K01`.
     pub terminal: String,
+    /// Nothing is sold until the cash drawer has been opened.
+    #[serde(default)]
+    pub require_shift: bool,
 }
 
 impl StoreProfile {

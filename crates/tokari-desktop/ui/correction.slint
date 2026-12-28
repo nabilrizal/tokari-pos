@@ -1,0 +1,167 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, ReturnItem } from "theme.slint";
+import { Modal, Cell, Label, ErrorText } from "widgets.slint";
+
+export component FindNoteDialog inherits Modal {
+    in property <string> error;
+    callback find(string);
+    callback cancel();
+
+    card-width: 560px;
+
+    changed error => { if (self.error != "") { number.select-all(); } }
+
+    Text { text: @tr("Cari nota"); font-size: Theme.large; color: Theme.ink; }
+    Label { text: @tr("Ketik nomor di struk, atau angka belakangnya saja untuk nota di tanggal yang sedang dibuka. Kosongkan untuk nota terakhir."); }
+    number := LineEdit {
+        placeholder-text: @tr("Nomor nota");
+        font-size: Theme.large;
+        accessible-label: @tr("Nomor nota");
+        accepted(text) => { root.find(text); }
+        init => { self.focus(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Buka nota"); primary: true; clicked => { root.find(number.text); } }
+    }
+}
+
+export component ReturnItemsDialog inherits Modal {
+    in property <[ReturnItem]> rows;
+    in property <int> selected;
+    in property <bool> restocked;
+    in property <string> refund;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 760px;
+
+    Text { text: @tr("Retur barang"); font-size: Theme.large; color: Theme.ink; }
+    Label { text: @tr("Panah atas dan bawah memilih barang, kanan dan kiri mengubah jumlah, Spasi mengambil semuanya."); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Cell { text: @tr("Barang"); horizontal-stretch: 1; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Harga"); width: 110px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Bisa diretur"); width: 90px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Diretur"); width: 156px; horizontal-alignment: center; color: Theme.muted; font-size: Theme.small; }
+    }
+    Rectangle {
+        height: 264px;
+        border-color: Theme.line;
+        border-width: 1px;
+        ListView {
+            property <int> follow: root.selected;
+            changed follow => {
+                if (self.follow * 52px + self.content-y < 0px) {
+                    self.content-y = -self.follow * 52px;
+                } else if ((self.follow + 1) * 52px + self.content-y > self.visible-height) {
+                    self.content-y = self.visible-height - (self.follow + 1) * 52px;
+                }
+            }
+            for item[index] in root.rows: Rectangle {
+                height: 52px;
+                background: index == root.selected ? Theme.selected : transparent;
+                HorizontalLayout {
+                    padding: 4px;
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                    Cell { text: item.price; width: 110px; horizontal-alignment: right; }
+                    Cell { text: item.left; width: 90px; horizontal-alignment: right; }
+                    HorizontalLayout {
+                        width: 156px;
+                        Btn {
+                            text: "−";
+                            accessible-label: @tr("Kurangi {}", item.name);
+                            clicked => { root.act("return-qty", ["-1", "" + index]); }
+                        }
+                        Cell { text: item.qty; horizontal-stretch: 1; horizontal-alignment: center; font-weight: 700; }
+                        Btn {
+                            text: "+";
+                            accessible-label: @tr("Tambah {}", item.name);
+                            clicked => { root.act("return-qty", ["1", "" + index]); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 12px;
+        Btn {
+            text: root.restocked ? @tr("Ctrl+R Tandai rusak") : @tr("Ctrl+R Batal tandai rusak");
+            clicked => { root.act("toggle-restock", []); }
+        }
+        Text {
+            text: root.restocked ? @tr("Barang masuk stok lagi.") : @tr("Barang rusak, tidak masuk stok.");
+            color: root.restocked ? Theme.ink : Theme.error;
+            font-size: Theme.body;
+            vertical-alignment: center;
+        }
+    }
+    Text { text: @tr("Uang kembali Rp {}", root.refund); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Lanjut"); primary: true; clicked => { root.act("return-next", []); } }
+    }
+}
+
+export component ApproveDialog inherits Modal {
+    in property <bool> voiding;
+    in property <string> refund;
+    in property <string> error;
+    callback approve(string, string);
+    callback cancel();
+
+    card-width: 560px;
+
+    Text {
+        text: root.voiding ? @tr("Batalkan seluruh nota ini?") : @tr("Simpan retur ini?");
+        font-size: Theme.large;
+        color: Theme.ink;
+    }
+    Text { text: @tr("Uang kembali Rp {}", root.refund); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    reason := LineEdit {
+        placeholder-text: @tr("Alasan");
+        font-size: Theme.large;
+        accessible-label: @tr("Alasan");
+        accepted => { pin.focus(); }
+        init => { self.focus(); }
+    }
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        for text in [@tr("Salah input"), @tr("Pembeli batal"), @tr("Barang rusak")]: Btn {
+            text: text;
+            clicked => { reason.text = text; pin.focus(); }
+        }
+    }
+    pin := LineEdit {
+        placeholder-text: @tr("PIN Anda");
+        font-size: Theme.large;
+        input-type: password;
+        accessible-label: @tr("PIN");
+        accepted => { root.approve(reason.text, self.text); self.select-all(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Kembali"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn {
+            text: root.voiding ? @tr("Enter Batalkan nota") : @tr("Enter Simpan retur");
+            primary: true;
+            clicked => { root.approve(reason.text, pin.text); }
+        }
+    }
+}

@@ -178,6 +178,8 @@ impl App {
                             MoveKind::Sale => "Terjual",
                             MoveKind::Receive => "Barang masuk",
                             MoveKind::Count => "Hitung stok",
+                            MoveKind::Void => "Nota batal",
+                            MoveKind::Return => "Retur",
                         }
                         .into(),
                         qty: format!("{:+}", m.qty.0 / 1000),

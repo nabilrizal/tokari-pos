@@ -1,0 +1,310 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, CashMoveItem, ShiftItem } from "theme.slint";
+import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+
+component OpenForm inherits Panel {
+    in property <string> error;
+    in property <bool> want-focus;
+    callback open(string);
+
+    changed want-focus => { if (self.want-focus) { opening.focus(); } }
+    changed error => { if (self.error != "") { opening.select-all(); } }
+
+    VerticalLayout {
+        padding: 20px;
+        spacing: 12px;
+        alignment: start;
+        Text { text: @tr("Kas belum dibuka"); font-size: Theme.large; color: Theme.ink; }
+        Label { text: @tr("Hitung uang kembalian di laci sebelum mulai berjualan, lalu isi di sini."); }
+        opening := LineEdit {
+            placeholder-text: @tr("Modal awal, contoh 200000");
+            font-size: Theme.large;
+            accessible-label: @tr("Modal awal");
+            accepted(text) => { root.open(text); }
+            init => { if (root.want-focus) { self.focus(); } }
+        }
+        if root.error != "": ErrorText { text: root.error; }
+        HorizontalLayout {
+            alignment: start;
+            Btn { text: @tr("Enter Buka kas"); primary: true; clicked => { root.open(opening.text); } }
+        }
+    }
+}
+
+export component CashScreen inherits Rectangle {
+    in property <bool> open;
+    in property <string> opened;
+    in property <[CashMoveItem]> moves;
+    in property <[ShiftItem]> history;
+    in property <int> selected;
+    in property <string> notice;
+    in property <string> error;
+    in property <bool> want-focus;
+    callback act(string, [string]);
+
+    background: Theme.ground;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: @tr("Kas"); vertical-alignment: center; horizontal-stretch: 1; }
+            if root.open: Btn { text: @tr("Ctrl+M Uang masuk"); clicked => { root.act("open-cash-move", ["in"]); } }
+            if root.open: Btn { text: @tr("Ctrl+K Uang keluar"); clicked => { root.act("open-cash-move", ["out"]); } }
+            if root.open: Btn { text: @tr("Ctrl+T Tutup kas"); primary: true; clicked => { root.act("open-cash-count", []); } }
+            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+        }
+        if root.notice != "": Notice { text: root.notice; }
+        if root.open && root.error != "": Notice { text: root.error; }
+        HorizontalLayout {
+            spacing: 12px;
+            vertical-stretch: 1;
+            if !root.open: OpenForm {
+                horizontal-stretch: 1;
+                preferred-width: 400px;
+                want-focus: root.want-focus;
+                error: root.error;
+                open(amount) => { root.act("open-shift", [amount]); }
+            }
+            if root.open: Panel {
+                horizontal-stretch: 1;
+                preferred-width: 400px;
+                VerticalLayout {
+                    padding: 1px;
+                    VerticalLayout {
+                        padding: 14px;
+                        Text { text: root.opened; color: Theme.ink; font-size: Theme.body; wrap: word-wrap; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    if root.moves.length == 0: Text {
+                        text: @tr("Belum ada uang masuk atau keluar selain penjualan.");
+                        color: Theme.muted;
+                        font-size: Theme.body;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        vertical-stretch: 1;
+                    }
+                    if root.moves.length > 0: ListView {
+                        vertical-stretch: 1;
+                        for item in root.moves: HorizontalLayout {
+                            height: 40px;
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 12px;
+                            Cell { text: item.time; width: 60px; color: Theme.muted; }
+                            Cell { text: item.reason; horizontal-stretch: 1; min-width: 0px; }
+                            Cell { text: item.user; width: 90px; color: Theme.muted; }
+                            Cell { text: item.amount; width: 120px; horizontal-alignment: right; font-weight: 600; }
+                        }
+                    }
+                }
+            }
+            Panel {
+                horizontal-stretch: 1;
+                preferred-width: 400px;
+                VerticalLayout {
+                    padding: 1px;
+                    HorizontalLayout {
+                        height: 36px;
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 12px;
+                        Cell { text: @tr("Kas yang sudah ditutup"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
+                        Cell { text: @tr("Oleh"); font-size: Theme.small; color: Theme.muted; width: 90px; }
+                        Cell { text: @tr("Uang dihitung"); font-size: Theme.small; color: Theme.muted; width: 110px; horizontal-alignment: right; }
+                        Cell { text: @tr("Selisih"); font-size: Theme.small; color: Theme.muted; width: 90px; horizontal-alignment: right; }
+                    }
+                    Rectangle { height: 1px; background: Theme.line; }
+                    ListView {
+                        vertical-stretch: 1;
+                        property <int> follow: root.selected;
+                        changed follow => {
+                            if (self.follow * 40px + self.content-y < 0px) {
+                                self.content-y = -self.follow * 40px;
+                            } else if ((self.follow + 1) * 40px + self.content-y > self.visible-height) {
+                                self.content-y = self.visible-height - (self.follow + 1) * 40px;
+                            }
+                        }
+                        for item[index] in root.history: Rectangle {
+                            height: 40px;
+                            background: index == root.selected ? Theme.selected : transparent;
+                            TouchArea {
+                                clicked => { root.act("select-shift", ["" + index]); }
+                                double-clicked => { root.act("open-shift-report", []); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 12px;
+                                Cell { text: item.closed; horizontal-stretch: 1; min-width: 0px; }
+                                Cell { text: item.by; width: 90px; }
+                                Cell { text: item.counted; width: 110px; horizontal-alignment: right; }
+                                Cell {
+                                    text: item.difference;
+                                    width: 90px;
+                                    horizontal-alignment: right;
+                                    font-weight: 600;
+                                    color: item.matches ? Theme.ink : Theme.error;
+                                }
+                            }
+                        }
+                    }
+                    if root.history.length > 0: HorizontalLayout {
+                        padding: 12px;
+                        alignment: start;
+                        Btn { text: @tr("Ctrl+O Lihat laporan"); clicked => { root.act("open-shift-report", []); } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component CashMoveDialog inherits Modal {
+    in property <bool> out;
+    in property <string> error;
+    callback save(string, string);
+    callback cancel();
+
+    card-width: 560px;
+
+    Text {
+        text: root.out ? @tr("Uang keluar dari laci") : @tr("Uang masuk ke laci");
+        font-size: Theme.large;
+        color: Theme.ink;
+    }
+    amount := LineEdit {
+        placeholder-text: @tr("Nominal, contoh 50000");
+        font-size: Theme.large;
+        accessible-label: @tr("Nominal");
+        accepted => { reason.focus(); }
+        init => { self.focus(); }
+    }
+    reason := LineEdit {
+        placeholder-text: root.out ? @tr("Untuk apa, contoh beli es batu") : @tr("Dari mana, contoh tambah uang receh");
+        font-size: Theme.large;
+        accessible-label: @tr("Alasan");
+        accepted => { root.save(amount.text, self.text); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Simpan"); primary: true; clicked => { root.save(amount.text, reason.text); } }
+    }
+}
+
+component CountRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> want-focus;
+    in-out property <string> text;
+    callback edited(string);
+    callback accepted();
+    callback entered();
+
+    changed want-focus => { if (self.want-focus) { pieces.focus(); pieces.select-all(); } }
+
+    spacing: 12px;
+    Text {
+        text: root.label;
+        width: 90px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        color: Theme.ink;
+        font-size: Theme.body;
+    }
+    pieces := LineEdit {
+        text <=> root.text;
+        placeholder-text: "0";
+        font-size: Theme.body;
+        accessible-label: @tr("Jumlah {}", root.label);
+        edited(text) => { root.edited(text); }
+        accepted => { root.accepted(); }
+        init => { if (root.want-focus) { self.focus(); } }
+        property <bool> focused: self.has-focus;
+        changed focused => { if (self.focused) { root.entered(); } }
+    }
+}
+
+export component CashCountDialog inherits Modal {
+    in property <[string]> labels;
+    in-out property <[string]> counts;
+    in property <string> total;
+    in property <string> error;
+    callback changed-counts();
+    callback save();
+    callback cancel();
+    property <int> current;
+    property <int> half: 5;
+
+    card-width: 640px;
+
+    Text { text: @tr("Tutup kas: hitung uang di laci"); font-size: Theme.large; color: Theme.ink; }
+    Label { text: @tr("Isi jumlah lembar atau keping tiap pecahan. Uang yang seharusnya ada baru tampil setelah ini."); }
+    HorizontalLayout {
+        spacing: 24px;
+        for column in 2: VerticalLayout {
+            spacing: 8px;
+            horizontal-stretch: 1;
+            for row in root.half: CountRow {
+                property <int> index: column * root.half + row;
+                label: root.labels[self.index];
+                text: root.counts[self.index];
+                want-focus: root.current == self.index;
+                edited(text) => { root.counts[self.index] = text; root.changed-counts(); }
+                entered => { root.current = self.index; }
+                accepted => {
+                    if (self.index == root.labels.length - 1) { root.save(); }
+                    else { root.current = self.index + 1; }
+                }
+            }
+        }
+    }
+    Text { text: @tr("Jumlah Rp {}", root.total); font-size: Theme.large; font-weight: 700; color: Theme.accent; }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Ctrl+S Selesai menghitung"); primary: true; clicked => { root.save(); } }
+    }
+}
+
+export component CashDiffDialog inherits Modal {
+    in property <string> expected;
+    in property <string> counted;
+    in property <string> difference;
+    in property <string> error;
+    callback close(string);
+    callback recount();
+
+    card-width: 560px;
+
+    Text { text: @tr("Uang di laci tidak sama dengan catatan"); font-size: Theme.large; color: Theme.ink; wrap: word-wrap; }
+    for line in [
+        { label: @tr("Seharusnya"), amount: root.expected },
+        { label: @tr("Dihitung"), amount: root.counted },
+        { label: @tr("Selisih"), amount: root.difference },
+    ]: HorizontalLayout {
+        Cell { text: line.label; horizontal-stretch: 1; }
+        Cell { text: "Rp " + line.amount; font-weight: 700; }
+    }
+    note := LineEdit {
+        placeholder-text: @tr("Alasan selisih, contoh salah kembalian");
+        font-size: Theme.large;
+        accessible-label: @tr("Alasan selisih");
+        accepted(text) => { root.close(text); }
+        init => { self.focus(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Hitung ulang"); clicked => { root.recount(); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Tutup kas"); primary: true; clicked => { root.close(note.text); } }
+    }
+}

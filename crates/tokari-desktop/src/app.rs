@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use tokari_core::{
-    Core, CoreError, PackForm, PrintJob, PrinterConfig, ProductForm, Scan, Session, SetupInput,
-    StoreProfile,
+    Core, CoreError, Correctable, DrawerCount, PackForm, PrintJob, PrinterConfig, ProductForm,
+    Scan, Session, SetupInput, StoreProfile,
 };
 use tokari_data::DataError;
 use tokari_data::products::ProductRow;
@@ -28,6 +28,7 @@ pub enum Screen {
     Products,
     Settings,
     Report,
+    Cash,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,6 +54,28 @@ pub enum Dialog {
     /// A sale opened from the report.
     Receipt {
         sale_id: String,
+        preview: Vec<Line>,
+        can: Correctable,
+    },
+    /// Asks which note to open.
+    FindNote,
+    /// Choosing what comes back; see [`ViewState::correction`].
+    ReturnItems,
+    /// Reason and PIN for a correction.
+    Approve,
+    /// Money put in the drawer or taken out.
+    CashMove {
+        out: bool,
+    },
+    CashCount,
+    /// What was counted is not what should be there.
+    CashDiff {
+        expected: String,
+        counted: String,
+        difference: String,
+    },
+    ShiftReport {
+        shift_id: String,
         preview: Vec<Line>,
     },
     /// What an import would do; see [`ViewState::import`].
@@ -132,6 +155,43 @@ pub enum Intent {
     MoveSale(isize),
     OpenSale,
     ExportReport,
+    OpenFindNote,
+    /// A number, its last digits, or nothing for the latest note.
+    FindNote(String),
+    /// Starts cancelling the open note, or taking goods back.
+    OpenVoid,
+    OpenReturn,
+    MoveReturn(isize),
+    /// More or fewer of a line come back; `None` is the selected one.
+    ReturnQty {
+        line: Option<usize>,
+        step: i32,
+    },
+    /// All of the selected line, or none.
+    ReturnAll,
+    ToggleRestock,
+    ReturnNext,
+    Approve {
+        reason: String,
+        pin: String,
+    },
+    OpenCash,
+    OpenShift(String),
+    OpenCashMove {
+        out: bool,
+    },
+    CashMove {
+        amount: String,
+        reason: String,
+    },
+    OpenCashCount,
+    /// Pieces of each denomination, as typed.
+    CashCount(Vec<String>),
+    /// Closes with the reason for the difference.
+    CloseShift(String),
+    SelectShift(usize),
+    MoveShift(isize),
+    OpenShiftReport,
     ImportFile(PathBuf),
     /// Whether products already there take the name and price of the file.
     SetImportUpdate(bool),
@@ -241,6 +301,8 @@ pub struct ViewState {
     pub low_count: usize,
     pub only_low: bool,
     pub import: Option<ImportView>,
+    pub correction: Option<CorrectionView>,
+    pub cash: Option<CashView>,
 }
 
 /// A product form as typed.
@@ -300,6 +362,10 @@ pub struct App {
     doubted: Option<(u32, Money)>,
     only_low: bool,
     low_count: usize,
+    correcting: Option<corrections::Correcting>,
+    drawer: Option<cash::Drawer>,
+    /// The count waiting for a reason why it differs.
+    counted: Option<DrawerCount>,
 }
 
 fn message(error: &CoreError) -> String {
@@ -321,6 +387,9 @@ fn message(error: &CoreError) -> String {
         CoreError::Data(DataError::DuplicateBarcode) => "Barcode sudah dipakai barang lain.".into(),
         CoreError::Data(DataError::DiskFull) => {
             "Penyimpanan penuh. Kosongkan ruang disk lalu coba lagi.".into()
+        }
+        CoreError::Data(DataError::Stale) => {
+            "Data sudah berubah. Tutup lalu buka lagi untuk melihat yang terbaru.".into()
         }
         CoreError::Data(_) => "Data tidak bisa disimpan. Coba lagi.".into(),
     }
@@ -391,6 +460,9 @@ impl App {
             doubted: None,
             only_low: false,
             low_count: 0,
+            correcting: None,
+            drawer: None,
+            counted: None,
         })
     }
 
@@ -398,9 +470,17 @@ impl App {
     /// dialog are ignored, so a stray key or scan cannot do harm.
     pub fn handle(&mut self, intent: Intent) -> Vec<Effect> {
         // A second Enter, sent before the dialog had closed.
-        if matches!(intent, Intent::StockIn { .. } | Intent::StockCount { .. })
-            && self.dialog == Dialog::None
-        {
+        let late = match &intent {
+            Intent::StockIn { .. } | Intent::StockCount { .. } | Intent::CashMove { .. } => {
+                self.dialog == Dialog::None
+            }
+            Intent::Approve { .. } => self.dialog != Dialog::Approve,
+            Intent::CashCount(_) => self.dialog != Dialog::CashCount,
+            Intent::CloseShift(_) => !matches!(self.dialog, Dialog::CashDiff { .. }),
+            Intent::OpenShift(_) => matches!(self.core.shift(), Ok(Some(_))),
+            _ => false,
+        };
+        if late {
             return Vec::new();
         }
         self.notice.clear();
@@ -569,8 +649,14 @@ impl App {
     pub fn print_finished(&mut self, job: &PrintJob, result: Result<(), String>) {
         if job.job_id.is_empty() {
             self.notice = match &result {
+                // Seen on paper; nothing to add to what the screen says.
+                Ok(()) if job.title != "Tes cetak" => return,
                 Ok(()) => "Tes cetak terkirim tanpa galat. Periksa hasilnya di kertas.".into(),
-                Err(e) => format!("Tes cetak gagal: {e}"),
+                Err(e) if job.title == "Tes cetak" => format!("Tes cetak gagal: {e}"),
+                // Beside what it already says, such as the money to give back.
+                Err(e) => format!("{} {} gagal dicetak: {e}", self.notice, job.title)
+                    .trim()
+                    .into(),
             };
         } else if self.core.receipt_lines(&job.sale_id, false).is_ok() {
             // A restore may have removed the sale while it was printing.
@@ -676,6 +762,8 @@ impl App {
             low_count: self.low_count,
             only_low: self.only_low,
             import: self.import_view(),
+            correction: self.correction_view(),
+            cash: self.cash_view(),
         }
     }
 
@@ -685,7 +773,7 @@ impl App {
                 self.signed_out(intent)?;
                 Ok(Vec::new())
             }
-            Screen::Sale | Screen::Products | Screen::Settings | Screen::Report => {
+            Screen::Sale | Screen::Products | Screen::Settings | Screen::Report | Screen::Cash => {
                 let Some(session) = self.session.clone() else {
                     return Ok(Vec::new());
                 };
@@ -693,6 +781,7 @@ impl App {
                     Screen::Sale => self.sale(&session, intent),
                     Screen::Products => self.products_screen(&session, intent),
                     Screen::Report => self.report_screen(&session, intent),
+                    Screen::Cash => self.cash_screen(&session, intent),
                     _ => self.settings_screen(&session, intent),
                 }
             }
@@ -718,6 +807,7 @@ impl App {
             (Screen::Login, Intent::Login { user_id, pin }) => {
                 self.session = Some(self.core.login(&user_id, &pin)?);
                 self.screen = Screen::Sale;
+                self.notice = self.drawer_notice();
             }
             (
                 Screen::Login,
@@ -809,7 +899,16 @@ impl App {
             Intent::ConfirmZeroPrice if self.dialog == Dialog::ConfirmZeroPrice => {
                 return self.confirm_zero_price(s);
             }
-            Intent::OpenPay if idle && !self.cart.lines().is_empty() => self.dialog = Dialog::Pay,
+            Intent::OpenPay if idle && !self.cart.lines().is_empty() => {
+                // Said on the sale screen, before any money is taken.
+                match self.core.check_drawer() {
+                    Ok(()) => self.dialog = Dialog::Pay,
+                    Err(e) => {
+                        self.notice = message(&e);
+                        return Ok(vec![Effect::Beep(BeepKind::Error)]);
+                    }
+                }
+            }
             Intent::Pay(amount) if self.dialog == Dialog::Pay => return self.pay(s, &amount),
             Intent::Reprint if idle || done => {
                 // The receipt that failed comes first; otherwise the latest sale.
@@ -843,6 +942,11 @@ impl App {
             }
             Intent::OpenSettings if idle => self.screen = Screen::Settings,
             Intent::OpenReport if idle => self.open_report()?,
+            Intent::OpenFindNote if idle => {
+                self.open_report()?;
+                self.dialog = Dialog::FindNote;
+            }
+            Intent::OpenCash if idle => self.open_drawer()?,
             Intent::Logout if idle => {
                 self.session = None;
                 self.screen = Screen::Login;
@@ -1208,12 +1312,16 @@ impl App {
     }
 }
 
+mod cash;
+mod corrections;
 mod import;
 mod report;
 mod stock;
 #[cfg(test)]
 mod tests;
 
+pub use cash::{CashMoveView, CashView, ShiftView, drawer_count};
+pub use corrections::{CorrectionView, ReturnRow};
 pub use import::ImportView;
 pub use report::{BestView, NoteView, ReportView};
 pub use stock::{MoveView, ProductExtras};

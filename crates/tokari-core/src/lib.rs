@@ -2,10 +2,12 @@
 
 mod auth;
 mod backup;
+mod cash;
 mod catalog;
 mod checkout;
 mod clock;
 mod config;
+mod corrections;
 mod files;
 mod import;
 mod printing;
@@ -17,10 +19,12 @@ use tokari_domain::DomainError;
 
 pub use auth::{Session, SetupInput};
 pub use backup::{BackupReport, BackupStatus, RestorePreview};
+pub use cash::{DENOMINATIONS, DrawerCount, signed_rupiah};
 pub use catalog::*;
 pub use checkout::Checkout;
 pub use clock::*;
 pub use config::*;
+pub use corrections::{Correctable, Correction};
 pub use import::{ImportAction, ImportFailure, ImportItem, ImportPlan, unlikely_cost};
 pub use printing::PrintJob;
 pub use report::DayReport;

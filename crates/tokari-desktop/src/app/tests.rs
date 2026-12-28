@@ -11,6 +11,7 @@ fn setup_input(printer: PrinterConfig) -> SetupInput {
             name: "Toko Maju".into(),
             address: "".into(),
             terminal: "K01".into(),
+            require_shift: false,
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),
@@ -1485,4 +1486,226 @@ fn a_second_enter_keeps_the_stock_notice() {
     }
     assert!(app.view().notice.contains("5 pcs"));
     assert_eq!(app.view().products[0].stock, "5 pcs");
+}
+
+/// Opens the latest note.
+fn open_last(app: &mut App) {
+    app.handle(Intent::OpenFindNote);
+    app.handle(Intent::FindNote(String::new()));
+    assert!(matches!(app.view().dialog, Dialog::Receipt { .. }));
+}
+
+fn approve(app: &mut App, pin: &str) -> Vec<Effect> {
+    app.handle(Intent::Approve {
+        reason: "salah input".into(),
+        pin: pin.into(),
+    })
+}
+
+#[test]
+fn a_cancelled_note_tells_what_to_give_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    buy(&mut app, 2);
+    open_last(&mut app);
+    app.handle(Intent::OpenVoid);
+    assert_eq!(app.view().dialog, Dialog::Approve);
+    assert_eq!(app.view().correction.unwrap().refund, "7.000");
+    approve(&mut app, "000000");
+    assert_eq!(app.view().dialog, Dialog::Approve);
+    assert!(app.view().error.contains("PIN salah"));
+    let effects = approve(&mut app, "123456");
+    assert!(matches!(&effects[..], [Effect::Print(job)] if job.title == "Nota retur"));
+    let view = app.view();
+    assert!(view.notice.contains("Rp 7.000"), "{}", view.notice);
+    let Dialog::Receipt { can, .. } = view.dialog else {
+        panic!("{:?}", view.dialog)
+    };
+    assert_eq!(can, Correctable::default());
+    let day = view.report.unwrap();
+    assert_eq!(
+        (day.total.as_str(), day.sales[0].status.as_str()),
+        ("0", "Batal")
+    );
+
+    // A failed slip must not hide the money to give back.
+    let Effect::Print(job) = &effects[0] else {
+        unreachable!()
+    };
+    app.print_finished(job, Err("printer mati".into()));
+    let notice = app.view().notice;
+    assert!(
+        notice.contains("Rp 7.000") && notice.contains("printer mati"),
+        "{notice}"
+    );
+    assert_eq!(app.view().print_warning, "");
+    // The Enter that was pressed twice.
+    assert!(approve(&mut app, "123456").is_empty());
+    assert!(app.view().notice.contains("Rp 7.000"));
+}
+
+#[test]
+fn goods_are_chosen_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, clock) = dated(dir.path());
+    buy(&mut app, 3);
+    clock.next_day();
+    open_last(&mut app);
+    // The day of the note is shown.
+    assert_eq!(report(&app).date, "Minggu, 27/12/2026");
+    app.handle(Intent::OpenVoid);
+    assert!(app.view().error.contains("Pakai retur"));
+    app.handle(Intent::OpenReturn);
+    app.handle(Intent::ReturnNext);
+    assert_eq!(app.view().dialog, Dialog::ReturnItems);
+    assert!(!app.view().error.is_empty());
+    let more = |step| Intent::ReturnQty { line: None, step };
+    app.handle(more(-1));
+    for _ in 0..5 {
+        app.handle(more(1));
+    }
+    assert_eq!(app.view().correction.unwrap().rows[0].qty, "3");
+    app.handle(more(-1));
+    app.handle(Intent::ToggleRestock);
+    app.handle(Intent::ReturnNext);
+    // Back to change something, and forward again.
+    app.handle(Intent::Escape);
+    let c = app.view().correction.unwrap();
+    assert_eq!((c.refund.as_str(), c.restocked), ("7.000", false));
+    app.handle(Intent::ReturnNext);
+    approve(&mut app, "123456");
+    assert_eq!(report(&app).sales[0].status, "Retur");
+    app.handle(Intent::OpenReturn);
+    let c = app.view().correction.unwrap();
+    assert_eq!((c.rows[0].left.as_str(), c.restocked), ("1", true));
+    app.handle(Intent::Escape);
+    assert!(matches!(app.view().dialog, Dialog::Receipt { .. }));
+}
+
+#[test]
+fn an_unknown_note_is_asked_again() {
+    let mut app = app();
+    app.handle(Intent::OpenFindNote);
+    app.handle(Intent::FindNote("K01-000000-0009".into()));
+    assert_eq!(app.view().dialog, Dialog::FindNote);
+    assert!(app.view().error.contains("tidak ditemukan"));
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().dialog, Dialog::None);
+}
+
+fn counted(pieces_of_1000: &str) -> Intent {
+    let mut typed = vec![String::new(); 10];
+    typed[6] = pieces_of_1000.into();
+    Intent::CashCount(typed)
+}
+
+#[test]
+fn the_drawer_is_counted_before_the_answer_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("".into()));
+    assert!(!app.view().error.is_empty());
+    app.handle(Intent::OpenShift("50000".into()));
+    app.handle(Intent::OpenShift("50000".into()));
+    assert_eq!(app.view().error, "");
+    app.handle(Intent::OpenCashMove { out: true });
+    app.handle(Intent::CashMove {
+        amount: "10000".into(),
+        reason: "beli galon".into(),
+    });
+    let cash = app.view().cash.unwrap();
+    assert_eq!(cash.moves[0].amount, "-10.000");
+    app.handle(Intent::Back);
+    buy(&mut app, 2);
+
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenCashCount);
+    app.handle(counted(""));
+    assert_eq!(app.view().dialog, Dialog::CashCount);
+    assert!(!app.view().error.is_empty());
+    app.handle(counted("40"));
+    assert_eq!(
+        app.view().dialog,
+        Dialog::CashDiff {
+            expected: "47.000".into(),
+            counted: "40.000".into(),
+            difference: "-7.000".into(),
+        }
+    );
+    app.handle(Intent::CloseShift(" ".into()));
+    assert!(app.view().error.contains("alasan"));
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().dialog, Dialog::CashCount);
+    app.handle(counted("47"));
+    assert!(matches!(app.view().dialog, Dialog::ShiftReport { .. }));
+    assert!(app.view().notice.contains("Kas ditutup"));
+    let effects = app.handle(Intent::Reprint);
+    assert!(matches!(&effects[..], [Effect::Print(job)] if job.title == "Laporan kas"));
+    app.handle(Intent::Escape);
+    let cash = app.view().cash.unwrap();
+    assert!(!cash.open);
+    assert!(cash.history[0].matches);
+    // Both counts are on record.
+    let counts = actions(&app)
+        .iter()
+        .filter(|a| *a == "shift.counted")
+        .count();
+    assert_eq!(counts, 2);
+    app.handle(Intent::OpenShiftReport);
+    assert!(matches!(app.view().dialog, Dialog::ShiftReport { .. }));
+}
+
+#[test]
+fn an_open_note_holds_up_the_closing() {
+    let mut app = app();
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("0".into()));
+    app.handle(Intent::Back);
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenCashCount);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert!(!app.view().error.is_empty());
+}
+
+#[test]
+fn a_drawer_left_open_is_mentioned_the_next_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, clock) = dated(dir.path());
+    let again = |app: &mut App| {
+        app.handle(Intent::Logout);
+        let user_id = app.view().users[0].0.clone();
+        app.handle(Intent::Login {
+            user_id,
+            pin: "123456".into(),
+        });
+        app.view().notice
+    };
+    assert_eq!(again(&mut app), "");
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("0".into()));
+    app.handle(Intent::Back);
+    assert_eq!(again(&mut app), "");
+    clock.next_day();
+    assert!(again(&mut app).contains("masih terbuka"));
+}
+
+#[test]
+fn a_shop_that_insists_on_the_drawer_is_told_before_paying() {
+    let mut app = app();
+    let mut store = app.view().store.unwrap();
+    store.require_shift = true;
+    app.handle(Intent::OpenSettings);
+    app.handle(Intent::SaveSettings(store, PrinterConfig::None));
+    app.handle(Intent::Back);
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenPay);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert!(app.view().notice.contains("Ctrl+K"));
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("0".into()));
+    app.handle(Intent::Back);
+    pay(&mut app, "");
+    assert!(matches!(app.view().dialog, Dialog::Done { .. }));
 }

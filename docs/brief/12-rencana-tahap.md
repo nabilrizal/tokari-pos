@@ -89,8 +89,8 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 - [ ] Tahan dan panggil nota, undo, pemulihan nota (KSR-06, 11, 13)
 - [ ] Barang timbang dan harga terbuka (KSR-09)
 - [ ] Bayar campuran, QRIS statis, catat EDC (BYR-01, 02, 03, 05)
-- [ ] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05)
-- [ ] Retur, tukar, void dengan izin (KSR-16)
+- [ ] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05) (selesai di 0.5.0, kecuali laporan X)
+- [ ] Retur, tukar, void dengan izin (KSR-16) (selesai di 0.5.0, kecuali tukar)
 - [ ] Kasbon, limit, dan cicilan (BYR-07, PLG-01, PLG-02)
 - [ ] Uji printer fisik 58 mm dan 80 mm, laci, dan koneksi COM
 

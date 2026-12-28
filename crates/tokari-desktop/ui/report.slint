@@ -53,6 +53,7 @@ export component ReportScreen inherits Rectangle {
             }
             if !root.today: Btn { text: "→"; clicked => { root.act("report-day", ["1"]); } }
             Rectangle { horizontal-stretch: 1; }
+            Btn { text: @tr("Ctrl+F Cari nota"); clicked => { root.act("open-find-note", []); } }
             Btn { text: @tr("Ctrl+E Ekspor CSV"); clicked => { root.act("export-report", []); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
@@ -109,9 +110,9 @@ export component ReportScreen inherits Rectangle {
                         padding-right: 14px;
                         spacing: 12px;
                         Cell { text: @tr("Nota, Enter untuk membuka"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
-                        Cell { text: @tr("Jam"); font-size: Theme.small; color: Theme.muted; width: 60px; }
-                        Cell { text: @tr("Kasir"); font-size: Theme.small; color: Theme.muted; width: 110px; }
-                        Cell { text: @tr("Total"); font-size: Theme.small; color: Theme.muted; width: 120px; horizontal-alignment: right; }
+                        Cell { text: @tr("Jam"); font-size: Theme.small; color: Theme.muted; width: 50px; }
+                        Cell { text: @tr("Kasir"); font-size: Theme.small; color: Theme.muted; width: 80px; }
+                        Cell { text: @tr("Total"); font-size: Theme.small; color: Theme.muted; width: 110px; horizontal-alignment: right; }
                     }
                     Rectangle { height: 1px; background: Theme.line; }
                     if root.notes.length == 0: Text {
@@ -149,9 +150,10 @@ export component ReportScreen inherits Rectangle {
                                 padding-right: 14px;
                                 spacing: 12px;
                                 Cell { text: note.number; horizontal-stretch: 1; min-width: 0px; }
-                                Cell { text: note.time; width: 60px; }
-                                Cell { text: note.cashier; width: 110px; }
-                                Cell { text: note.total; width: 120px; horizontal-alignment: right; font-weight: 600; }
+                                if note.status != "": Cell { text: note.status; color: Theme.error; font-size: Theme.small; }
+                                Cell { text: note.time; width: 50px; }
+                                Cell { text: note.cashier; width: 80px; }
+                                Cell { text: note.total; width: 110px; horizontal-alignment: right; font-weight: 600; }
                             }
                         }
                     }

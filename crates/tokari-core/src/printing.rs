@@ -3,9 +3,11 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tokari_data::returns::{self, ReturnKind};
 use tokari_data::{audit, sales};
 use tokari_print::{Line, Paper, ReceiptData, ReceiptItem, escpos, layout, pdf};
 
+use crate::corrections::return_label;
 use crate::{Core, CoreError, PrinterConfig, Session};
 
 const LAN_TIMEOUT: Duration = Duration::from_secs(3);
@@ -14,9 +16,11 @@ const LAN_TIMEOUT: Duration = Duration::from_secs(3);
 /// be fed from another thread.
 #[derive(Debug, Clone)]
 pub struct PrintJob {
-    /// Empty for a test print, which is not recorded.
+    /// What it is, for messages.
+    pub title: &'static str,
+    /// Empty for anything but a receipt, as only those are recorded.
     pub job_id: String,
-    /// Empty for a test print.
+    /// Empty for anything but a receipt.
     pub sale_id: String,
     pub target: PrinterConfig,
     pub lines: Vec<Line>,
@@ -52,14 +56,40 @@ fn paper_of(printer: &PrinterConfig) -> Option<Paper> {
 impl Core {
     /// The receipt as laid out for the configured paper, 58 mm without a printer.
     pub fn receipt_lines(&self, sale_id: &str, copy: bool) -> Result<Vec<Line>, CoreError> {
-        let paper = paper_of(&self.printer()?).unwrap_or(Paper::Mm58);
+        let paper = self.paper()?;
         Ok(layout(&self.receipt(sale_id, copy)?, paper))
+    }
+
+    pub(crate) fn paper(&self) -> Result<Paper, CoreError> {
+        Ok(paper_of(&self.printer()?).unwrap_or(Paper::Mm58))
+    }
+
+    /// Something to print that is not a receipt, or `None` without a printer.
+    pub(crate) fn slip_job(
+        &self,
+        title: &'static str,
+        lines: Vec<Line>,
+    ) -> Result<Option<PrintJob>, CoreError> {
+        let target = self.printer()?;
+        Ok((target != PrinterConfig::None).then(|| PrintJob {
+            title,
+            job_id: String::new(),
+            sale_id: String::new(),
+            target,
+            lines,
+        }))
     }
 
     fn receipt(&self, sale_id: &str, copy: bool) -> Result<ReceiptData, CoreError> {
         let sale = sales::load(self.db.read(), sale_id)?;
         let store = self.store()?;
+        let corrections = returns::of_sale(self.db.read(), sale_id)?;
         Ok(ReceiptData {
+            voided: corrections.iter().any(|r| r.kind == ReturnKind::Void),
+            returns: corrections
+                .into_iter()
+                .map(|r| (format!("{} {}", return_label(r.kind), r.number), r.total))
+                .collect(),
             store_name: store.name,
             address: store.address,
             number: sale.number,
@@ -111,6 +141,7 @@ impl Core {
             }
         })?;
         Ok(Some(PrintJob {
+            title: "Struk",
             job_id,
             sale_id: sale_id.to_string(),
             target,
@@ -154,6 +185,7 @@ impl Core {
             line(format!("Lebar {} huruf", paper.cols())),
         ];
         Ok(PrintJob {
+            title: "Tes cetak",
             job_id: String::new(),
             sale_id: String::new(),
             target: printer.clone(),
@@ -163,7 +195,7 @@ impl Core {
 
     /// Writes the receipt into `dir` without replacing an earlier file.
     pub fn save_pdf(&self, sale_id: &str, dir: &Path) -> Result<PathBuf, CoreError> {
-        let paper = paper_of(&self.printer()?).unwrap_or(Paper::Mm58);
+        let paper = self.paper()?;
         let mut data = self.receipt(sale_id, false)?;
         let file_error = |e: std::io::Error| CoreError::File(e.to_string());
         fs::create_dir_all(dir).map_err(file_error)?;

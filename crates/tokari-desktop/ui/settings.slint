@@ -1,4 +1,4 @@
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { CheckBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme } from "theme.slint";
 import { Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
@@ -24,6 +24,7 @@ export component SettingsScreen inherits Rectangle {
     in-out property <string> store-name;
     in-out property <string> address;
     in-out property <string> terminal;
+    in-out property <bool> require-shift;
     in-out property <int> printer-kind;
     in-out property <string> printer-name;
     in-out property <string> printer-host;
@@ -56,6 +57,7 @@ export component SettingsScreen inherits Rectangle {
                 LineEdit { text <=> root.address; accessible-label: @tr("Alamat toko"); }
                 Label { text: @tr("Kode kasir"); }
                 LineEdit { text <=> root.terminal; accessible-label: @tr("Kode kasir"); }
+                CheckBox { text: @tr("Wajib buka kas sebelum berjualan"); checked <=> root.require-shift; }
                 PrinterForm {
                     printers: root.printers;
                     missing: root.printer-missing;

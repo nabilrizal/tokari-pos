@@ -8,7 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::app::{
-    App, BeepKind, Dialog, Effect, ImportView, Intent, ProductView, ReportView, Screen, ViewState,
+    App, BeepKind, CashView, CorrectionView, Dialog, Effect, ImportView, Intent, ProductView,
+    ReportView, Screen, ViewState,
 };
 use crate::platform;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
@@ -17,7 +18,8 @@ use tokari_domain::format_rupiah;
 use tokari_print::Line;
 
 use crate::ui::{
-    BestItem, FailureItem, LineRow, MainWindow, MoveItem, NoteItem, ProductItem, ReceiptLine,
+    BestItem, CashMoveItem, FailureItem, LineRow, MainWindow, MoveItem, NoteItem, ProductItem,
+    ReceiptLine, ReturnItem, ShiftItem,
 };
 
 pub enum Msg {
@@ -241,6 +243,7 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
         ui.set_store_name(store.name.as_str().into());
         ui.set_address(store.address.as_str().into());
         ui.set_terminal(store.terminal.as_str().into());
+        ui.set_require_shift(store.require_shift);
     }
     let paper_index = |p: &Paper| i32::from(*p == Paper::Mm80);
     match &view.printer {
@@ -289,8 +292,41 @@ fn fill_report(ui: &MainWindow, report: &ReportView) {
         time: n.time.as_str().into(),
         cashier: n.cashier.as_str().into(),
         total: n.total.as_str().into(),
+        status: n.status.as_str().into(),
     })));
     ui.set_report_selected(report.selected as i32);
+}
+
+fn fill_correction(ui: &MainWindow, view: &CorrectionView) {
+    ui.set_voiding(view.void);
+    ui.set_return_items(model(view.rows.iter().map(|r| ReturnItem {
+        name: r.name.as_str().into(),
+        price: r.price.as_str().into(),
+        left: r.left.as_str().into(),
+        qty: r.qty.as_str().into(),
+    })));
+    ui.set_return_selected(view.selected as i32);
+    ui.set_restocked(view.restocked);
+    ui.set_refund(view.refund.as_str().into());
+}
+
+fn fill_cash(ui: &MainWindow, view: &CashView) {
+    ui.set_cash_open(view.open);
+    ui.set_cash_opened(view.opened.as_str().into());
+    ui.set_cash_moves(model(view.moves.iter().map(|m| CashMoveItem {
+        time: m.time.as_str().into(),
+        user: m.user.as_str().into(),
+        reason: m.reason.as_str().into(),
+        amount: m.amount.as_str().into(),
+    })));
+    ui.set_shifts(model(view.history.iter().map(|s| ShiftItem {
+        closed: s.closed.as_str().into(),
+        by: s.by.as_str().into(),
+        counted: s.counted.as_str().into(),
+        difference: s.difference.as_str().into(),
+        matches: s.matches,
+    })));
+    ui.set_shift_selected(view.selected as i32);
 }
 
 fn fill_import(ui: &MainWindow, import: &ImportView) {
@@ -322,6 +358,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Screen::Products => "products",
         Screen::Settings => "settings",
         Screen::Report => "report",
+        Screen::Cash => "cash",
     };
     let dialog = match &view.dialog {
         Dialog::None => "",
@@ -349,9 +386,33 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
             ui.set_restore_summary(summary.as_str().into());
             "restore"
         }
-        Dialog::Receipt { preview, .. } => {
+        Dialog::Receipt { preview, can, .. } => {
             ui.set_preview(receipt(preview));
+            ui.set_can_void(can.void);
+            ui.set_can_return(can.returns);
             "receipt"
+        }
+        Dialog::FindNote => "find-note",
+        Dialog::ReturnItems => "return-items",
+        Dialog::Approve => "approve",
+        Dialog::CashMove { out } => {
+            ui.set_cash_out(*out);
+            "cash-move"
+        }
+        Dialog::CashCount => "cash-count",
+        Dialog::CashDiff {
+            expected,
+            counted,
+            difference,
+        } => {
+            ui.set_cash_expected(expected.as_str().into());
+            ui.set_cash_counted(counted.as_str().into());
+            ui.set_cash_difference(difference.as_str().into());
+            "cash-diff"
+        }
+        Dialog::ShiftReport { preview, .. } => {
+            ui.set_preview(receipt(preview));
+            "shift-report"
         }
         Dialog::Import => "import",
         Dialog::StockIn { in_pack } => {
@@ -430,6 +491,12 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     })));
     if let Some(report) = &view.report {
         fill_report(ui, report);
+    }
+    if let Some(correction) = &view.correction {
+        fill_correction(ui, correction);
+    }
+    if let Some(cash) = &view.cash {
+        fill_cash(ui, cash);
     }
     if let Some(import) = &view.import {
         fill_import(ui, import);

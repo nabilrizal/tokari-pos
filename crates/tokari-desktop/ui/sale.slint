@@ -38,6 +38,7 @@ export component SaleScreen inherits Rectangle {
             Text { text: "Tokari POS"; font-size: Theme.large; font-weight: 700; color: Theme.accent; horizontal-stretch: 1; }
             Text { text: @tr("Kasir: {}", root.user-name); font-size: Theme.body; color: Theme.muted; vertical-alignment: center; }
             Btn { text: @tr("Ctrl+R Laporan"); clicked => { root.act("open-report", []); } }
+            Btn { text: @tr("Ctrl+K Kas"); clicked => { root.act("open-cash", []); } }
             Btn { text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
             Btn { text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
             Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
@@ -161,6 +162,7 @@ export component SaleScreen inherits Rectangle {
             Btn { text: @tr("Del Hapus baris"); clicked => { root.act("remove", []); } }
             Btn { text: @tr("Esc Kosongkan"); clicked => { root.act("escape", []); } }
             Btn { text: @tr("F9 Cetak ulang"); clicked => { root.act("reprint", []); } }
+            Btn { text: @tr("F10 Retur"); clicked => { root.act("open-find-note", []); } }
             Rectangle { horizontal-stretch: 1; }
             Btn { text: @tr("F12 Bayar"); primary: true; clicked => { root.act("open-pay", []); } }
         }

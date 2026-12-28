@@ -7,7 +7,7 @@ use slint::ComponentHandle;
 use tokari_core::{SetupInput, StoreProfile};
 use tokari_domain::{Money, format_rupiah, parse_amount};
 
-use crate::app::Intent;
+use crate::app::{Intent, drawer_count};
 use crate::ui::MainWindow;
 use crate::ui_intent;
 use crate::worker::Msg;
@@ -67,6 +67,7 @@ fn store_of(ui: &MainWindow) -> StoreProfile {
         name: ui.get_store_name().into(),
         address: ui.get_address().into(),
         terminal: ui.get_terminal().into(),
+        require_shift: ui.get_require_shift(),
     }
 }
 
@@ -151,6 +152,13 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
     });
 
     ui.on_change_for(|total, amount| change_for(&total, &amount).into());
+    ui.on_sum_counts(|counts| {
+        use slint::Model;
+        let typed: Vec<String> = counts.iter().map(String::from).collect();
+        drawer_count(&typed)
+            .map_or("?".into(), |count| format_rupiah(count.total()))
+            .into()
+    });
     ui.on_is_printable(|text| is_printable(&text));
     ui.on_is_listed(|names, name| {
         use slint::Model;

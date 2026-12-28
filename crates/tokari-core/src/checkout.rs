@@ -20,6 +20,7 @@ impl Core {
         cart: &Cart,
         tendered: Money,
     ) -> Result<Checkout, CoreError> {
+        self.check_drawer()?;
         let store = self.store()?;
         let queue_print = self.printer()? != PrinterConfig::None;
         let now = self.clock.now();

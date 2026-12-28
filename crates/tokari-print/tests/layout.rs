@@ -23,6 +23,8 @@ fn receipt() -> ReceiptData {
         tendered: Money(30_000),
         change: Money(4_500),
         copy: false,
+        voided: false,
+        returns: Vec::new(),
     }
 }
 

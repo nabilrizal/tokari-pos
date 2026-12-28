@@ -223,13 +223,17 @@ fn the_export_has_cost_and_profit_where_known() {
     let path = core.export_day(core.today(), dir.path()).unwrap();
     let text = std::fs::read_to_string(path).unwrap();
     let lines: Vec<&str> = text.lines().collect();
-    assert!(lines[0].ends_with("nama;satuan;qty;harga;subtotal;modal;laba"));
+    assert!(lines[0].ends_with("nama;satuan;qty;harga;subtotal;modal;laba;jenis;alasan"));
     assert!(
-        lines[1].ends_with("Indomie;pcs;1;3500;3500;2750;750"),
+        lines[1].ends_with("Indomie;pcs;1;3500;3500;2750;750;jual;"),
         "{}",
         lines[1]
     );
-    assert!(lines[2].ends_with("Teh;pcs;1;3500;3500;;"), "{}", lines[2]);
+    assert!(
+        lines[2].ends_with("Teh;pcs;1;3500;3500;;;jual;"),
+        "{}",
+        lines[2]
+    );
 }
 
 #[test]

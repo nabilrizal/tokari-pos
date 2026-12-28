@@ -127,6 +127,11 @@ impl Core {
         })
     }
 
+    /// Asks the signed-in user for their PIN again before something weighty.
+    pub(crate) fn confirm_pin(&mut self, s: &Session, pin: &str) -> Result<(), CoreError> {
+        self.verify(&s.user_id, pin, Secret::Pin).map(|_| ())
+    }
+
     pub fn reset_pin(
         &mut self,
         user_id: &str,

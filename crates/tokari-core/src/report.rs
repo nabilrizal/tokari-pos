@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use tokari_data::reports::{self, BestSeller, DaySummary, SaleHead};
+use tokari_data::returns::ReturnKind;
 use tokari_domain::Qty;
 use tokari_sheet::csv_bytes;
 
@@ -23,13 +24,18 @@ pub struct DayReport {
 fn plain_qty(qty: Qty) -> String {
     match qty.0 % 1000 {
         0 => (qty.0 / 1000).to_string(),
-        part => format!("{},{part:03}", qty.0 / 1000),
+        part => format!("{},{:03}", qty.0 / 1000, part.abs()),
     }
 }
 
 impl Core {
     pub fn today(&self) -> NaiveDate {
         self.clock.local(self.clock.now()).date()
+    }
+
+    /// The calendar day of `at` in the shop.
+    pub fn local_day(&self, at: DateTime<Utc>) -> NaiveDate {
+        self.clock.local(at).date()
     }
 
     /// The time of day of `at` in the shop.
@@ -51,9 +57,10 @@ impl Core {
     pub fn export_day(&self, date: NaiveDate, dir: &Path) -> Result<PathBuf, CoreError> {
         let header = [
             "nomor", "tanggal", "jam", "kasir", "nama", "satuan", "qty", "harga", "subtotal",
-            "modal", "laba",
+            "modal", "laba", "jenis", "alasan",
         ];
         let mut rows = vec![header.map(String::from).to_vec()];
+        // Corrections come last, with negative amounts, so that columns add up.
         for line in reports::lines_on(self.db.read(), date)? {
             rows.push(vec![
                 line.number,
@@ -69,6 +76,13 @@ impl Core {
                 line.cost
                     .map(|c| (line.subtotal.0 - c.0).to_string())
                     .unwrap_or_default(),
+                match &line.correction {
+                    None => "jual",
+                    Some((ReturnKind::Void, _)) => "batal",
+                    Some((ReturnKind::Return, _)) => "retur",
+                }
+                .into(),
+                line.correction.map(|(_, why)| why).unwrap_or_default(),
             ]);
         }
         write_new(dir, &format!("penjualan-{date}"), "csv", &csv_bytes(&rows))
