@@ -1,6 +1,6 @@
 use tokari_data::audit;
-use tokari_data::products::{self, ProductInput, ProductRow};
-use tokari_domain::{DomainError, MAX_PRICE, Money, SellableUnit, normalize_barcode};
+use tokari_data::products::{self, PackInput, ProductInput, ProductRow};
+use tokari_domain::{DomainError, MAX_PRICE, Money, Qty, SellableUnit, normalize_barcode};
 
 use crate::{Core, CoreError, Session};
 
@@ -14,6 +14,7 @@ pub enum Scan {
     Empty,
 }
 
+/// The product sold by the piece.
 pub fn sellable(row: ProductRow) -> SellableUnit {
     SellableUnit {
         unit_id: row.unit_id,
@@ -22,6 +23,68 @@ pub fn sellable(row: ProductRow) -> SellableUnit {
         factor_milli: 1000,
         price: row.price,
     }
+}
+
+/// The product sold by its larger unit, if it has one.
+pub fn sellable_pack(row: ProductRow) -> Option<SellableUnit> {
+    let pack = row.pack?;
+    Some(SellableUnit {
+        unit_id: pack.unit_id,
+        name: row.name,
+        unit_name: pack.name,
+        factor_milli: i64::from(pack.size) * 1000,
+        price: pack.price,
+    })
+}
+
+/// A larger unit as typed on the products screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackForm {
+    pub name: String,
+    pub size: u32,
+    pub price: Money,
+    pub barcode: String,
+}
+
+/// A product as typed on the products screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProductForm {
+    pub name: String,
+    pub price: Money,
+    pub barcode: String,
+    pub pack: Option<PackForm>,
+    /// In pieces; 0 for no minimum.
+    pub min_stock: u32,
+}
+
+const MAX_PACK_SIZE: u32 = 10_000;
+
+fn pack_input(pack: &PackForm) -> Result<PackInput, CoreError> {
+    let name = pack.name.trim();
+    if name.is_empty() || name.chars().count() > 12 {
+        return Err(CoreError::InvalidInput(
+            "Isi nama satuan besar, contoh dus, paling banyak 12 huruf.",
+        ));
+    }
+    if name.eq_ignore_ascii_case("pcs") {
+        return Err(CoreError::InvalidInput(
+            "Satuan besar tidak boleh bernama pcs.",
+        ));
+    }
+    if !(2..=MAX_PACK_SIZE).contains(&pack.size) {
+        return Err(CoreError::InvalidInput(
+            "Isi satuan besar 2 sampai 10.000 pcs.",
+        ));
+    }
+    if !(0..=MAX_PRICE).contains(&pack.price.0) {
+        return Err(DomainError::PriceOutOfRange.into());
+    }
+    Ok(PackInput {
+        name: name.to_string(),
+        size: pack.size,
+        price: pack.price,
+        barcode: normalize_barcode(&pack.barcode),
+    })
 }
 
 pub(crate) fn product_input(
@@ -61,8 +124,11 @@ impl Core {
         let Some(code) = normalize_barcode(input) else {
             return Ok(Scan::Empty);
         };
-        Ok(match products::find_by_barcode(self.db.read(), &code)? {
-            Some(row) => Scan::Found(sellable(row)),
+        Ok(match products::find_unit(self.db.read(), &code)? {
+            Some((row, is_pack)) => match sellable_pack(row.clone()) {
+                Some(unit) if is_pack => Scan::Found(unit),
+                _ => Scan::Found(sellable(row)),
+            },
             None => Scan::Unknown(code),
         })
     }
@@ -78,6 +144,52 @@ impl Core {
             rows.truncate(SEARCH_LIMIT);
         }
         Ok(rows)
+    }
+
+    /// Saves a new product, or changes the one with `id`, larger unit and all.
+    pub fn save_product(
+        &mut self,
+        s: &Session,
+        id: Option<&str>,
+        form: &ProductForm,
+    ) -> Result<ProductRow, CoreError> {
+        let input = product_input(&form.name, form.price, &form.barcode)?;
+        let pack = form.pack.as_ref().map(pack_input).transpose()?;
+        let now = self.clock.now();
+        let row = self.db.write(|c| {
+            let (action, id, old) = match id {
+                Some(id) => {
+                    let old = products::price_of(c, id)?.0;
+                    // Out of the way first, so the two barcodes can be swapped.
+                    products::update(
+                        c,
+                        id,
+                        &ProductInput {
+                            barcode: None,
+                            ..input.clone()
+                        },
+                        now,
+                    )?;
+                    products::set_pack(c, id, pack.as_ref())?;
+                    products::update(c, id, &input, now)?;
+                    ("product.updated", id.to_string(), format!("{old} -> "))
+                }
+                None => {
+                    let row = products::insert(c, &input, now)?;
+                    products::set_pack(c, &row.product_id, pack.as_ref())?;
+                    ("product.created", row.product_id, String::new())
+                }
+            };
+            products::set_min_stock(c, &id, Qty::units(form.min_stock))?;
+            let row = products::get(c, &id)?;
+            let pack = row.pack.as_ref().map_or(String::new(), |p| {
+                format!(" {}={}x price={}", p.name, p.size, p.price.0)
+            });
+            let detail = format!("{id} {} price={old}{}{pack}", row.name, row.price.0);
+            audit::append(c, now, Some(&s.user_id), action, Some(&detail))?;
+            Ok(row)
+        })?;
+        Ok(row)
     }
 
     pub fn add_product(

@@ -50,7 +50,8 @@ impl Core {
     /// Writes one row per item sold that day as CSV.
     pub fn export_day(&self, date: NaiveDate, dir: &Path) -> Result<PathBuf, CoreError> {
         let header = [
-            "nomor", "tanggal", "jam", "kasir", "nama", "qty", "harga", "subtotal",
+            "nomor", "tanggal", "jam", "kasir", "nama", "satuan", "qty", "harga", "subtotal",
+            "modal", "laba",
         ];
         let mut rows = vec![header.map(String::from).to_vec()];
         for line in reports::lines_on(self.db.read(), date)? {
@@ -60,9 +61,14 @@ impl Core {
                 self.clock_time(line.created_at),
                 line.cashier,
                 line.name,
+                line.unit_name,
                 plain_qty(line.qty),
                 line.unit_price.0.to_string(),
                 line.subtotal.0.to_string(),
+                line.cost.map(|c| c.0.to_string()).unwrap_or_default(),
+                line.cost
+                    .map(|c| (line.subtotal.0 - c.0).to_string())
+                    .unwrap_or_default(),
             ]);
         }
         write_new(dir, &format!("penjualan-{date}"), "csv", &csv_bytes(&rows))

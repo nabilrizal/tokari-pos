@@ -24,7 +24,7 @@ fn row(number: u32, name: &str, price: &str, barcode: Cell) -> Row {
         name: text(name),
         price: text(price),
         barcode,
-        extra: false,
+        ..Default::default()
     }
 }
 
@@ -175,4 +175,18 @@ fn a_blank_first_line_or_a_sep_line_is_not_the_heading() {
             "{text}"
         );
     }
+}
+
+#[test]
+fn stock_and_cost_are_optional_columns() {
+    let rows = csv("nama;harga;barcode;stok;modal\nTeh;6000;;12;4500\nKopi;1000;;;\n").unwrap();
+    assert_eq!(
+        (&rows[0].stock, &rows[0].cost),
+        (&text("12"), &text("4500"))
+    );
+    assert_eq!(
+        (&rows[1].stock, &rows[1].cost),
+        (&Cell::Empty, &Cell::Empty)
+    );
+    assert!(!rows[0].extra);
 }

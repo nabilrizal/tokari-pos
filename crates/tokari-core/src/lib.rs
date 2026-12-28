@@ -10,6 +10,7 @@ mod files;
 mod import;
 mod printing;
 mod report;
+mod stock;
 
 use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;

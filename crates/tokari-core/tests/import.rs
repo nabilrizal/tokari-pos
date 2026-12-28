@@ -23,7 +23,7 @@ fn rows(cells: &[(&str, &str, &str)]) -> Vec<Row> {
             name: text(name),
             price: text(price),
             barcode: text(barcode),
-            extra: false,
+            ..Default::default()
         })
         .collect()
 }
@@ -133,7 +133,7 @@ fn prices_as_people_and_excel_write_them() {
             name: text("X"),
             price: cell,
             barcode: Cell::Empty,
-            extra: false,
+            ..Default::default()
         };
         let plan = core.plan_import(&[row], false).unwrap();
         plan.items.first().map(|i| i.price.0)
@@ -161,7 +161,7 @@ fn numeric_barcodes_keep_their_digits() {
             name: text("X"),
             price: text("1000"),
             barcode: Cell::Number(n),
-            extra: false,
+            ..Default::default()
         };
         let plan = core.plan_import(&[row], false).unwrap();
         plan.items.first().and_then(|i| i.barcode.clone())
@@ -241,7 +241,7 @@ fn ten_thousand_rows_within_30_seconds() {
             name: text(&format!("Barang {i}")),
             price: Cell::Number(1000.0),
             barcode: text(&format!("KODE-{i}")),
-            extra: false,
+            ..Default::default()
         })
         .collect();
     let start = std::time::Instant::now();
@@ -256,7 +256,7 @@ fn cells(name: Cell, price: Cell, barcode: Cell) -> Row {
         name,
         price,
         barcode,
-        extra: false,
+        ..Default::default()
     }
 }
 

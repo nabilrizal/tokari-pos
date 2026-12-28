@@ -49,9 +49,9 @@ fn export_has_one_row_per_line_and_never_overwrites() {
     assert_eq!(second.file_name().unwrap(), "penjualan-2026-12-27-2.csv");
     assert_eq!(
         std::fs::read_to_string(first).unwrap(),
-        "\u{feff}nomor;tanggal;jam;kasir;nama;qty;harga;subtotal\r\n\
-         K01-261227-0001;2026-12-27;10:00;Admin;Teh;2;3000;6000\r\n\
-         K01-261227-0001;2026-12-27;10:00;Admin;\"Kopi; susu\";1;3000;3000\r\n"
+        "\u{feff}nomor;tanggal;jam;kasir;nama;satuan;qty;harga;subtotal;modal;laba\r\n\
+         K01-261227-0001;2026-12-27;10:00;Admin;Teh;pcs;2;3000;6000;;\r\n\
+         K01-261227-0001;2026-12-27;10:00;Admin;\"Kopi; susu\";pcs;1;3000;3000;;\r\n"
     );
 }
 

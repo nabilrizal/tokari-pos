@@ -4,20 +4,25 @@ use calamine::{Data, Reader, open_workbook_auto};
 
 pub const MAX_ROWS: usize = 50_000;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub enum Cell {
+    #[default]
     Empty,
     Text(String),
     Number(f64),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Row {
     /// Row in the file, counted from 1, so the user can find it.
     pub number: u32,
     pub name: Cell,
     pub price: Cell,
     pub barcode: Cell,
+    /// Opening stock.
+    pub stock: Cell,
+    /// What one piece cost to buy.
+    pub cost: Cell,
     /// The row has cells beyond the last heading, so its columns have probably
     /// shifted, as in `Teh,3,500,899`.
     pub extra: bool,
@@ -36,6 +41,8 @@ struct Columns {
     name: usize,
     price: usize,
     barcode: Option<usize>,
+    stock: Option<usize>,
+    cost: Option<usize>,
     count: usize,
 }
 
@@ -51,6 +58,8 @@ impl Columns {
                 name,
                 price,
                 barcode: position("barcode"),
+                stock: position("stok"),
+                cost: position("modal"),
                 count: headings.len(),
             }),
             (name, price) => {
@@ -68,7 +77,7 @@ impl Columns {
 }
 
 /// Reads the first sheet of a workbook, or a CSV file. The first row holds the
-/// headings `nama`, `harga`, and optionally `barcode`.
+/// headings `nama`, `harga`, and optionally `barcode`, `stok`, and `modal`.
 pub fn read_products(path: &Path) -> Result<Vec<Row>, SheetError> {
     let extension = path
         .extension()
@@ -109,9 +118,11 @@ fn collect(
             name: at(columns.name),
             price: at(columns.price),
             barcode: columns.barcode.map_or(Cell::Empty, at),
+            stock: columns.stock.map_or(Cell::Empty, at),
+            cost: columns.cost.map_or(Cell::Empty, at),
             extra: cells.iter().skip(columns.count).any(|c| *c != Cell::Empty),
         };
-        if [&row.name, &row.price, &row.barcode] == [&Cell::Empty; 3] {
+        if [&row.name, &row.price, &row.barcode, &row.stock, &row.cost] == [&Cell::Empty; 5] {
             continue;
         }
         if found.len() == MAX_ROWS {

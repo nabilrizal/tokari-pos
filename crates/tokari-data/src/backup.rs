@@ -153,7 +153,11 @@ pub fn inspect(path: &Path) -> Result<Info, DataError> {
         store: crate::settings::get(&conn, "store")?,
         sales,
         last_sale,
-        made_at: crate::settings::get(&conn, "backup_made_at")?,
+        // 0.2.0 kept only the time of the last backup, which is this one.
+        made_at: match crate::settings::get(&conn, "backup_made_at")? {
+            Some(at) => Some(at),
+            None => crate::settings::get(&conn, "backup_last")?,
+        },
     })
 }
 
