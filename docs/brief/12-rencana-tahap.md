@@ -90,10 +90,10 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 - [ ] Cari toleran salah ketik, alias, tombol cepat (KSR-02, KSR-10)
 - [ ] Tahan dan panggil nota, undo, pemulihan nota (KSR-06, 11, 13)
 - [ ] Barang timbang dan harga terbuka (KSR-09)
-- [ ] Bayar campuran, QRIS statis, catat EDC (BYR-01, 02, 03, 05)
-- [ ] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05) (selesai di 0.5.0, kecuali laporan X)
+- [x] Bayar campuran, QRIS statis, catat EDC (BYR-01, 02, 03, 05) (0.6.0)
+- [x] Buka dan tutup shift, kas buta, laporan X dan Z (KAS-01, 02, 04, 05) (0.6.0, kecuali kategori uang keluar)
 - [ ] Retur, tukar, void dengan izin (KSR-16) (selesai di 0.5.0, kecuali tukar)
-- [ ] Kasbon, limit, dan cicilan (BYR-07, PLG-01, PLG-02)
+- [x] Kasbon, limit, dan cicilan (BYR-07, PLG-01, PLG-02) (0.6.0)
 - [ ] Uji printer fisik 58 mm dan 80 mm, laci, dan koneksi COM
 
 **Syarat lanjut:** transaksi 10 barang selesai tanpa mouse, dan 500 scan cepat tanpa ada yang terlewat

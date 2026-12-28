@@ -4,10 +4,16 @@
   #define BinDir "..\target\release"
 #endif
 
+; The one place the version is written is Cargo.toml.
+#define AppVer ReadIni(AddBackslash(SourcePath) + "..\Cargo.toml", "workspace.package", "version")
+#if AppVer == ""
+  #error No version in Cargo.toml
+#endif
+
 [Setup]
 AppId={{7E1B3C52-9C4F-4E55-9B0B-2E2C6A1D5F10}
 AppName=Tokari POS
-AppVersion=0.5.0
+AppVersion={#AppVer}
 AppPublisher=Tokari POS
 DefaultDirName={autopf}\Tokari POS
 DefaultGroupName=Tokari POS
@@ -17,7 +23,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile=..\LICENSE
 OutputDir=output
-OutputBaseFilename=tokari-pos-0.5.0-setup
+OutputBaseFilename=tokari-pos-{#AppVer}-setup
 SetupIconFile=..\assets\tokari.ico
 UninstallDisplayIcon={app}\tokari.exe
 Compression=lzma2
