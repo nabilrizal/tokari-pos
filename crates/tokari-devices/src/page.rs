@@ -142,6 +142,10 @@ fn print(
     file: Option<&Path>,
 ) -> Result<(), DeviceError> {
     let started = Instant::now();
+    // Declared before the device context, so they are dropped after it: a font
+    // still in use there cannot be deleted.
+    let _installed = [Installed::new(REGULAR)?, Installed::new(BOLD)?];
+    let (regular, bold);
     let name = wide(printer_name);
     let printer = Printer::open(printer_name)?;
     let settings = a4_settings(&printer, &name)?;
@@ -150,8 +154,6 @@ fn print(
     if dc.is_null() {
         return Err(failed("CreateDC"));
     }
-    // Declared before the fonts, so it is dropped after them.
-    let _installed = [Installed::new(REGULAR)?, Installed::new(BOLD)?];
     let dc = Dc(dc);
     // SAFETY: the device context is valid.
     let caps = |index: u32| unsafe { GetDeviceCaps(dc.0, index as i32) } as f32;
@@ -187,7 +189,8 @@ fn print(
         }
         Ok(Font(font))
     };
-    let (regular, bold) = (font(400)?, font(700)?);
+    regular = font(400)?;
+    bold = font(700)?;
 
     let left = LEFT_MM + paper.margin_mm();
     let column = |i: usize| x(left + paper.column_mm() * i as f32);
