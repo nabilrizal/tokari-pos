@@ -1,4 +1,4 @@
-use crate::{DomainError, Money, check_cash};
+use crate::{DomainError, Money, check_cash, rounding};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -8,15 +8,18 @@ pub enum Method {
     Card,
     /// Owed by a customer.
     Credit,
+    /// Goods brought back in exchange.
+    Exchange,
 }
 
 impl Method {
-    pub const ALL: [Method; 5] = [
+    pub const ALL: [Method; 6] = [
         Method::Cash,
         Method::Qris,
         Method::Transfer,
         Method::Card,
         Method::Credit,
+        Method::Exchange,
     ];
 
     pub fn code(self) -> &'static str {
@@ -26,6 +29,7 @@ impl Method {
             Method::Transfer => "transfer",
             Method::Card => "card",
             Method::Credit => "credit",
+            Method::Exchange => "exchange",
         }
     }
 
@@ -40,13 +44,14 @@ impl Method {
             Method::Transfer => "Transfer",
             Method::Card => "Kartu",
             Method::Credit => "Kasbon",
+            Method::Exchange => "Tukar",
         }
     }
 }
 
 /// An amount for each method.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ByMethod([i64; 5]);
+pub struct ByMethod([i64; 6]);
 
 impl ByMethod {
     pub fn get(&self, method: Method) -> Money {
@@ -147,6 +152,23 @@ pub fn settle(total: Money, tenders: &[Tender]) -> Result<Vec<Paid>, DomainError
     Ok(paid)
 }
 
+/// What rounding adds to `total` when paid so. Only the part due in cash is
+/// rounded, to a multiple of `unit`.
+pub fn cash_rounding(total: Money, tenders: &[Tender], unit: i64) -> Result<Money, DomainError> {
+    let others: Vec<Tender> = tenders
+        .iter()
+        .filter(|t| t.method != Method::Cash && t.amount.0 > 0)
+        .cloned()
+        .collect();
+    let in_cash = tenders
+        .iter()
+        .any(|t| t.method == Method::Cash && t.amount.0 > 0);
+    if !in_cash && !others.is_empty() {
+        return Ok(Money(0));
+    }
+    Ok(rounding(rest(total, &others)?, unit))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,5 +238,19 @@ mod tests {
             }
         }
         assert!(accepted > 1000, "{accepted}");
+    }
+
+    #[test]
+    fn only_the_part_paid_in_cash_is_rounded() {
+        let tender = |method, amount| Tender {
+            method,
+            ..Tender::cash(Money(amount))
+        };
+        let round = |tenders: &[Tender]| cash_rounding(Money(10_030), tenders, 100).unwrap();
+        assert_eq!(round(&[Tender::cash(Money(20_000))]), Money(-30));
+        assert_eq!(round(&[tender(Method::Qris, 10_030)]), Money(0));
+        let mixed = [tender(Method::Qris, 5_000), Tender::cash(Money(5_000))];
+        assert_eq!(round(&mixed), Money(-30));
+        assert_eq!(round(&[tender(Method::Credit, 10_030)]), Money(0));
     }
 }

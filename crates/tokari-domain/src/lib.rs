@@ -5,6 +5,7 @@ mod cart;
 mod debt;
 mod money;
 mod payment;
+mod price;
 mod stock;
 mod text;
 
@@ -13,5 +14,6 @@ pub use cart::*;
 pub use debt::*;
 pub use money::*;
 pub use payment::*;
+pub use price::*;
 pub use stock::*;
 pub use text::*;

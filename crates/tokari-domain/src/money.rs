@@ -24,6 +24,8 @@ pub enum DomainError {
     Overflow,
     PriceOutOfRange,
     QtyOutOfRange,
+    /// Goods sold by the piece do not come in parts.
+    QtyNotWhole,
     NoSuchLine,
     NotEnoughCash,
     TooMuchCash,

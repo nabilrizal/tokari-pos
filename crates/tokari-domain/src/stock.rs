@@ -1,4 +1,4 @@
-use crate::{DomainError, Money, Qty};
+use crate::{DomainError, Money, Qty, format_qty};
 
 /// Cost of one base unit, in ten-thousandths of a rupiah.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -58,19 +58,20 @@ pub fn base_qty(qty: Qty, factor_milli: i64) -> Result<Qty, DomainError> {
     to_i64(i128::from(qty.0) * i128::from(factor_milli) / 1000).map(Qty)
 }
 
-/// `2 dus 39 pcs`. Less than nothing is shown in base units only, since minus
-/// one box and five pieces is hard to read.
-pub fn format_stock(stock: Qty, pack: Option<(&str, u32)>) -> String {
-    let units = stock.0 / 1000;
+/// `2 dus 39 pcs`, where `base` is the name of the smallest unit. Less than
+/// nothing is shown in base units only, since minus one box and five pieces is
+/// hard to read.
+pub fn format_stock(stock: Qty, base: &str, pack: Option<(&str, u32)>) -> String {
     match pack {
-        Some((name, size)) if units >= i64::from(size) && size > 0 => {
-            let (packs, rest) = (units / i64::from(size), units % i64::from(size));
+        Some((name, size)) if size > 0 && stock.0 >= i64::from(size) * 1000 => {
+            let size = i64::from(size) * 1000;
+            let (packs, rest) = (stock.0 / size, stock.0 % size);
             match rest {
                 0 => format!("{packs} {name}"),
-                _ => format!("{packs} {name} {rest} pcs"),
+                _ => format!("{packs} {name} {} {base}", format_qty(Qty(rest))),
             }
         }
-        _ => format!("{units} pcs"),
+        _ => format!("{} {base}", format_qty(stock)),
     }
 }
 
@@ -134,11 +135,11 @@ mod tests {
     #[test]
     fn stock_reads_as_boxes_and_pieces() {
         let dus = Some(("dus", 40));
-        assert_eq!(format_stock(Qty::units(120), dus), "3 dus");
-        assert_eq!(format_stock(Qty::units(119), dus), "2 dus 39 pcs");
-        assert_eq!(format_stock(Qty::units(39), dus), "39 pcs");
-        assert_eq!(format_stock(Qty(-45_000), dus), "-45 pcs");
-        assert_eq!(format_stock(Qty(0), None), "0 pcs");
+        assert_eq!(format_stock(Qty::units(120), "pcs", dus), "3 dus");
+        assert_eq!(format_stock(Qty::units(119), "pcs", dus), "2 dus 39 pcs");
+        assert_eq!(format_stock(Qty::units(39), "pcs", dus), "39 pcs");
+        assert_eq!(format_stock(Qty(-45_000), "pcs", dus), "-45 pcs");
+        assert_eq!(format_stock(Qty(0), "pcs", None), "0 pcs");
     }
 
     #[test]
