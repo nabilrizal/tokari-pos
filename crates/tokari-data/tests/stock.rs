@@ -5,7 +5,7 @@ use tokari_data::products::{self, PackInput, ProductInput, ProductRow};
 use tokari_data::sales::{self, NewSale};
 use tokari_data::stock::{self, By, MoveKind};
 use tokari_data::{DataError, Db, backup, reports, users};
-use tokari_domain::{CartLine, Money, Qty, SellableUnit, UnitCost};
+use tokari_domain::{CartLine, Money, Qty, SellableUnit, Tender, UnitCost};
 
 fn by() -> By<'static> {
     By {
@@ -101,7 +101,8 @@ fn sell(db: &mut Db, lines: &[CartLine]) {
             user_id: "u1",
             currency: "IDR",
             lines,
-            tendered: Money(total),
+            tenders: &[Tender::cash(Money(total))],
+            customer: None,
             queue_print: false,
         },
     )

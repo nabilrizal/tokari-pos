@@ -5275,6 +5275,9 @@ dependencies = [
 [[package]]
 name = "tokari-domain"
 version = "0.5.0"
+dependencies = [
+ "chrono",
+]
 
 [[package]]
 name = "tokari-print"

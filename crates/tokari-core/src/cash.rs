@@ -1,9 +1,9 @@
 //! Opening, using, and closing the cash drawer.
 
 use tokari_data::audit;
-use tokari_data::shifts::{self, CashMove, Count, Shift, Totals};
+use tokari_data::shifts::{self, CashKind, CashMove, Count, Shift, Totals};
 use tokari_data::stock::By;
-use tokari_domain::{MAX_PRICE, Money, format_rupiah};
+use tokari_domain::{ByMethod, MAX_PRICE, Money, format_rupiah};
 use tokari_print::{Line, Row, slip};
 
 use crate::{Core, CoreError, PrintJob, Session};
@@ -96,7 +96,7 @@ impl Core {
     pub fn move_cash(
         &mut self,
         s: &Session,
-        out: bool,
+        kind: CashKind,
         amount: Money,
         reason: &str,
     ) -> Result<(), CoreError> {
@@ -109,7 +109,7 @@ impl Core {
             now: self.clock.now(),
         };
         self.db
-            .write(|c| shifts::move_cash(c, out, amount, reason, by))?;
+            .write(|c| shifts::move_cash(c, kind, amount, reason, by))?;
         Ok(())
     }
 
@@ -157,7 +157,17 @@ impl Core {
         Ok(shift.id)
     }
 
-    /// The closing report of a shift, laid out for the printer.
+    /// Records that the running totals were looked at, then lays them out.
+    pub fn x_report(&mut self, s: &Session) -> Result<Vec<Line>, CoreError> {
+        let Some(shift) = self.shift()? else {
+            return Err(CoreError::InvalidInput("Kas sudah ditutup."));
+        };
+        self.log(s, "shift.x_report", &shift.id)?;
+        self.shift_lines(&shift.id)
+    }
+
+    /// The report of a shift, laid out for the printer. While it is open what
+    /// should be in the drawer is left out, so that it is counted unseen.
     pub fn shift_lines(&self, shift_id: &str) -> Result<Vec<Line>, CoreError> {
         let conn = self.db.read();
         let shift = shifts::get(conn, shift_id)?;
@@ -166,14 +176,20 @@ impl Core {
             notes,
             refunds,
             returns,
+            debts,
             cash_in,
             cash_out,
+            drops,
         } = shifts::totals(conn, shift_id)?;
         let store = self.store()?;
+        let title = match shift.closed {
+            Some(_) => "TUTUP KAS",
+            None => "LAPORAN X",
+        };
         let pair = |label: &str, amount: String| Row::Pair(label.into(), amount, false);
         let mut rows = vec![
             Row::Center(store.name, true),
-            Row::Center("TUTUP KAS".into(), true),
+            Row::Center(title.into(), true),
             Row::Rule,
             Row::Left(format!("Terminal: {}", store.terminal)),
             Row::Left(format!("Buka : {}", self.local_time(shift.opened_at))),
@@ -186,18 +202,36 @@ impl Core {
         rows.extend([
             Row::Rule,
             pair("Modal awal", format_rupiah(shift.opening)),
-            pair(&format!("Penjualan ({notes} nota)"), format_rupiah(sales)),
             pair(
-                &format!("Uang kembali ({returns} retur)"),
-                signed_rupiah(Money(-refunds.0)),
+                &format!("Penjualan ({notes} nota)"),
+                format_rupiah(sales.total()),
             ),
+        ]);
+        let by_method = |sums: &ByMethod, sign: i64| -> Vec<Row> {
+            sums.used()
+                .map(|(m, amount)| {
+                    let amount = Money(amount.0 * sign);
+                    pair(&format!("  {}", m.label()), format_rupiah(amount))
+                })
+                .collect()
+        };
+        rows.extend(by_method(&sales, 1));
+        rows.push(pair(
+            &format!("Retur ({returns})"),
+            signed_rupiah(Money(-refunds.total().0)),
+        ));
+        rows.extend(by_method(&refunds, -1));
+        rows.push(pair("Bayar kasbon", format_rupiah(debts.total())));
+        rows.extend(by_method(&debts, 1));
+        rows.extend([
             pair("Uang masuk", format_rupiah(cash_in)),
             pair("Uang keluar", signed_rupiah(Money(-cash_out.0))),
+            pair("Setoran", signed_rupiah(Money(-drops.0))),
         ]);
         if let Some(end) = &shift.closed {
             rows.extend([
                 Row::Rule,
-                pair("Seharusnya", format_rupiah(end.expected)),
+                pair("Tunai seharusnya", format_rupiah(end.expected)),
                 pair("Dihitung", format_rupiah(end.counted)),
                 Row::Pair(
                     "SELISIH".into(),
@@ -229,8 +263,12 @@ impl Core {
             rows.push(Row::Rule);
         }
         for m in moves.iter().rev() {
-            let amount = if m.out { -m.amount.0 } else { m.amount.0 };
-            rows.push(pair(&m.reason, signed_rupiah(Money(amount))));
+            let (label, amount) = match m.kind {
+                CashKind::In => (m.reason.clone(), m.amount.0),
+                CashKind::Out => (m.reason.clone(), -m.amount.0),
+                CashKind::Drop => (format!("Setor: {}", m.reason), -m.amount.0),
+            };
+            rows.push(pair(&label, signed_rupiah(Money(amount))));
         }
         rows.push(Row::Rule);
         Ok(slip(&rows, self.paper()?))

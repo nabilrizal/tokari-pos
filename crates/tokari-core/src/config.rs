@@ -49,6 +49,13 @@ pub struct StoreProfile {
     /// Nothing is sold until the cash drawer has been opened.
     #[serde(default)]
     pub require_shift: bool,
+    /// Days until a debt is due.
+    #[serde(default = "default_credit_days")]
+    pub credit_days: u16,
+}
+
+pub fn default_credit_days() -> u16 {
+    30
 }
 
 impl StoreProfile {
@@ -64,6 +71,11 @@ impl StoreProfile {
         }
         if self.address.chars().count() > 200 {
             return Err(CoreError::InvalidInput("Alamat paling banyak 200 huruf."));
+        }
+        if !(1..=365).contains(&self.credit_days) {
+            return Err(CoreError::InvalidInput(
+                "Jatuh tempo kasbon 1 sampai 365 hari.",
+            ));
         }
         if !(1..=4).contains(&self.terminal.len())
             || !self.terminal.bytes().all(|b| b.is_ascii_alphanumeric())

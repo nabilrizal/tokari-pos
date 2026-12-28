@@ -3,7 +3,7 @@ use std::path::Path;
 use chrono::{NaiveDate, Utc};
 use tokari_data::sales::{self, NewSale};
 use tokari_data::{Db, audit, backup, settings, users};
-use tokari_domain::{CartLine, Money, Qty, SellableUnit};
+use tokari_domain::{CartLine, Money, Qty, SellableUnit, Tender};
 
 /// A shop with `sales` sales in a database file.
 fn shop(path: &Path, sales_wanted: u32) -> Db {
@@ -61,7 +61,8 @@ fn sell(db: &mut Db, unit_id: &str) {
             user_id: "u1",
             currency: "IDR",
             lines: &lines,
-            tendered: Money(3000),
+            tenders: &[Tender::cash(Money(3000))],
+            customer: None,
             queue_print: false,
         },
     )

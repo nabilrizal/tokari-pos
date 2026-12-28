@@ -27,6 +27,8 @@ pub enum DomainError {
     NoSuchLine,
     NotEnoughCash,
     TooMuchCash,
+    /// More than is due, by something that gives no change.
+    TooMuchPaid,
 }
 
 pub fn line_subtotal(price: Money, qty: Qty) -> Result<Money, DomainError> {

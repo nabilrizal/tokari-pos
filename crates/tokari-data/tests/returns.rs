@@ -4,10 +4,10 @@ use chrono::{NaiveDate, Utc};
 use tokari_data::products::{self, PackInput, ProductInput, ProductRow};
 use tokari_data::returns::{self, Goods, NewReturn, ReturnHead, ReturnKind};
 use tokari_data::sales::{self, NewSale};
-use tokari_data::shifts::{self, Count};
+use tokari_data::shifts::{self, CashKind, Count};
 use tokari_data::stock::{self, By, MoveKind};
 use tokari_data::{DataError, Db, reports, users};
-use tokari_domain::{CartLine, Money, Qty, SellableUnit, UnitCost};
+use tokari_domain::{CartLine, Method, Money, Qty, SellableUnit, Tender, UnitCost};
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
@@ -97,7 +97,8 @@ fn sell(db: &mut Db, date: NaiveDate, lines: &[CartLine]) -> String {
         user_id: "u1",
         currency: "IDR",
         lines,
-        tendered: Money(total),
+        tenders: &[Tender::cash(Money(total))],
+        customer: None,
         queue_print: false,
     };
     sales::save(db, &sale).unwrap().id
@@ -119,6 +120,7 @@ fn correct(
                 sale_id,
                 reason: "salah barang",
                 goods,
+                method: Method::Cash,
             },
         )
     })
@@ -288,8 +290,8 @@ fn the_drawer_adds_up() {
     let id = sell(&mut db, day(29), &[piece(&p, 10)]);
     bring_back(&mut db, day(29), &id, 0, 2, true).unwrap();
     db.write(|c| {
-        shifts::move_cash(c, false, Money(50_000), "tukar receh", by())?;
-        shifts::move_cash(c, true, Money(20_000), "beli es", by())
+        shifts::move_cash(c, CashKind::In, Money(50_000), "tukar receh", by())?;
+        shifts::move_cash(c, CashKind::Out, Money(20_000), "beli es", by())
     })
     .unwrap();
     let shift = shifts::current(db.read()).unwrap().unwrap();
@@ -314,7 +316,7 @@ fn the_drawer_adds_up() {
     assert_eq!(shifts::expected(db.read(), &closed).unwrap().0, expected);
     assert!(db.write(|c| shifts::close(c, &count, by())).is_err());
     assert!(
-        db.write(|c| shifts::move_cash(c, true, Money(1), "x", by()))
+        db.write(|c| shifts::move_cash(c, CashKind::Out, Money(1), "x", by()))
             .is_err()
     );
     db.write(|c| shifts::open(c, Money(0), by())).unwrap();

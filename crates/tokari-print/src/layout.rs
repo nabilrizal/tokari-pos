@@ -6,6 +6,10 @@ use crate::Paper;
 
 #[derive(Debug, Clone)]
 pub struct ReceiptData {
+    /// Empty without one.
+    pub customer: String,
+    /// When the part on credit is due, or empty.
+    pub due: String,
     pub store_name: String,
     pub address: String,
     pub number: String,
@@ -14,7 +18,7 @@ pub struct ReceiptData {
     pub cashier: String,
     pub items: Vec<ReceiptItem>,
     pub total: Money,
-    pub tendered: Money,
+    pub payments: Vec<ReceiptPayment>,
     pub change: Money,
     pub copy: bool,
     pub voided: bool,
@@ -31,6 +35,13 @@ pub enum Row {
     Center(String, bool),
     /// Label, amount, and whether they are bold.
     Pair(String, String, bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptPayment {
+    pub label: String,
+    pub amount: Money,
+    pub reference: String,
 }
 
 #[derive(Debug, Clone)]
@@ -164,6 +175,9 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
     sheet.left(&format!("No: {}", data.number));
     sheet.left(&data.time);
     sheet.left(&format!("Kasir: {}", data.cashier));
+    if !data.customer.is_empty() {
+        sheet.left(&format!("Pelanggan: {}", data.customer));
+    }
     if data.copy {
         sheet.center("SALINAN", true);
     }
@@ -186,8 +200,16 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
     }
     sheet.rule();
     sheet.pair("TOTAL", &format_rupiah(data.total), true);
-    sheet.pair("Tunai", &format_rupiah(data.tendered), false);
+    for p in &data.payments {
+        sheet.pair(&p.label, &format_rupiah(p.amount), false);
+        if !p.reference.is_empty() {
+            sheet.left(&format!("  Ref: {}", p.reference));
+        }
+    }
     sheet.pair("Kembali", &format_rupiah(data.change), false);
+    if !data.due.is_empty() {
+        sheet.left(&format!("Jatuh tempo: {}", data.due));
+    }
     if !data.returns.is_empty() {
         sheet.rule();
     }

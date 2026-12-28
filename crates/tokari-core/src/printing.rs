@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use tokari_data::returns::{self, ReturnKind};
 use tokari_data::{audit, sales};
-use tokari_print::{Line, Paper, ReceiptData, ReceiptItem, escpos, layout, pdf};
+use tokari_print::{Line, Paper, ReceiptData, ReceiptItem, ReceiptPayment, escpos, layout, pdf};
 
 use crate::corrections::return_label;
 use crate::{Core, CoreError, PrinterConfig, Session};
@@ -111,7 +111,23 @@ impl Core {
                 })
                 .collect(),
             total: sale.total,
-            tendered: sale.tendered,
+            customer: sale.customer.unwrap_or_default(),
+            due: sale
+                .due
+                .map(|d| d.format("%d/%m/%Y").to_string())
+                .unwrap_or_default(),
+            payments: sale
+                .payments
+                .into_iter()
+                .map(|p| ReceiptPayment {
+                    label: match p.pending {
+                        true => format!("{} (menunggu)", p.method.label()),
+                        false => p.method.label().into(),
+                    },
+                    amount: p.tendered,
+                    reference: p.reference,
+                })
+                .collect(),
             change: sale.change,
             copy,
         })

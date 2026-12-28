@@ -2,11 +2,11 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
-use tokari_domain::{Money, Qty};
+use tokari_domain::{ByMethod, Money, Qty};
 
-use crate::DataError;
 use crate::returns::ReturnKind;
 use crate::sales::parse_time;
+use crate::{DataError, customers, returns, sales};
 
 /// Net of what was cancelled or returned that day, whenever it was sold.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,10 @@ pub struct DaySummary {
     pub refunds: Money,
     pub voids: i64,
     pub returns: i64,
+    /// The total by how it was paid.
+    pub methods: ByMethod,
+    /// Instalments received, which are not turnover.
+    pub debts: ByMethod,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +47,8 @@ pub struct SaleHead {
     pub voided: bool,
     /// Paid back so far.
     pub refunded: Money,
+    /// Money is still awaited.
+    pub pending: bool,
 }
 
 /// Goods sold, or brought back with a negative quantity and amount.
@@ -68,6 +74,10 @@ fn key(date: NaiveDate) -> String {
 }
 
 pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataError> {
+    let mut methods = sales::by_method(conn, "business_date", &key(date))?;
+    for (method, amount) in returns::by_method(conn, "business_date", &key(date))?.used() {
+        methods.add(method, Money(-amount.0));
+    }
     let (total, sales): (i64, i64) = conn.query_row(
         "SELECT coalesce(sum(total), 0), count(*) FROM sale WHERE business_date = ?1",
         [key(date)],
@@ -82,7 +92,7 @@ pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataErr
         [key(date)],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let (refunds, voids, returns) = conn.query_row(
+    let (refunds, voids, taken_back) = conn.query_row(
         "SELECT coalesce(sum(total), 0), count(CASE WHEN kind = 'void' THEN 1 END),
                 count(CASE WHEN kind = 'return' THEN 1 END)
          FROM sale_return WHERE business_date = ?1",
@@ -108,7 +118,9 @@ pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataErr
         without_cost: Money(without_cost - without_cost_back),
         refunds,
         voids,
-        returns,
+        returns: taken_back,
+        methods,
+        debts: customers::paid_by_method(conn, "business_date", &key(date))?,
     })
 }
 
@@ -152,7 +164,8 @@ pub fn sales_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SaleHead>, Dat
     let mut stmt = conn.prepare(
         "SELECT s.id, s.number, s.created_at, u.name, s.total,
                 EXISTS (SELECT 1 FROM sale_return b WHERE b.sale_id = s.id AND b.kind = 'void'),
-                (SELECT coalesce(sum(b.total), 0) FROM sale_return b WHERE b.sale_id = s.id)
+                (SELECT coalesce(sum(b.total), 0) FROM sale_return b WHERE b.sale_id = s.id),
+                EXISTS (SELECT 1 FROM payment p WHERE p.sale_id = s.id AND p.pending = 1)
          FROM sale s JOIN user u ON u.id = s.user_id
          WHERE s.business_date = ?1 ORDER BY s.rowid DESC",
     )?;
@@ -167,6 +180,7 @@ pub fn sales_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SaleHead>, Dat
             total: Money(r.get(4)?),
             voided: r.get(5)?,
             refunded: Money(r.get(6)?),
+            pending: r.get(7)?,
         });
     }
     Ok(found)

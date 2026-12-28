@@ -37,6 +37,7 @@ pub fn setup_input() -> SetupInput {
             address: "Jl. Melati 1".into(),
             terminal: "K01".into(),
             require_shift: false,
+            credit_days: 30,
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),

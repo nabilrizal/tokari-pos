@@ -12,7 +12,7 @@ use chrono::Utc;
 use tokari_data::products::{self, ProductInput};
 use tokari_data::sales::{self, NewSale};
 use tokari_data::{Db, audit, users};
-use tokari_domain::{CartLine, Money, Qty, SellableUnit};
+use tokari_domain::{CartLine, Money, Qty, SellableUnit, Tender};
 
 const CHILD: &str = "TOKARI_CRASH_DB";
 const ROUNDS: u64 = 30;
@@ -45,7 +45,8 @@ fn child(path: &Path) -> ! {
                 user_id: &user,
                 currency: "IDR",
                 lines: &lines,
-                tendered: Money(10_000),
+                tenders: &[Tender::cash(Money(10_000))],
+                customer: None,
                 queue_print: true,
             },
         )

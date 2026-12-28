@@ -1,8 +1,11 @@
 use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension};
-use tokari_domain::{CartLine, DomainError, Money, Qty, base_qty, check_cash, line_subtotal};
+use tokari_domain::{
+    ByMethod, CartLine, DomainError, Method, Money, Qty, Tender, base_qty, line_subtotal, settle,
+};
 use uuid::Uuid;
 
+use crate::customers::{self, NewMove};
 use crate::{DataError, Db, audit, shifts, stock};
 
 pub struct NewSale<'a> {
@@ -12,7 +15,9 @@ pub struct NewSale<'a> {
     pub user_id: &'a str,
     pub currency: &'a str,
     pub lines: &'a [CartLine],
-    pub tendered: Money,
+    pub tenders: &'a [Tender],
+    /// Who owes the part on credit, and until when.
+    pub customer: Option<(&'a str, NaiveDate)>,
     pub queue_print: bool,
 }
 
@@ -25,10 +30,23 @@ pub struct SaleRecord {
     pub cashier: String,
     pub items: Vec<SaleItem>,
     pub total: Money,
+    /// Cash first.
+    pub payments: Vec<Payment>,
+    pub customer: Option<String>,
+    pub due: Option<NaiveDate>,
     pub tendered: Money,
     pub change: Money,
     /// Print job still waiting to be sent.
     pub print_job_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Payment {
+    pub method: Method,
+    pub amount: Money,
+    pub tendered: Money,
+    pub reference: String,
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +68,10 @@ pub(crate) fn parse_time(stored: &str) -> Result<DateTime<Utc>, DataError> {
         .with_timezone(&Utc))
 }
 
+pub(crate) fn parse_date(stored: &str) -> Result<NaiveDate, DataError> {
+    NaiveDate::parse_from_str(stored, "%Y-%m-%d").map_err(|_| DataError::Corrupt)
+}
+
 /// Writes number, sale, items, payment, audit entry, and print job in one
 /// transaction: all of it or none of it.
 pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
@@ -61,7 +83,15 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
         let sub = line_subtotal(line.unit.price, line.qty)?;
         total = Money(total.0.checked_add(sub.0).ok_or(DomainError::Overflow)?);
     }
-    let change = check_cash(total, sale.tendered)?;
+    let paid = settle(total, sale.tenders)?;
+    let owed: i64 = paid
+        .iter()
+        .filter(|p| p.tender.method == Method::Credit)
+        .map(|p| p.amount.0)
+        .sum();
+    if owed > 0 && sale.customer.is_none() {
+        return Err(DataError::NotFound);
+    }
 
     let id = Uuid::now_v7().to_string();
     db.write(|c| {
@@ -73,8 +103,8 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
         )?;
         c.execute(
             "INSERT INTO sale (id, number, business_date, created_at, user_id, currency, total,
-                               shift_id)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                               shift_id, customer_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             (
                 &id,
                 &number,
@@ -84,6 +114,7 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
                 sale.currency,
                 total.0,
                 shifts::open_id(c)?,
+                sale.customer.map(|(id, _)| id),
             ),
         )?;
         let by = stock::By {
@@ -112,17 +143,38 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
                 ),
             )?;
         }
-        c.execute(
-            "INSERT INTO payment (id, sale_id, method, amount, tendered, change)
-             VALUES (?1, ?2, 'cash', ?3, ?4, ?5)",
-            (
-                Uuid::now_v7().to_string(),
-                &id,
-                total.0,
-                sale.tendered.0,
-                change.0,
-            ),
-        )?;
+        let mut ways = Vec::new();
+        for p in &paid {
+            c.execute(
+                "INSERT INTO payment (id, sale_id, method, amount, tendered, change, reference,
+                                      pending)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                (
+                    Uuid::now_v7().to_string(),
+                    &id,
+                    p.tender.method.code(),
+                    p.amount.0,
+                    p.tender.amount.0,
+                    p.change.0,
+                    &p.tender.reference,
+                    p.tender.pending,
+                ),
+            )?;
+            ways.push(format!("{}={}", p.tender.method.code(), p.amount.0));
+        }
+        if let (Some((customer_id, due)), 1..) = (sale.customer, owed) {
+            let new = NewMove {
+                customer_id,
+                kind: "sale",
+                amount: owed,
+                sale_id: Some(&id),
+                business_date: sale.business_date,
+                due: Some(due),
+                method: None,
+                reference: "",
+            };
+            customers::record(c, &new, by)?;
+        }
         if sale.queue_print {
             add_print_job(c, &id, sale.created_at)?;
         }
@@ -131,10 +183,38 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
             sale.created_at,
             Some(sale.user_id),
             "sale.completed",
-            Some(&format!("{number} total={}", total.0)),
+            Some(&format!("{number} total={} {}", total.0, ways.join(" "))),
         )
     })?;
     load(db.read(), &id)
+}
+
+/// Adds up rows of a method and an amount.
+pub(crate) fn sum_by_method(
+    conn: &Connection,
+    sql: &str,
+    key: &str,
+) -> Result<ByMethod, DataError> {
+    let mut stmt = conn.prepare(sql)?;
+    let mut rows = stmt.query([key])?;
+    let mut sums = ByMethod::default();
+    while let Some(r) = rows.next()? {
+        let method = Method::from_code(&r.get::<_, String>(0)?).ok_or(DataError::Corrupt)?;
+        sums.add(method, Money(r.get(1)?));
+    }
+    Ok(sums)
+}
+
+/// Payments of sales whose `column` is `key`.
+pub(crate) fn by_method(conn: &Connection, column: &str, key: &str) -> Result<ByMethod, DataError> {
+    sum_by_method(
+        conn,
+        &format!(
+            "SELECT p.method, sum(p.amount) FROM sale s JOIN payment p ON p.sale_id = s.id
+             WHERE s.{column} = ?1 GROUP BY 1"
+        ),
+        key,
+    )
 }
 
 /// A range on `number` lets the index skip every other day and terminal.
@@ -157,12 +237,14 @@ pub(crate) fn next_number(
 }
 
 pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
-    let (number, date, created, cashier, total, tendered, change) = conn
+    let (number, date, created, cashier, total, customer, due) = conn
         .query_row(
-            "SELECT s.number, s.business_date, s.created_at, u.name, s.total, p.tendered, p.change
+            "SELECT s.number, s.business_date, s.created_at, u.name, s.total, c.name,
+                    (SELECT m.due_date FROM debt_move m
+                     WHERE m.sale_id = s.id AND m.kind = 'sale')
              FROM sale s
              JOIN user u ON u.id = s.user_id
-             JOIN payment p ON p.sale_id = s.id
+             LEFT JOIN customer c ON c.id = s.customer_id
              WHERE s.id = ?1",
             [id],
             |r| {
@@ -172,8 +254,8 @@ pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
                     r.get::<_, i64>(4)?,
-                    r.get::<_, i64>(5)?,
-                    r.get::<_, i64>(6)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, Option<String>>(6)?,
                 ))
             },
         )
@@ -194,6 +276,23 @@ pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
             })
         })?
         .collect::<Result<_, _>>()?;
+    let mut change = 0;
+    let mut payments = Vec::new();
+    let mut stmt = conn.prepare(
+        "SELECT method, amount, tendered, change, reference, pending
+         FROM payment WHERE sale_id = ?1 ORDER BY rowid",
+    )?;
+    let mut rows = stmt.query([id])?;
+    while let Some(r) = rows.next()? {
+        change += r.get::<_, i64>(3)?;
+        payments.push(Payment {
+            method: Method::from_code(&r.get::<_, String>(0)?).ok_or(DataError::Corrupt)?,
+            amount: Money(r.get(1)?),
+            tendered: Money(r.get(2)?),
+            reference: r.get(4)?,
+            pending: r.get(5)?,
+        });
+    }
     let print_job_id = conn
         .query_row(
             "SELECT id FROM print_job WHERE sale_id = ?1 AND status = 'pending'
@@ -205,14 +304,16 @@ pub fn load(conn: &Connection, id: &str) -> Result<SaleRecord, DataError> {
     Ok(SaleRecord {
         id: id.to_string(),
         number,
-        business_date: NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-            .map_err(|_| DataError::Corrupt)?,
+        business_date: parse_date(&date)?,
         created_at: parse_time(&created)?,
         cashier,
         items,
         total: Money(total),
-        tendered: Money(tendered),
+        tendered: Money(payments.iter().map(|p| p.tendered.0).sum()),
         change: Money(change),
+        payments,
+        customer,
+        due: due.map(|d| parse_date(&d)).transpose()?,
         print_job_id,
     })
 }
@@ -236,6 +337,24 @@ pub fn find(conn: &Connection, number: &str) -> Result<Option<String>, DataError
             |r| r.get(0),
         )
         .optional()?)
+}
+
+/// Marks the money awaited for a sale as arrived. `false` if none was.
+pub fn confirm_payment(conn: &Connection, sale_id: &str, by: stock::By) -> Result<bool, DataError> {
+    let changed = conn.execute(
+        "UPDATE payment SET pending = 0 WHERE sale_id = ?1 AND pending = 1",
+        [sale_id],
+    )?;
+    if changed > 0 {
+        audit::append(
+            conn,
+            by.now,
+            Some(by.user_id),
+            "payment.confirmed",
+            Some(sale_id),
+        )?;
+    }
+    Ok(changed > 0)
 }
 
 pub fn add_print_job(

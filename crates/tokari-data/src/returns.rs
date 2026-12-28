@@ -2,9 +2,10 @@
 
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::Connection;
-use tokari_domain::{DomainError, Money, Qty, base_qty, line_subtotal, share};
+use tokari_domain::{ByMethod, DomainError, Method, Money, Qty, base_qty, line_subtotal, share};
 use uuid::Uuid;
 
+use crate::customers::{self, NewMove};
 use crate::sales::{next_number, parse_time, stamp};
 use crate::stock::{self, By};
 use crate::{DataError, audit, shifts};
@@ -40,6 +41,9 @@ pub struct ReturnHead {
     pub created_at: DateTime<Utc>,
     pub reason: String,
     pub total: Money,
+    /// The part the customer is handed or sent, after debts and money that
+    /// never arrived.
+    pub paid_back: Money,
 }
 
 pub struct NewReturn<'a> {
@@ -49,6 +53,8 @@ pub struct NewReturn<'a> {
     pub sale_id: &'a str,
     pub reason: &'a str,
     pub goods: Goods<'a>,
+    /// How money goes back once the debt is settled. Not [`Method::Credit`].
+    pub method: Method,
 }
 
 pub enum Goods<'a> {
@@ -84,7 +90,9 @@ pub fn lines(conn: &Connection, sale_id: &str) -> Result<Vec<Returnable>, DataEr
 /// Oldest first.
 pub fn of_sale(conn: &Connection, sale_id: &str) -> Result<Vec<ReturnHead>, DataError> {
     let mut stmt = conn.prepare(
-        "SELECT number, kind = 'void', created_at, reason, total
+        "SELECT number, kind = 'void', created_at, reason, total,
+                (SELECT coalesce(sum(p.amount), 0) FROM return_payment p
+                 WHERE p.return_id = sale_return.id AND p.unpaid = 0 AND p.method <> 'credit')
          FROM sale_return WHERE sale_id = ?1 ORDER BY rowid",
     )?;
     let mut rows = stmt.query([sale_id])?;
@@ -100,9 +108,58 @@ pub fn of_sale(conn: &Connection, sale_id: &str) -> Result<Vec<ReturnHead>, Data
             created_at: parse_time(&r.get::<_, String>(2)?)?,
             reason: r.get(3)?,
             total: Money(r.get(4)?),
+            paid_back: Money(r.get(5)?),
         });
     }
     Ok(found)
+}
+
+/// How a refund is divided.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refund {
+    /// Off what the customer owes.
+    pub credit: Money,
+    /// Transfers that are no longer awaited.
+    pub unpaid: Money,
+    /// Handed or sent to the customer.
+    pub money: Money,
+}
+
+/// Divides `total` for a sale: its debt first, then money that never arrived.
+pub fn split_refund(conn: &Connection, sale_id: &str, total: Money) -> Result<Refund, DataError> {
+    let sum = |sql: &str| conn.query_row(sql, [sale_id], |r| r.get::<_, i64>(0));
+    let credit = sum("SELECT coalesce(sum(amount), 0) FROM payment
+                      WHERE sale_id = ?1 AND method = 'credit'")?
+        - sum("SELECT coalesce(sum(p.amount), 0) FROM return_payment p
+               JOIN sale_return b ON b.id = p.return_id
+               WHERE b.sale_id = ?1 AND p.method = 'credit'")?;
+    // Instalments may have paid it off already.
+    let owed = sum("SELECT coalesce(sum(m.amount), 0) FROM debt_move m
+                    JOIN sale s ON s.customer_id = m.customer_id WHERE s.id = ?1")?;
+    let awaited = sum("SELECT coalesce(sum(amount), 0) FROM payment
+                       WHERE sale_id = ?1 AND pending = 1")?
+        - sum("SELECT coalesce(sum(p.amount), 0) FROM return_payment p
+               JOIN sale_return b ON b.id = p.return_id
+               WHERE b.sale_id = ?1 AND p.unpaid = 1")?;
+    let credit = credit.min(owed).clamp(0, total.0);
+    let unpaid = awaited.clamp(0, total.0 - credit);
+    Ok(Refund {
+        credit: Money(credit),
+        unpaid: Money(unpaid),
+        money: Money(total.0 - credit - unpaid),
+    })
+}
+
+/// Paid back between days or in a shift, by method.
+pub(crate) fn by_method(conn: &Connection, column: &str, key: &str) -> Result<ByMethod, DataError> {
+    crate::sales::sum_by_method(
+        conn,
+        &format!(
+            "SELECT p.method, sum(p.amount) FROM sale_return b
+             JOIN return_payment p ON p.return_id = b.id WHERE b.{column} = ?1 GROUP BY 1"
+        ),
+        key,
+    )
 }
 
 /// Writes the correction, its stock moves, and the audit entry. Fails with
@@ -142,6 +199,7 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
         total = Money(total.0.checked_add(amount.0).ok_or(DomainError::Overflow)?);
     }
 
+    let refund = split_refund(conn, new.sale_id, total)?;
     let id = Uuid::now_v7().to_string();
     let number = next_number(
         conn,
@@ -170,6 +228,43 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
             shifts::open_id(conn)?,
         ),
     )?;
+    for (method, amount, unpaid) in [
+        (Method::Credit, refund.credit, false),
+        (Method::Transfer, refund.unpaid, true),
+        (new.method, refund.money, false),
+    ] {
+        if amount.0 > 0 {
+            conn.execute(
+                "INSERT INTO return_payment (id, return_id, method, amount, unpaid)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                (
+                    Uuid::now_v7().to_string(),
+                    &id,
+                    method.code(),
+                    amount.0,
+                    unpaid,
+                ),
+            )?;
+        }
+    }
+    if refund.credit.0 > 0 {
+        let customer_id: String = conn.query_row(
+            "SELECT customer_id FROM sale WHERE id = ?1",
+            [new.sale_id],
+            |r| r.get(0),
+        )?;
+        let back = NewMove {
+            customer_id: &customer_id,
+            kind: "return",
+            amount: -refund.credit.0,
+            sale_id: Some(new.sale_id),
+            business_date: new.business_date,
+            due: None,
+            method: None,
+            reference: "",
+        };
+        customers::record(conn, &back, new.by)?;
+    }
     for (line, qty) in &chosen {
         let (unit_id, factor, cost): (String, i64, Option<i64>) = conn.query_row(
             "SELECT product_unit_id, factor_milli, cost FROM sale_item WHERE id = ?1",
@@ -224,5 +319,6 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
         created_at: new.by.now,
         reason: new.reason.into(),
         total,
+        paid_back: refund.money,
     })
 }

@@ -2,7 +2,7 @@ use chrono::{NaiveDate, Utc};
 use tokari_data::products::{self, ProductInput};
 use tokari_data::sales::{self, NewSale, SaleRecord};
 use tokari_data::{DataError, Db, audit, users};
-use tokari_domain::{CartLine, DomainError, Money, Qty, SellableUnit};
+use tokari_domain::{CartLine, DomainError, Money, Qty, SellableUnit, Tender};
 
 fn setup() -> (Db, Vec<CartLine>) {
     let mut db = Db::open_in_memory().unwrap();
@@ -59,7 +59,8 @@ fn sell(db: &mut Db, lines: &[CartLine], date: NaiveDate) -> Result<SaleRecord, 
             user_id: "u1",
             currency: "IDR",
             lines,
-            tendered: Money(20_000),
+            tenders: &[Tender::cash(Money(20_000))],
+            customer: None,
             queue_print: false,
         },
     )
@@ -178,7 +179,8 @@ fn print_job_only_when_queued_and_results_recorded() {
             user_id: "u1",
             currency: "IDR",
             lines: &lines,
-            tendered: Money(17_500),
+            tenders: &[Tender::cash(Money(17_500))],
+            customer: None,
             queue_print: true,
         },
     )

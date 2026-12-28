@@ -2,10 +2,14 @@
 
 mod barcode;
 mod cart;
+mod debt;
 mod money;
+mod payment;
 mod stock;
 
 pub use barcode::*;
 pub use cart::*;
+pub use debt::*;
 pub use money::*;
+pub use payment::*;
 pub use stock::*;

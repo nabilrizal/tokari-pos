@@ -1,10 +1,10 @@
 //! Cancelling a sale and taking goods back.
 
 use chrono::NaiveDate;
-use tokari_data::returns::{self, Goods, NewReturn, ReturnHead, ReturnKind, Returnable};
+use tokari_data::returns::{self, Goods, NewReturn, Refund, ReturnHead, ReturnKind, Returnable};
 use tokari_data::sales;
 use tokari_data::stock::By;
-use tokari_domain::{Money, Qty, format_rupiah, line_subtotal};
+use tokari_domain::{Method, Money, Qty, format_rupiah, line_subtotal};
 use tokari_print::{Row, slip};
 
 use crate::cash::checked_reason;
@@ -50,7 +50,23 @@ impl Core {
         })
     }
 
-    /// What the customer gets back.
+    /// How `total` would be given back: off a debt first, then as money.
+    pub fn split_refund(&self, sale_id: &str, total: Money) -> Result<Refund, CoreError> {
+        Ok(returns::split_refund(self.db.read(), sale_id, total)?)
+    }
+
+    /// Ways to hand money back: cash, and those the sale was paid with.
+    pub fn refund_methods(&self, sale_id: &str) -> Result<Vec<Method>, CoreError> {
+        let mut found = vec![Method::Cash];
+        for p in sales::load(self.db.read(), sale_id)?.payments {
+            if p.method != Method::Credit && !p.pending && !found.contains(&p.method) {
+                found.push(p.method);
+            }
+        }
+        Ok(found)
+    }
+
+    /// What the goods to be undone were sold for.
     pub fn refund(&self, sale_id: &str, what: &Correction) -> Result<Money, CoreError> {
         match what {
             Correction::Void => Ok(sales::load(self.db.read(), sale_id)?.total),
@@ -67,7 +83,8 @@ impl Core {
         }
     }
 
-    /// Undoes a sale or part of it, if `pin` is the user's own.
+    /// Undoes a sale or part of it, if `pin` is the user's own. Money goes
+    /// back in cash.
     pub fn correct(
         &mut self,
         s: &Session,
@@ -76,6 +93,24 @@ impl Core {
         what: &Correction,
         reason: &str,
     ) -> Result<ReturnHead, CoreError> {
+        self.correct_by(s, pin, sale_id, what, reason, Method::Cash)
+    }
+
+    /// Like [`Core::correct`], with money going back by `method`.
+    pub fn correct_by(
+        &mut self,
+        s: &Session,
+        pin: &str,
+        sale_id: &str,
+        what: &Correction,
+        reason: &str,
+        method: Method,
+    ) -> Result<ReturnHead, CoreError> {
+        if !self.refund_methods(sale_id)?.contains(&method) {
+            return Err(CoreError::InvalidInput(
+                "Nota ini tidak dibayar dengan cara itu.",
+            ));
+        }
         let reason = checked_reason(reason)?;
         self.check_drawer()?;
         let can = self.correctable(sale_id)?;
@@ -107,6 +142,7 @@ impl Core {
                     restocked: *restocked,
                 },
             },
+            method,
         };
         Ok(self.db.write(|c| returns::save(c, &new))?)
     }
@@ -160,7 +196,8 @@ impl Core {
         }
         rows.extend([
             Row::Rule,
-            Row::Pair("UANG KEMBALI".into(), format_rupiah(made.total), true),
+            Row::Pair("Nilai barang".into(), format_rupiah(made.total), false),
+            Row::Pair("UANG KEMBALI".into(), format_rupiah(made.paid_back), true),
             Row::Rule,
         ]);
         self.slip_job("Nota retur", slip(&rows, self.paper()?))

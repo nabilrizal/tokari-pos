@@ -2,7 +2,7 @@ use chrono::{NaiveDate, Utc};
 use tokari_data::products::{self, ProductInput};
 use tokari_data::sales::{self, NewSale};
 use tokari_data::{Db, reports, users};
-use tokari_domain::{CartLine, Money, Qty, SellableUnit};
+use tokari_domain::{CartLine, Money, Qty, SellableUnit, Tender};
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
@@ -68,7 +68,8 @@ impl Shop {
                 user_id: "u1",
                 currency: "IDR",
                 lines: &lines,
-                tendered: Money(total),
+                tenders: &[Tender::cash(Money(total))],
+                customer: None,
                 queue_print: false,
             },
         )

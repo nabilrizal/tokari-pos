@@ -11,6 +11,14 @@ fn item(name: &str, qty: u32, price: i64) -> ReceiptItem {
     }
 }
 
+fn paid(label: &str, amount: i64, reference: &str) -> ReceiptPayment {
+    ReceiptPayment {
+        label: label.into(),
+        amount: Money(amount),
+        reference: reference.into(),
+    }
+}
+
 fn receipt() -> ReceiptData {
     ReceiptData {
         store_name: "Toko Maju".into(),
@@ -20,7 +28,9 @@ fn receipt() -> ReceiptData {
         cashier: "Admin".into(),
         items: vec![item("Indomie Goreng", 5, 3500), item("Aqua 600ml", 2, 4000)],
         total: Money(25_500),
-        tendered: Money(30_000),
+        customer: String::new(),
+        due: String::new(),
+        payments: vec![paid("Tunai", 30_000, "")],
         change: Money(4_500),
         copy: false,
         voided: false,
@@ -140,4 +150,20 @@ fn copy_shows_salinan() {
             .iter()
             .any(|l| l.trim() == "SALINAN")
     );
+}
+
+#[test]
+fn each_payment_has_its_line_and_the_debt_its_date() {
+    let data = ReceiptData {
+        customer: "Bu Siti".into(),
+        due: "26/01/2027".into(),
+        payments: vec![paid("QRIS", 10_000, "8812"), paid("Kasbon", 15_500, "")],
+        change: Money(0),
+        ..receipt()
+    };
+    let lines = text(&data, Paper::Mm58).join("\n");
+    for part in ["Pelanggan: Bu Siti", "Ref: 8812", "Jatuh tempo: 26/01/2027"] {
+        assert!(lines.contains(part), "{lines}");
+    }
+    assert!(!lines.contains("Tunai"));
 }

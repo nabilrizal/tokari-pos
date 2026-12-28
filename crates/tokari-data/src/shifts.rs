@@ -2,12 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, Row};
-use tokari_domain::{DomainError, Money};
+use tokari_domain::{ByMethod, DomainError, Method, Money};
 use uuid::Uuid;
 
 use crate::sales::{parse_time, stamp};
 use crate::stock::By;
-use crate::{DataError, audit};
+use crate::{DataError, audit, customers, returns, sales};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shift {
@@ -29,24 +29,45 @@ pub struct Closed {
     pub note: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CashKind {
+    In,
+    Out,
+    /// Handed to the owner or the bank.
+    Drop,
+}
+
+impl CashKind {
+    fn code(self) -> &'static str {
+        match self {
+            CashKind::In => "in",
+            CashKind::Out => "out",
+            CashKind::Drop => "drop",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CashMove {
     pub at: DateTime<Utc>,
     pub user: String,
-    pub out: bool,
+    pub kind: CashKind,
     pub amount: Money,
     pub reason: String,
 }
 
-/// What passed through the drawer.
+/// What was sold and paid during a shift. Only cash passed through the drawer.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Totals {
-    pub sales: Money,
+    pub sales: ByMethod,
     pub notes: i64,
-    pub refunds: Money,
+    pub refunds: ByMethod,
     pub returns: i64,
+    /// Instalments of customers.
+    pub debts: ByMethod,
     pub cash_in: Money,
     pub cash_out: Money,
+    pub drops: Money,
 }
 
 /// What was counted when closing.
@@ -138,17 +159,12 @@ pub fn open(conn: &Connection, opening: Money, by: By) -> Result<(), DataError> 
 /// Puts money in the drawer or takes it out for something other than a sale.
 pub fn move_cash(
     conn: &Connection,
-    out: bool,
+    kind: CashKind,
     amount: Money,
     reason: &str,
     by: By,
 ) -> Result<(), DataError> {
     let shift = open_id(conn)?.ok_or(DataError::Stale)?;
-    let (kind, action) = if out {
-        ("out", "cash.out")
-    } else {
-        ("in", "cash.in")
-    };
     conn.execute(
         "INSERT INTO cash_move (id, shift_id, at, user_id, kind, amount, reason)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
@@ -157,19 +173,20 @@ pub fn move_cash(
             shift,
             stamp(by.now),
             by.user_id,
-            kind,
+            kind.code(),
             amount.0,
             reason,
         ),
     )?;
     let detail = format!("{} {reason}", amount.0);
-    audit::append(conn, by.now, Some(by.user_id), action, Some(&detail))
+    let action = format!("cash.{}", kind.code());
+    audit::append(conn, by.now, Some(by.user_id), &action, Some(&detail))
 }
 
 /// Newest first.
 pub fn moves(conn: &Connection, shift_id: &str) -> Result<Vec<CashMove>, DataError> {
     let mut stmt = conn.prepare(
-        "SELECT m.at, u.name, m.kind = 'out', m.amount, m.reason
+        "SELECT m.at, u.name, m.kind, m.amount, m.reason
          FROM cash_move m JOIN user u ON u.id = m.user_id
          WHERE m.shift_id = ?1 ORDER BY m.rowid DESC",
     )?;
@@ -179,7 +196,11 @@ pub fn moves(conn: &Connection, shift_id: &str) -> Result<Vec<CashMove>, DataErr
         found.push(CashMove {
             at: parse_time(&r.get::<_, String>(0)?)?,
             user: r.get(1)?,
-            out: r.get(2)?,
+            kind: match r.get::<_, String>(2)?.as_str() {
+                "in" => CashKind::In,
+                "drop" => CashKind::Drop,
+                _ => CashKind::Out,
+            },
             amount: Money(r.get(3)?),
             reason: r.get(4)?,
         });
@@ -188,42 +209,42 @@ pub fn moves(conn: &Connection, shift_id: &str) -> Result<Vec<CashMove>, DataErr
 }
 
 pub fn totals(conn: &Connection, shift_id: &str) -> Result<Totals, DataError> {
-    let (sales, notes) = conn.query_row(
-        "SELECT coalesce(sum(p.amount), 0), count(*)
-         FROM sale s JOIN payment p ON p.sale_id = s.id WHERE s.shift_id = ?1",
-        [shift_id],
-        |r| Ok((Money(r.get(0)?), r.get(1)?)),
-    )?;
-    let (refunds, returns) = conn.query_row(
-        "SELECT coalesce(sum(total), 0), count(*) FROM sale_return WHERE shift_id = ?1",
-        [shift_id],
-        |r| Ok((Money(r.get(0)?), r.get(1)?)),
-    )?;
-    let (cash_in, cash_out) = conn.query_row(
-        "SELECT coalesce(sum(CASE WHEN kind = 'in' THEN amount END), 0),
-                coalesce(sum(CASE WHEN kind = 'out' THEN amount END), 0)
-         FROM cash_move WHERE shift_id = ?1",
-        [shift_id],
-        |r| Ok((Money(r.get(0)?), Money(r.get(1)?))),
-    )?;
+    let count = |sql: &str| conn.query_row(sql, [shift_id], |r| r.get::<_, i64>(0));
+    let moved = |kind: &str| {
+        conn.query_row(
+            "SELECT coalesce(sum(amount), 0) FROM cash_move WHERE shift_id = ?1 AND kind = ?2",
+            [shift_id, kind],
+            |r| Ok(Money(r.get(0)?)),
+        )
+    };
     Ok(Totals {
-        sales,
-        notes,
-        refunds,
-        returns,
-        cash_in,
-        cash_out,
+        sales: sales::by_method(conn, "shift_id", shift_id)?,
+        notes: count("SELECT count(*) FROM sale WHERE shift_id = ?1")?,
+        refunds: returns::by_method(conn, "shift_id", shift_id)?,
+        returns: count("SELECT count(*) FROM sale_return WHERE shift_id = ?1")?,
+        debts: customers::paid_by_method(conn, "shift_id", shift_id)?,
+        cash_in: moved("in")?,
+        cash_out: moved("out")?,
+        drops: moved("drop")?,
     })
 }
 
 /// What should be in the drawer.
 pub fn expected(conn: &Connection, shift: &Shift) -> Result<Money, DataError> {
     let t = totals(conn, &shift.id)?;
-    [t.sales.0, -t.refunds.0, t.cash_in.0, -t.cash_out.0]
-        .into_iter()
-        .try_fold(shift.opening.0, i64::checked_add)
-        .map(Money)
-        .ok_or(DataError::Invalid(DomainError::Overflow))
+    let cash = |sums: &ByMethod| sums.get(Method::Cash).0;
+    [
+        cash(&t.sales),
+        cash(&t.debts),
+        -cash(&t.refunds),
+        t.cash_in.0,
+        -t.cash_out.0,
+        -t.drops.0,
+    ]
+    .into_iter()
+    .try_fold(shift.opening.0, i64::checked_add)
+    .map(Money)
+    .ok_or(DataError::Invalid(DomainError::Overflow))
 }
 
 /// Closes the open shift for good and returns it.
