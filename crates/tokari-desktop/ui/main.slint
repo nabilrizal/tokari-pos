@@ -88,6 +88,7 @@ export component MainWindow inherits Window {
     in property <int> import-updated;
     in property <int> import-skipped;
     in property <[FailureItem]> import-failures;
+    in property <[FailureItem]> import-changes;
     in property <bool> import-update;
     /// Work that takes a moment is under way; ends with the next update.
     in-out property <bool> busy;
@@ -229,6 +230,9 @@ export component MainWindow inherits Window {
             if (event.text == Key.RightArrow) { self.act("report-day", ["1"]); return accept; }
             if (event.text == Key.UpArrow) { self.act("move-sale", ["-1"]); return accept; }
             if (event.text == Key.DownArrow) { self.act("move-sale", ["1"]); return accept; }
+            // The Enter that ends a scan is not a request to open a note.
+            if (!event.modifiers.control && self.is-printable(event.text)) { self.typed = true; return accept; }
+            if (event.text == Key.Return && self.typed) { self.typed = false; return accept; }
             if (event.text == Key.Return && keys.has-focus) { self.act("open-sale", []); return accept; }
             if (event.modifiers.control && event.text.to-lowercase() == "e") { self.act("export-report", []); return accept; }
             return reject;
@@ -332,7 +336,7 @@ export component MainWindow inherits Window {
         if root.screen == "products": ProductsScreen {
             products: root.products;
             error: root.dialog == "" ? root.error : "";
-            notice: root.notice;
+            notice: root.dialog == "" ? root.notice : "";
             saved: root.saved;
             new-request: root.new-request;
             edit-id: root.edit-id;
@@ -448,7 +452,7 @@ export component MainWindow inherits Window {
             close => { root.act("close-done", []); }
         }
         if root.dialog == "receipt": ReceiptDialog {
-            notice: root.error != "" ? root.error : root.notice;
+            notice: root.error != "" ? root.error : root.notice != "" ? root.notice : root.print-warning;
             preview: root.preview;
             reprint => { root.act("reprint", []); }
             save-pdf => { root.act("save-pdf", []); }
@@ -460,6 +464,7 @@ export component MainWindow inherits Window {
             updated: root.import-updated;
             skipped: root.import-skipped;
             failures: root.import-failures;
+            changes: root.import-changes;
             update-existing: root.import-update;
             notice: root.notice;
             error: root.error;

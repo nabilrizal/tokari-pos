@@ -936,6 +936,10 @@ fn an_import_is_previewed_then_saved_after_a_backup() {
     app.handle(Intent::SetImportUpdate(true));
     let view = app.view().import.unwrap();
     assert_eq!((view.added, view.updated, view.skipped), (1, 1, 0));
+    assert_eq!(
+        view.changes,
+        [(3, "Indomie Baru: 3.500 → 4.000".to_string())]
+    );
     assert_eq!(app.view().products.len(), 1, "nothing saved yet");
     app.handle(Intent::ConfirmImport);
     assert_eq!(app.view().dialog, Dialog::None);
@@ -1019,5 +1023,25 @@ fn the_template_is_saved_without_overwriting() {
         app.view().notice.contains("templat-barang-2.xlsx"),
         "{}",
         app.view().notice
+    );
+}
+
+#[test]
+fn a_failed_reprint_is_told_where_the_note_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    scan(&mut app, INDOMIE);
+    let first = job_of(pay(&mut app, ""));
+    app.handle(Intent::CloseDone);
+    app.print_finished(&first, Err("lama".into()));
+    buy(&mut app, 2);
+    app.handle(Intent::OpenReport);
+    app.handle(Intent::OpenSale);
+    let job = job_of(app.handle(Intent::Reprint));
+    app.print_finished(&job, Err("kertas habis".into()));
+    assert!(
+        app.view().print_warning.contains("kertas habis"),
+        "{}",
+        app.view().print_warning
     );
 }

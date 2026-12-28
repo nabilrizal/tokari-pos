@@ -18,6 +18,9 @@ pub struct Row {
     pub name: Cell,
     pub price: Cell,
     pub barcode: Cell,
+    /// The row has cells beyond the last heading, so its columns have probably
+    /// shifted, as in `Teh,3,500,899`.
+    pub extra: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +36,7 @@ struct Columns {
     name: usize,
     price: usize,
     barcode: Option<usize>,
+    count: usize,
 }
 
 impl Columns {
@@ -47,6 +51,7 @@ impl Columns {
                 name,
                 price,
                 barcode: position("barcode"),
+                count: headings.len(),
             }),
             (name, price) => {
                 let missing = [("nama", name), ("harga", price)];
@@ -104,6 +109,7 @@ fn collect(
             name: at(columns.name),
             price: at(columns.price),
             barcode: columns.barcode.map_or(Cell::Empty, at),
+            extra: cells.iter().skip(columns.count).any(|c| *c != Cell::Empty),
         };
         if [&row.name, &row.price, &row.barcode] == [&Cell::Empty; 3] {
             continue;
@@ -152,9 +158,17 @@ fn read_csv(path: &Path) -> Result<Vec<Row>, SheetError> {
         .strip_prefix('\u{feff}')
         .unwrap_or(&text)
         .replace("\r\n", "\n");
-    let heading = text.lines().next().unwrap_or_default();
-    let count = |c: char| heading.matches(c).count();
-    let delimiter = if count(';') >= count(',') { b';' } else { b',' };
+    // Excel's own hint about the separator. Blanked, so rows keep their numbers.
+    let (hint, text) = match text.split_once('\n') {
+        Some((first, rest)) if first.to_lowercase().starts_with("sep=") => {
+            (first.bytes().nth(4), format!("\n{rest}"))
+        }
+        _ => (None, text),
+    };
+    let heading = text.lines().find(|l| !l.trim().is_empty());
+    let count = |c: char| heading.unwrap_or_default().matches(c).count();
+    let guess = if count(';') >= count(',') { b';' } else { b',' };
+    let delimiter = hint.unwrap_or(guess);
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)

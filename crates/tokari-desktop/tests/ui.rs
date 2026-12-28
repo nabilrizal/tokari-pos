@@ -489,9 +489,11 @@ fn shortcuts_work_with_caps_lock_on() {
 fn a_crash_is_told_to_the_cashier() {
     let mut ui = Ui::selling(PrinterConfig::None);
     ui.command(Key::F2);
+    ui.ui.set_busy(true);
     worker::show_crash(&ui.ui, std::path::Path::new("C:\\data\\log"));
     ui.settle();
     assert_eq!(ui.ui.get_screen(), "fatal");
+    assert!(!ui.ui.get_busy(), "nothing covers the message");
     assert_eq!(ui.ui.get_dialog(), "");
     assert!(ui.ui.get_failure().contains("C:\\data\\log"));
 }
@@ -720,4 +722,15 @@ fn keys_are_refused_while_busy() {
     ui.settle();
     ui.key(Key::Escape);
     assert!(ui.rx.try_recv().is_err());
+}
+
+#[test]
+fn a_scan_on_the_report_does_not_open_a_note() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.sell_one();
+    ui.ctrl("r");
+    ui.scan(AQUA);
+    assert_eq!(ui.ui.get_dialog(), "");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "receipt");
 }

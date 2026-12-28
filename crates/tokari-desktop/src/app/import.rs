@@ -2,7 +2,8 @@
 
 use std::path::Path;
 
-use tokari_core::{CoreError, ImportPlan, Session};
+use tokari_core::{CoreError, ImportAction, ImportPlan, Session};
+use tokari_domain::format_rupiah;
 use tokari_sheet::{MAX_ROWS, Row, SheetError, read_products};
 
 use super::{App, Dialog, Intent};
@@ -22,6 +23,8 @@ pub struct ImportView {
     pub skipped: usize,
     /// Row in the file and what is wrong with it.
     pub failures: Vec<(u32, String)>,
+    /// Accepted rows worth a look: changed prices, and very low ones.
+    pub changes: Vec<(u32, String)>,
     pub update_existing: bool,
 }
 
@@ -38,6 +41,24 @@ fn explain(e: SheetError) -> CoreError {
             format!("Berkas lebih dari {MAX_ROWS} baris. Bagi menjadi beberapa berkas.")
         }
     })
+}
+
+fn changes(plan: &ImportPlan) -> Vec<(u32, String)> {
+    let low = plan.low_prices().map(|i| {
+        let price = format_rupiah(i.price);
+        (
+            i.row,
+            format!("{}: harga hanya {price}, periksa lagi", i.name),
+        )
+    });
+    let changed = plan.items.iter().filter_map(|i| match i.action {
+        ImportAction::Update { old_price, .. } if old_price != i.price => {
+            let (old, new) = (format_rupiah(old_price), format_rupiah(i.price));
+            Some((i.row, format!("{}: {old} → {new}", i.name)))
+        }
+        _ => None,
+    });
+    low.chain(changed).collect()
 }
 
 impl App {
@@ -123,6 +144,7 @@ impl App {
                 .iter()
                 .map(|f| (f.row, f.reason.to_string()))
                 .collect(),
+            changes: changes(&import.plan),
             update_existing: import.update,
         })
     }

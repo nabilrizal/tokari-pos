@@ -3,12 +3,35 @@ import { Btn } from "button.slint";
 import { Theme, FailureItem } from "theme.slint";
 import { Modal, Cell, Label, ErrorText, Notice } from "widgets.slint";
 
+component Rows inherits VerticalLayout {
+    in property <string> title;
+    in property <[FailureItem]> rows;
+    spacing: 4px;
+    Label { text: root.title; }
+    Rectangle {
+        height: min(4, root.rows.length) * 32px + 2px;
+        border-color: Theme.line;
+        border-width: 1px;
+        ListView {
+            for item in root.rows: HorizontalLayout {
+                height: 32px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Cell { text: @tr("Baris {}", item.row); width: 110px; color: Theme.muted; }
+                Cell { text: item.reason; horizontal-stretch: 1; min-width: 0px; font-size: 16px; }
+            }
+        }
+    }
+}
+
 export component ImportDialog inherits Modal {
     in property <string> file;
     in property <int> added;
     in property <int> updated;
     in property <int> skipped;
     in property <[FailureItem]> failures;
+    in property <[FailureItem]> changes;
     in property <bool> update-existing;
     in property <string> notice;
     in property <string> error;
@@ -39,21 +62,8 @@ export component ImportDialog inherits Modal {
             clicked => { root.toggle-update(); }
         }
     }
-    if root.failures.length > 0: Rectangle {
-        height: 200px;
-        border-color: Theme.line;
-        border-width: 1px;
-        ListView {
-            for item in root.failures: HorizontalLayout {
-                height: 32px;
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 12px;
-                Cell { text: @tr("Baris {}", item.row); width: 110px; color: Theme.muted; }
-                Cell { text: item.reason; horizontal-stretch: 1; min-width: 0px; font-size: 16px; }
-            }
-        }
-    }
+    if root.failures.length > 0: Rows { title: @tr("Gagal, tidak akan disimpan"); rows: root.failures; }
+    if root.changes.length > 0: Rows { title: @tr("Akan disimpan, periksa harganya"); rows: root.changes; }
     if root.notice != "": Notice { text: root.notice; }
     if root.error != "": ErrorText { text: root.error; }
     HorizontalLayout {

@@ -96,6 +96,7 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 Aplikasi tidak mengirim data ke mana pun. Bila folder `Documents` Anda
 disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
 Uninstall tidak menghapus database.
+
 ## Impor barang
 
 Di layar Produk, pilih **Unduh templat Excel**, isi, lalu tekan **Ctrl+I**.
@@ -103,11 +104,11 @@ Di layar Produk, pilih **Unduh templat Excel**, isi, lalu tekan **Ctrl+I**.
 | Kolom | Isi |
 |---|---|
 | `nama` | Wajib, paling banyak 100 huruf |
-| `harga` | Wajib, contoh `3500` atau `Rp 3.500` |
+| `harga` | Wajib, contoh `3500` atau `Rp 3.500`, paling rendah Rp 100 |
 | `barcode` | Boleh kosong. Format kolomnya sebagai teks supaya Excel tidak memotong angkanya |
 
 Sebelum disimpan, layar menampilkan berapa barang yang baru, dilewati, dan
-gagal. Barang yang barcodenya sudah ada dilewati, kecuali Anda menekan Ctrl+U
+gagal, beserta harga yang berubah. Barang yang barcodenya sudah ada dilewati, kecuali Anda menekan Ctrl+U
 untuk memperbarui nama dan harganya.
 
 ## Backup

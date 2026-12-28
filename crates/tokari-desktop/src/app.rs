@@ -517,7 +517,12 @@ impl App {
     }
 
     fn print_warning(&self) -> String {
-        let Some((_, reason)) = self.unprinted.first() else {
+        // With a note open, its own failure matters more than an older one.
+        let opened = match &self.dialog {
+            Dialog::Receipt { sale_id, .. } => self.unprinted.iter().find(|(s, _)| s == sale_id),
+            _ => None,
+        };
+        let Some((_, reason)) = opened.or(self.unprinted.first()) else {
             return String::new();
         };
         let what = match self.unprinted.len() {

@@ -74,6 +74,7 @@ pub fn show_crash(ui: &MainWindow, logs: &Path) {
     );
     ui.set_dialog("".into());
     ui.set_closing(false);
+    ui.set_busy(false);
     ui.set_screen("fatal".into());
 }
 
@@ -286,12 +287,14 @@ fn fill_import(ui: &MainWindow, import: &ImportView) {
     ui.set_import_added(import.added as i32);
     ui.set_import_updated(import.updated as i32);
     ui.set_import_skipped(import.skipped as i32);
-    ui.set_import_failures(model(import.failures.iter().map(|(row, reason)| {
-        FailureItem {
+    let rows = |rows: &[(u32, String)]| {
+        model(rows.iter().map(|(row, reason)| FailureItem {
             row: *row as i32,
             reason: reason.as_str().into(),
-        }
-    })));
+        }))
+    };
+    ui.set_import_failures(rows(&import.failures));
+    ui.set_import_changes(rows(&import.changes));
     ui.set_import_update(import.update_existing);
 }
 

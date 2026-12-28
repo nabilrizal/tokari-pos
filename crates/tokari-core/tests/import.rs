@@ -23,6 +23,7 @@ fn rows(cells: &[(&str, &str, &str)]) -> Vec<Row> {
             name: text(name),
             price: text(price),
             barcode: text(barcode),
+            extra: false,
         })
         .collect()
 }
@@ -85,10 +86,15 @@ fn an_existing_barcode_is_skipped_unless_updating() {
 #[test]
 fn a_known_name_without_barcode_is_skipped_ignoring_case() {
     let (core, _) = shop();
-    let file = rows(&[("INDOMIE", "1", ""), ("Teh", "1", ""), ("teh", "1", "")]);
+    let file = rows(&[
+        ("INDOMIE", "1000", ""),
+        ("Teh", "1000", ""),
+        ("teh", "2000", ""),
+    ]);
     assert_eq!(
         counts(&core.plan_import(&file, true).unwrap()),
-        (1, 0, 2, 0)
+        (1, 0, 1, 1),
+        "a name repeated in the file is reported, not dropped"
     );
 }
 
@@ -127,6 +133,7 @@ fn prices_as_people_and_excel_write_them() {
             name: text("X"),
             price: cell,
             barcode: Cell::Empty,
+            extra: false,
         };
         let plan = core.plan_import(&[row], false).unwrap();
         plan.items.first().map(|i| i.price.0)
@@ -152,8 +159,9 @@ fn numeric_barcodes_keep_their_digits() {
         let row = Row {
             number: 2,
             name: text("X"),
-            price: text("1"),
+            price: text("1000"),
             barcode: Cell::Number(n),
+            extra: false,
         };
         let plan = core.plan_import(&[row], false).unwrap();
         plan.items.first().and_then(|i| i.barcode.clone())
@@ -233,10 +241,116 @@ fn ten_thousand_rows_within_30_seconds() {
             name: text(&format!("Barang {i}")),
             price: Cell::Number(1000.0),
             barcode: text(&format!("KODE-{i}")),
+            extra: false,
         })
         .collect();
     let start = std::time::Instant::now();
     let plan = core.run_import(&s, "a.xlsx", &file, false).unwrap();
     assert_eq!(plan.added(), 10_000);
     assert!(start.elapsed().as_secs() < 30, "{:?}", start.elapsed());
+}
+
+fn cells(name: Cell, price: Cell, barcode: Cell) -> Row {
+    Row {
+        number: 2,
+        name,
+        price,
+        barcode,
+        extra: false,
+    }
+}
+
+fn failure(core: &Core, row: Row) -> &'static str {
+    let plan = core.plan_import(&[row], true).unwrap();
+    plan.failures.first().map_or("accepted", |f| f.reason)
+}
+
+#[test]
+fn a_price_that_lost_its_thousands_is_refused_or_pointed_out() {
+    let (core, _) = shop();
+    // English Excel stores a typed 25.000 as 25, and 250.000 as 250.
+    let refused = failure(&core, cells(text("Beras"), Cell::Number(25.0), Cell::Empty));
+    assert!(refused.contains("Rp 100"), "{refused}");
+    let plan = core
+        .plan_import(
+            &[
+                cells(text("Semen"), Cell::Number(250.0), Cell::Empty),
+                cells(text("Teh"), Cell::Number(6000.0), Cell::Empty),
+            ],
+            false,
+        )
+        .unwrap();
+    let low: Vec<&str> = plan.low_prices().map(|i| i.name.as_str()).collect();
+    assert_eq!((plan.added(), low), (2, vec!["Semen"]));
+}
+
+#[test]
+fn an_update_remembers_the_old_price() {
+    let (core, _) = shop();
+    let file = rows(&[("Indomie", "4000", "089686010947")]);
+    let plan = core.plan_import(&file, true).unwrap();
+    assert!(matches!(
+        plan.items[0].action,
+        ImportAction::Update {
+            old_price: Money(3500),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_row_with_more_cells_than_headings_is_refused() {
+    let (core, _) = shop();
+    let mut row = cells(text("Teh"), text("3000"), text("500"));
+    row.extra = true;
+    assert!(failure(&core, row).contains("kolom"));
+}
+
+#[test]
+fn prices_from_formulas_are_rounded() {
+    let (core, _) = shop();
+    let plan = core
+        .plan_import(
+            &[cells(text("X"), Cell::Number(3500.0 * 1.1), Cell::Empty)],
+            false,
+        )
+        .unwrap();
+    assert_eq!(plan.items[0].price, Money(3850));
+}
+
+#[test]
+fn placeholders_are_no_barcode_and_formula_errors_are_refused() {
+    let (core, _) = shop();
+    let file = rows(&[
+        ("Teh", "1000", "-"),
+        ("Kopi", "1000", "-"),
+        ("Gula", "1000", "--"),
+    ]);
+    let plan = core.plan_import(&file, false).unwrap();
+    assert_eq!(plan.added(), 3);
+    assert!(plan.items.iter().all(|i| i.barcode.is_none()));
+    for row in [
+        cells(text("Teh"), text("1000"), text("#N/A")),
+        cells(text("#REF!"), text("1000"), Cell::Empty),
+        cells(text("Teh"), text("#VALUE!"), Cell::Empty),
+    ] {
+        let reason = failure(&core, row);
+        assert!(reason.contains("rumus"), "{reason}");
+    }
+}
+
+#[test]
+fn a_barcode_already_rounded_by_excel_is_refused() {
+    let (core, _) = shop();
+    let row = |n| cells(text("Teh"), text("1000"), Cell::Number(n));
+    assert!(failure(&core, row(8_992_760_000_000.0)).contains("teks"));
+    assert_eq!(failure(&core, row(8_992_761_002_015.0)), "accepted");
+}
+
+#[test]
+fn line_breaks_in_a_name_become_spaces() {
+    let (core, _) = shop();
+    let row = cells(text("Teh\n  Botol"), text("1000"), Cell::Empty);
+    let plan = core.plan_import(&[row], false).unwrap();
+    assert_eq!(plan.items[0].name, "Teh Botol");
 }

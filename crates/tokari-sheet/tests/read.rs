@@ -24,6 +24,7 @@ fn row(number: u32, name: &str, price: &str, barcode: Cell) -> Row {
         name: text(name),
         price: text(price),
         barcode,
+        extra: false,
     }
 }
 
@@ -153,4 +154,25 @@ fn too_many_rows() {
     assert_eq!(csv(&text).unwrap().len(), MAX_ROWS);
     text.push_str("A;1\n");
     assert_eq!(csv(&text), Err(SheetError::TooManyRows));
+}
+
+#[test]
+fn cells_beyond_the_headings_are_flagged() {
+    let rows = csv("nama,harga,barcode\nTeh,3,500,899\nKopi,1000,1,,\n").unwrap();
+    assert_eq!((rows[0].extra, rows[1].extra), (true, false));
+}
+
+#[test]
+fn a_blank_first_line_or_a_sep_line_is_not_the_heading() {
+    for text in [
+        "\nnama,harga\nTeh,1000\n",
+        "sep=,\r\nnama,harga\r\nTeh,1000\r\n",
+        "sep=;\nnama;harga\nTeh;1000\n",
+    ] {
+        assert_eq!(
+            csv(text).unwrap(),
+            [row(3, "Teh", "1000", Cell::Empty)],
+            "{text}"
+        );
+    }
 }
