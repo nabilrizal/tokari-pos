@@ -11,7 +11,7 @@ use tokari_sheet::{Cell, Row, csv_bytes, template_bytes};
 
 use crate::catalog::product_input;
 use crate::files::write_new;
-use crate::{Core, CoreError, Session};
+use crate::{Core, CoreError, Right, Session};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportAction {
@@ -339,6 +339,7 @@ impl Core {
         rows: &[Row],
         update_existing: bool,
     ) -> Result<ImportPlan, CoreError> {
+        self.allow(s, Right::ChangePrice)?;
         let now = self.clock.now();
         let by = By {
             user_id: &s.user_id,

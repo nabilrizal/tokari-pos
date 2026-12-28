@@ -33,14 +33,14 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.6.0-setup.exe`.
+   unduh `tokari-pos-0.7.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.6.0-setup.exe
+   Get-FileHash .\tokari-pos-0.7.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -51,6 +51,8 @@ Butuh Windows 10 atau 11 64-bit.
 ## Fitur
 
 - Pengaturan awal toko, login PIN, dan kode pemulihan
+- Pemilik, admin, supervisor, gudang, dan kasir, dengan izin lewat PIN di tempat
+- Tahan nota, dan nota berjalan yang tidak hilang saat aplikasi mati mendadak
 - Produk dengan nama, harga, barcode, dan satuan besar (misalnya dus isi 40)
 - Stok: barang masuk, hitung stok, kartu stok, dan daftar stok menipis
 - Modal rata-rata dan laba kotor harian
@@ -58,7 +60,8 @@ Butuh Windows 10 atau 11 64-bit.
 - Bayar tunai, QRIS statis, transfer, kartu (mesin EDC), atau campuran
 - Pelanggan dan kasbon: batas, jatuh tempo, cicilan, dan riwayat
 - Batalkan nota dan retur sebagian barang, dengan PIN dan alasan
-- Buka dan tutup kas, uang masuk dan keluar laci, setoran, laporan X, dan selisih saat ditutup
+- Buka laci uang lewat printer struk, tercatat dengan alasan
+- Buka, serah terima, dan tutup kas, uang masuk dan keluar laci, setoran, laporan X, dan selisih saat ditutup
 - Struk ke printer ESC/POS (printer Windows atau LAN), 58 mm dan 80 mm
 - Struk ke printer biasa, di pojok kertas A4
 - Peringatan bila Windows gagal mencetak struk
@@ -69,7 +72,7 @@ Butuh Windows 10 atau 11 64-bit.
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: banyak kasir, diskon, supplier, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
+Belum ada: diskon, supplier, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
 
 ## Tombol
 
@@ -84,6 +87,11 @@ Belum ada: banyak kasir, diskon, supplier, dan katalog barang. Lihat [rencana sa
 | F4 sampai F8 | Di layar bayar: tunai sebagian, QRIS, transfer, kartu, kasbon |
 | Ctrl+B | Pelanggan dan kasbon (di layar jual) |
 | Ctrl+Z | Batalkan penambahan terakhir |
+| `12*` lalu scan | Tambah 12 sekaligus |
+| Ctrl+1 sampai Ctrl+0 | Tombol cepat |
+| Ctrl+H | Tahan nota, atau panggil yang ditahan bila layar kosong (di layar jual) |
+| Ctrl+J | Retur tanpa nota, untuk barang di layar jual |
+| Ctrl+D | Buka laci uang |
 | Del | Hapus baris terpilih |
 | Esc | Tutup dialog, atau kosongkan nota |
 | Ctrl+S | Simpan struk sebagai PDF |
@@ -132,6 +140,29 @@ Sebelum disimpan, layar menampilkan berapa barang yang baru, dilewati, dan
 gagal, beserta harga yang berubah. Barang yang sudah ada dilewati, kecuali Anda menekan Ctrl+U untuk memperbarui
 nama, harga, dan barcodenya. Satuan besar belum bisa diimpor.
 
+## Pengguna dan izin
+
+Tambah pengguna di **Pengaturan**, **Ctrl+U**. Tiap orang masuk dengan PIN
+sendiri.
+
+| Peran | Bisa |
+|---|---|
+| Pemilik | Semuanya |
+| Admin | Semuanya, kecuali mengatur pemilik dan admin lain. Modal, laba, dan laporan bila diizinkan pemilik |
+| Supervisor | Berjualan, membatalkan, meretur, dan memberi izin kepada kasir |
+| Gudang | Barang masuk. Hasil hitung stok perlu izin |
+| Kasir | Berjualan dan memegang kas |
+
+Saat kasir melakukan yang di luar perannya, misalnya membatalkan nota, layar
+meminta PIN orang yang berhak. Ctrl+U memilih orang lain. Log audit mencatat
+siapa yang meminta dan siapa yang menyetujui.
+
+## Nota ditahan
+
+**Ctrl+H** menyimpan nota yang sedang dibuat dengan nama, lalu mengosongkan
+layar. Tekan lagi di layar kosong untuk memanggilnya. Kas tidak bisa ditutup
+selama masih ada nota yang ditahan.
+
 ## Stok dan modal
 
 Pilih barang di layar Produk, lalu tekan **Ctrl+M** untuk barang masuk atau
@@ -163,6 +194,9 @@ Bila nota itu kasbon, utangnya dikurangi dulu. Sisanya dikembalikan tunai, atau
 lewat cara bayar nota itu dengan **Ctrl+G**. Tokari hanya mencatat; uang QRIS,
 transfer, dan kartu Anda kembalikan sendiri.
 
+Bila struknya hilang, scan barangnya di layar jual lalu tekan **Ctrl+J**. Barang
+dihitung dengan harga sekarang, jadi cari notanya dulu bila bisa.
+
 Nota aslinya tetap tersimpan. Retur mengurangi laporan
 di hari retur itu dibuat, bukan di hari barangnya terjual.
 
@@ -191,6 +225,13 @@ Hanya tunai yang dihitung sebagai isi laci.
 Saat tutup kas (Ctrl+T), isi dulu jumlah tiap pecahan. Uang yang seharusnya ada
 baru tampil setelah itu, dan selisihnya harus diberi alasan. Laporannya bisa
 dicetak. Kas yang sudah ditutup tidak bisa diubah.
+
+**Ctrl+G** menyerahkan kas ke kasir berikutnya: uang dihitung, kas ditutup, lalu
+dibuka lagi atas namanya setelah ia mengetik PIN. **Ctrl+E** menampilkan jumlah
+selisih per kasir.
+
+Laci yang tersambung ke printer struk dibuka dengan **Ctrl+D** dan selalu butuh
+alasan. Di Pengaturan ada pilihan supaya laci terbuka sendiri saat menerima tunai.
 
 Memakai kas tidak wajib. Untuk mewajibkannya, centang **Wajib buka kas sebelum
 berjualan** di Pengaturan.
@@ -221,12 +262,12 @@ Daftar masalah yang sudah diketahui ada di
 
 - Printer struk fisik lewat USB atau LAN (jalur LAN baru diuji dengan printer
   tiruan). Printer biasa sudah diuji dengan Epson L3210
+- Laci uang fisik. Perintah bukanya mengikuti ESC/POS, tetapi belum pernah
+  dikirim ke laci sungguhan
 - Scanner barcode fisik dan layar sentuh
 - Pemasangan di Windows bersih (di PC pengembang: pasang, jual, dan copot sudah lulus)
 - PC dengan RAM 4 GB
 - Cabut listrik saat menyimpan (yang sudah diuji: proses dimatikan paksa)
-
-Laci uang belum didukung.
 
 ## Teknologi
 
@@ -275,6 +316,7 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.4.1](docs/superpowers/specs/2026-12-29-tokari-0.4.1-design.md)
 - [Rancangan 0.5.0](docs/superpowers/specs/2026-12-29-tokari-0.5.0-design.md)
 - [Rancangan 0.6.0](docs/superpowers/specs/2026-12-29-tokari-0.6.0-design.md)
+- [Rancangan 0.7.0](docs/superpowers/specs/2026-12-29-tokari-0.7.0-design.md)
 - [Rencana sampai 1.0](docs/rencana-1.0.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)

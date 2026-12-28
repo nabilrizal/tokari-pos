@@ -2,7 +2,7 @@ use tokari_data::audit;
 use tokari_data::products::{self, PackInput, ProductInput, ProductRow};
 use tokari_domain::{DomainError, MAX_PRICE, Money, Qty, SellableUnit, normalize_barcode};
 
-use crate::{Core, CoreError, Session};
+use crate::{Core, CoreError, Right, Session};
 
 const SEARCH_LIMIT: usize = 50;
 
@@ -55,9 +55,15 @@ pub struct ProductForm {
     pub pack: Option<PackForm>,
     /// In pieces; 0 for no minimum.
     pub min_stock: u32,
+    /// Other names for it, separated by commas.
+    pub alias: String,
+    /// Has a button on the sale screen.
+    pub quick: bool,
 }
 
 const MAX_PACK_SIZE: u32 = 10_000;
+/// Buttons on the sale screen.
+const MAX_QUICK: usize = 20;
 
 fn pack_input(pack: &PackForm) -> Result<PackInput, CoreError> {
     let name = pack.name.trim();
@@ -151,6 +157,11 @@ impl Core {
         Ok(rows)
     }
 
+    /// Products with a button on the sale screen.
+    pub fn quick_products(&self) -> Result<Vec<ProductRow>, CoreError> {
+        Ok(products::quick(self.db.read())?)
+    }
+
     /// Saves a new product, or changes the one with `id`, larger unit and all.
     pub fn save_product(
         &mut self,
@@ -158,7 +169,24 @@ impl Core {
         id: Option<&str>,
         form: &ProductForm,
     ) -> Result<ProductRow, CoreError> {
+        self.allow(s, Right::ChangePrice)?;
         let input = product_input(&form.name, form.price, &form.barcode)?;
+        let alias = form.alias.trim();
+        if alias.chars().count() > 100 {
+            return Err(CoreError::InvalidInput("Alias paling banyak 100 huruf."));
+        }
+        if holds_barcode(alias) {
+            return Err(CoreError::InvalidInput(
+                "Alias memuat barcode. Ketik nama lain barangnya saja.",
+            ));
+        }
+        let others = self.quick_products()?;
+        let others = others.iter().filter(|p| Some(p.product_id.as_str()) != id);
+        if form.quick && others.count() >= MAX_QUICK {
+            return Err(CoreError::InvalidInput(
+                "Tombol cepat sudah 20. Lepas salah satu dulu.",
+            ));
+        }
         let pack = form.pack.as_ref().map(pack_input).transpose()?;
         let now = self.clock.now();
         let row = self.db.write(|c| {
@@ -186,6 +214,8 @@ impl Core {
                 }
             };
             products::set_min_stock(c, &id, Qty::units(form.min_stock))?;
+            products::set_alias(c, &id, alias)?;
+            products::set_quick(c, &id, form.quick)?;
             let row = products::get(c, &id)?;
             let pack = row.pack.as_ref().map_or(String::new(), |p| {
                 format!(" {}={}x price={}", p.name, p.size, p.price.0)
@@ -204,6 +234,7 @@ impl Core {
         price: Money,
         barcode: &str,
     ) -> Result<SellableUnit, CoreError> {
+        self.allow(s, Right::ChangePrice)?;
         let input = product_input(name, price, barcode)?;
         let now = self.clock.now();
         let row = self.db.write(|c| {
@@ -223,6 +254,7 @@ impl Core {
         price: Money,
         barcode: &str,
     ) -> Result<(), CoreError> {
+        self.allow(s, Right::ChangePrice)?;
         let input = product_input(name, price, barcode)?;
         let now = self.clock.now();
         self.db.write(|c| {
@@ -235,6 +267,7 @@ impl Core {
     }
 
     pub fn archive_product(&mut self, s: &Session, product_id: &str) -> Result<(), CoreError> {
+        self.allow(s, Right::ChangePrice)?;
         let now = self.clock.now();
         self.db.write(|c| {
             products::archive(c, product_id, now)?;

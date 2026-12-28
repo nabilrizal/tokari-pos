@@ -33,7 +33,7 @@ fn shop() -> Shop {
     let user = users::UserRow {
         id: "u1".into(),
         name: "Admin".into(),
-        role: "admin".into(),
+        role: "owner".into(),
         pin_hash: "h".into(),
         recovery_hash: None,
         failed_count: 0,
@@ -129,6 +129,7 @@ impl Shop {
             terminal: "K01",
             business_date: day(29),
             by: by(),
+            approved_by: None,
             sale_id: &sale.id,
             reason: "salah",
             goods: Goods::Some {

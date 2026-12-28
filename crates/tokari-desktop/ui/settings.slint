@@ -26,6 +26,8 @@ export component SettingsScreen inherits Rectangle {
     in-out property <string> terminal;
     in-out property <bool> require-shift;
     in-out property <string> credit-days;
+    in-out property <bool> auto-drawer;
+    callback open-users();
     in-out property <int> printer-kind;
     in-out property <string> printer-name;
     in-out property <string> printer-host;
@@ -49,6 +51,8 @@ export component SettingsScreen inherits Rectangle {
                 spacing: 8px;
                 HorizontalLayout {
                     Heading { text: @tr("Pengaturan"); horizontal-stretch: 1; }
+                    Btn { text: @tr("Ctrl+U Pengguna"); clicked => { root.open-users(); } }
+                    Rectangle { width: 8px; }
                     Btn { text: @tr("Esc Kembali"); clicked => { root.back(); } }
                 }
                 if root.notice != "": Notice { text: root.notice; }
@@ -70,6 +74,7 @@ export component SettingsScreen inherits Rectangle {
                     port <=> root.printer-port;
                     paper <=> root.printer-paper;
                 }
+                if root.printer-kind == 1 || root.printer-kind == 2: CheckBox { text: @tr("Buka laci otomatis saat menerima uang tunai"); checked <=> root.auto-drawer; }
                 if root.error != "": ErrorText { text: root.error; }
                 HorizontalLayout {
                     spacing: 8px;

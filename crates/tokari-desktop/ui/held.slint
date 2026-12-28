@@ -1,0 +1,76 @@
+import { LineEdit, ListView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, HeldItem } from "theme.slint";
+import { Modal, Cell, Label, ErrorText } from "widgets.slint";
+
+export component HoldDialog inherits Modal {
+    in property <string> error;
+    callback act(string, [string]);
+
+    Text { text: @tr("Tahan nota ini"); font-size: Theme.large; color: Theme.ink; }
+    Label { text: @tr("Beri nama supaya mudah dicari, atau kosongkan."); }
+    name := LineEdit {
+        placeholder-text: @tr("Contoh Bu Ani");
+        font-size: Theme.large;
+        accessible-label: @tr("Nama nota");
+        accepted(text) => { root.act("hold", [text]); }
+        init => { self.focus(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Tahan"); primary: true; clicked => { root.act("hold", [name.text]); } }
+    }
+}
+
+export component HeldDialog inherits Modal {
+    in property <[HeldItem]> rows;
+    in property <int> selected;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 720px;
+
+    Text { text: @tr("Nota yang ditahan"); font-size: Theme.large; color: Theme.ink; }
+    Rectangle {
+        height: 300px;
+        border-color: Theme.line;
+        border-width: 1px;
+        ListView {
+            property <int> follow: root.selected;
+            changed follow => {
+                if (self.follow * 50px + self.content-y < 0px) {
+                    self.content-y = -self.follow * 50px;
+                } else if ((self.follow + 1) * 50px + self.content-y > self.visible-height) {
+                    self.content-y = self.visible-height - (self.follow + 1) * 50px;
+                }
+            }
+            for item[index] in root.rows: Rectangle {
+                height: 50px;
+                background: index == root.selected ? Theme.selected : transparent;
+                TouchArea {
+                    clicked => { root.act("select-held", ["" + index]); }
+                    double-clicked => { root.act("recall", []); }
+                }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                    Cell { text: item.what; color: Theme.muted; font-size: Theme.small; }
+                    Cell { text: item.total; width: 120px; horizontal-alignment: right; font-weight: 600; }
+                }
+            }
+        }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Tutup"); clicked => { root.act("escape", []); } }
+        Btn { text: @tr("Del Hapus"); clicked => { root.act("open-discard", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Panggil"); primary: true; clicked => { root.act("recall", []); } }
+    }
+}

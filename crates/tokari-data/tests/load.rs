@@ -54,7 +54,7 @@ fn day_report_under_1s_with_100k_sales() {
     let mut db = Db::open(&dir.path().join("load.db")).unwrap();
     db.write(|c| {
         c.execute_batch(
-            "INSERT INTO user (id, name, role, pin_hash) VALUES ('u', 'Admin', 'admin', 'h');
+            "INSERT INTO user (id, name, role, pin_hash) VALUES ('u', 'Admin', 'owner', 'h');
              INSERT INTO product (id, name, archived, created_at, updated_at, avg_cost_e4)
                VALUES ('p', 'Teh', 0, '', '', 20000000);
              INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)

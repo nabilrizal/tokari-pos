@@ -20,6 +20,9 @@ component Figure inherits Panel {
 export component ReportScreen inherits Rectangle {
     in property <string> date;
     in property <bool> today;
+    /// Turnover is shown, and not only the notes.
+    in property <bool> full;
+    in property <bool> show-profit;
     in property <string> total;
     in property <string> notes-count;
     in property <string> items;
@@ -40,7 +43,7 @@ export component ReportScreen inherits Rectangle {
         spacing: 12px;
         HorizontalLayout {
             spacing: 8px;
-            Heading { text: @tr("Laporan"); }
+            Heading { text: root.full ? @tr("Laporan") : @tr("Nota"); }
             Rectangle { width: 12px; }
             Btn { text: "←"; clicked => { root.act("report-day", ["-1"]); } }
             Text {
@@ -55,15 +58,15 @@ export component ReportScreen inherits Rectangle {
             if !root.today: Btn { text: "→"; clicked => { root.act("report-day", ["1"]); } }
             Rectangle { horizontal-stretch: 1; }
             Btn { text: @tr("Ctrl+F Cari nota"); clicked => { root.act("open-find-note", []); } }
-            Btn { text: @tr("Ctrl+E Ekspor CSV"); clicked => { root.act("export-report", []); } }
+            if root.full: Btn { text: @tr("Ctrl+E Ekspor CSV"); clicked => { root.act("export-report", []); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
         if root.notice != "" || root.error != "": Notice { text: root.error != "" ? root.error : root.notice; }
-        HorizontalLayout {
+        if root.full: HorizontalLayout {
             spacing: 12px;
             vertical-stretch: 0;
             Figure { title: @tr("Omzet"); value: "Rp " + root.total; }
-            Figure { title: @tr("Laba kotor"); value: "Rp " + root.profit; }
+            if root.show-profit: Figure { title: @tr("Laba kotor"); value: "Rp " + root.profit; }
             Figure { title: @tr("Nota"); value: root.notes-count; }
             Figure { title: @tr("Barang terjual"); value: root.items; }
         }
@@ -72,7 +75,7 @@ export component ReportScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             vertical-stretch: 1;
-            Panel {
+            if root.full: Panel {
                 horizontal-stretch: 1;
                 VerticalLayout {
                     padding: 1px;

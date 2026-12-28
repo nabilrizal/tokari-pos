@@ -159,8 +159,14 @@ fn money_goes_back_only_the_way_it_came() {
     let methods = shop.core.refund_methods(&sale).unwrap();
     assert_eq!(methods, [Method::Cash, Method::Qris]);
     let mut by = |method| {
-        shop.core
-            .correct_by(&shop.s, "123456", &sale, &Correction::Void, "salah", method)
+        shop.core.correct_by(
+            &shop.s,
+            (&shop.s.user_id, "123456"),
+            &sale,
+            &Correction::Void,
+            "salah",
+            method,
+        )
     };
     assert!(by(Method::Card).is_err());
     assert_eq!(by(Method::Qris).unwrap().paid_back, Money(10_000));

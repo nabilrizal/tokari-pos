@@ -83,6 +83,34 @@ pub fn list_active(conn: &Connection) -> Result<Vec<UserRow>, DataError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Everyone, those switched off last.
+pub fn all(conn: &Connection) -> Result<Vec<(UserRow, bool)>, DataError> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS}, active FROM user ORDER BY active DESC, name"
+    ))?;
+    let rows = stmt.query_map([], |r| Ok((from_row(r)?, r.get(7)?)))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub fn update(conn: &Connection, id: &str, name: &str, role: &str) -> Result<(), DataError> {
+    let changed = conn.execute(
+        "UPDATE user SET name = ?2, role = ?3 WHERE id = ?1",
+        (id, name, role),
+    )?;
+    if changed == 0 {
+        return Err(DataError::NotFound);
+    }
+    Ok(())
+}
+
+pub fn set_active(conn: &Connection, id: &str, active: bool) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE user SET active = ?2, failed_count = 0, locked_until = NULL WHERE id = ?1",
+        (id, active),
+    )?;
+    Ok(())
+}
+
 pub fn set_failures(
     conn: &Connection,
     id: &str,

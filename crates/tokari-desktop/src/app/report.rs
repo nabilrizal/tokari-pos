@@ -35,6 +35,9 @@ pub struct ReportView {
     pub date: String,
     /// There is no later day to go to.
     pub today: bool,
+    /// Turnover is shown, and not only the notes.
+    pub full: bool,
+    pub show_profit: bool,
     pub total: String,
     pub notes: String,
     pub items: String,
@@ -76,7 +79,7 @@ fn methods_on(day: &DaySummary) -> String {
 }
 
 /// What the figures of the day leave out or have taken off.
-fn notes_on(day: &DaySummary) -> String {
+fn notes_on(day: &DaySummary, profit: bool) -> String {
     let mut notes = Vec::new();
     if day.voids + day.returns > 0 {
         notes.push(format!(
@@ -86,7 +89,7 @@ fn notes_on(day: &DaySummary) -> String {
             format_rupiah(day.refunds)
         ));
     }
-    if day.without_cost.0 > 0 {
+    if profit && day.without_cost.0 > 0 {
         notes.push(format!(
             "Laba kotor belum menghitung penjualan Rp {} yang modalnya belum diisi.",
             format_rupiah(day.without_cost)
@@ -96,15 +99,15 @@ fn notes_on(day: &DaySummary) -> String {
 }
 
 impl App {
-    pub(super) fn open_report(&mut self) -> Result<(), CoreError> {
-        self.load_report(self.core.today())?;
+    pub(super) fn open_report(&mut self, s: &Session) -> Result<(), CoreError> {
+        self.load_report(s, self.core.today())?;
         self.screen = Screen::Report;
         Ok(())
     }
 
-    fn load_report(&mut self, date: NaiveDate) -> Result<(), CoreError> {
+    fn load_report(&mut self, s: &Session, date: NaiveDate) -> Result<(), CoreError> {
         self.report = Some(Opened {
-            day: self.core.day_report(date)?,
+            day: self.core.day_report(s, date)?,
             selected: 0,
         });
         Ok(())
@@ -115,8 +118,13 @@ impl App {
     }
 
     /// Shows the day with this sale selected, if it is in it.
-    pub(super) fn show_sale(&mut self, date: NaiveDate, sale_id: &str) -> Result<(), CoreError> {
-        self.load_report(date)?;
+    pub(super) fn show_sale(
+        &mut self,
+        s: &Session,
+        date: NaiveDate,
+        sale_id: &str,
+    ) -> Result<(), CoreError> {
+        self.load_report(s, date)?;
         if let Some(report) = &mut self.report {
             let found = report.day.sales.iter().position(|n| n.id == sale_id);
             report.selected = found.unwrap_or(0);
@@ -138,14 +146,14 @@ impl App {
                 Intent::ConfirmPayment => {
                     if self.core.confirm_payment(s, &sale_id)? {
                         if let Some(day) = self.report_day() {
-                            self.show_sale(day, &sale_id)?;
+                            self.show_sale(s, day, &sale_id)?;
                         }
                         self.open_receipt(&sale_id)?;
                         self.notice = "Transfer ditandai sudah masuk.".into();
                     }
                 }
-                Intent::OpenVoid => self.start_correction(&sale_id, true)?,
-                Intent::OpenReturn => self.start_correction(&sale_id, false)?,
+                Intent::OpenVoid => self.start_correction(s, &sale_id, true)?,
+                Intent::OpenReturn => self.start_correction(s, &sale_id, false)?,
                 _ => {}
             }
             return Ok(Vec::new());
@@ -157,8 +165,26 @@ impl App {
             match intent {
                 Intent::FindNote(text) => {
                     let day = self.report_day().unwrap_or(self.core.today());
-                    self.find_note(&text, day)?;
+                    self.find_note(s, &text, day)?;
                 }
+                Intent::Escape => self.dialog = Dialog::None,
+                // Their note cannot be found: scan the goods instead.
+                Intent::OpenBlindReturn => {
+                    self.dialog = Dialog::None;
+                    self.report = None;
+                    self.screen = Screen::Sale;
+                    return self.open_blind_return(s);
+                }
+                _ => {}
+            }
+            return Ok(Vec::new());
+        }
+        if let Dialog::ReturnSlip { return_id, .. } = &self.dialog {
+            match intent {
+                Intent::Reprint => match self.core.print_return(return_id)? {
+                    Some(job) => return Ok(vec![Effect::Print(job)]),
+                    None => self.notice = "Printer belum diatur.".into(),
+                },
                 Intent::Escape => self.dialog = Dialog::None,
                 _ => {}
             }
@@ -182,7 +208,7 @@ impl App {
                     report.day.date.checked_add_days(step)
                 };
                 if let Some(date) = date {
-                    self.load_report(date.min(self.core.today()))?;
+                    self.load_report(s, date.min(self.core.today()))?;
                 }
             }
             Intent::SelectSale(index) => report.selected = index.min(last),
@@ -192,7 +218,14 @@ impl App {
             Intent::OpenSale => {
                 if let Some(sale) = report.day.sales.get(report.selected) {
                     let id = sale.id.clone();
-                    self.open_receipt(&id)?;
+                    if sale.blind {
+                        self.dialog = Dialog::ReturnSlip {
+                            preview: self.core.return_lines(&id)?,
+                            return_id: id,
+                        };
+                    } else {
+                        self.open_receipt(&id)?;
+                    }
                 }
             }
             Intent::OpenFindNote => self.dialog = Dialog::FindNote,
@@ -200,7 +233,7 @@ impl App {
                 let dir = self.output_dir().join("laporan");
                 let date = self.report.as_ref().map(|r| r.day.date);
                 if let Some(date) = date {
-                    let path = self.core.export_day(date, &dir)?;
+                    let path = self.core.export_day(s, date, &dir)?;
                     self.notice = format!("Laporan disimpan: {}", path.display());
                 }
             }
@@ -212,15 +245,26 @@ impl App {
     pub(super) fn report_view(&self) -> Option<ReportView> {
         let Opened { day, selected } = self.report.as_ref()?;
         let whole = |milli: i64| (milli / 1000).to_string();
+        let figure =
+            |f: &dyn Fn(&DaySummary) -> String| day.summary.as_ref().map(f).unwrap_or_default();
         Some(ReportView {
             date: long_date(day.date),
             today: day.date >= self.core.today(),
-            total: format_rupiah(day.summary.total),
-            notes: day.summary.sales.to_string(),
-            items: whole(day.summary.qty.0),
-            profit: format_rupiah(day.summary.profit),
-            profit_note: notes_on(&day.summary),
-            methods: methods_on(&day.summary),
+            full: day.summary.is_some(),
+            show_profit: day.profit,
+            total: figure(&|d| format_rupiah(d.total)),
+            notes: figure(&|d| d.sales.to_string()),
+            items: figure(&|d| whole(d.qty.0)),
+            profit: match day.profit {
+                true => figure(&|d| format_rupiah(d.profit)),
+                false => String::new(),
+            },
+            profit_note: day
+                .summary
+                .as_ref()
+                .map(|d| notes_on(d, day.profit))
+                .unwrap_or_default(),
+            methods: figure(&methods_on),
             best: day
                 .best
                 .iter()
@@ -240,6 +284,7 @@ impl App {
                     total: format_rupiah(n.total),
                     status: match (n.voided, n.refunded.0) {
                         (true, _) => "Batal",
+                        _ if n.blind => "Retur",
                         (false, _) if n.pending => "Menunggu",
                         (false, 0) => "",
                         _ => "Retur",

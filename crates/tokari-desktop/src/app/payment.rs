@@ -214,11 +214,10 @@ impl App {
                 self.dialog = Dialog::Error {
                     message: format!("Transaksi belum tersimpan. {}", message(&e)),
                 };
-                return Ok(vec![Effect::Beep(BeepKind::Error)]);
+                return Ok(vec![Effect::Beep(BeepKind::Refused)]);
             }
         };
-        self.cart.clear();
-        self.selected = 0;
+        self.empty_note();
         let sale = checkout.sale;
         // The sale is saved, so the screen says so even if what follows fails.
         self.dialog = Dialog::Done {

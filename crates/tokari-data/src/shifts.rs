@@ -22,6 +22,7 @@ pub struct Shift {
 pub struct Closed {
     pub at: DateTime<Utc>,
     pub by: String,
+    pub by_id: String,
     pub expected: Money,
     pub counted: Money,
     /// Pieces of each note and coin, like `100000x3,500x2`.
@@ -78,7 +79,7 @@ pub struct Count<'a> {
 }
 
 const COLUMNS: &str = "SELECT s.id, s.opened_at, o.name, s.opening, s.closed_at, c.name,
-        s.expected, s.counted, s.count_detail, s.note
+        s.expected, s.counted, s.count_detail, s.note, s.closed_by
      FROM shift s JOIN user o ON o.id = s.opened_by LEFT JOIN user c ON c.id = s.closed_by";
 
 fn read(r: &Row) -> Result<Shift, DataError> {
@@ -93,6 +94,7 @@ fn read(r: &Row) -> Result<Shift, DataError> {
             Some(at) => Some(Closed {
                 at: parse_time(&at)?,
                 by: r.get(5)?,
+                by_id: r.get(10)?,
                 expected: Money(r.get(6)?),
                 counted: Money(r.get(7)?),
                 detail: r.get(8)?,
@@ -130,6 +132,38 @@ pub fn history(conn: &Connection, limit: usize) -> Result<Vec<Shift>, DataError>
         found.push(read(r)?);
     }
     Ok(found)
+}
+
+/// How the shifts one person closed came out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Balance {
+    pub name: String,
+    pub shifts: i64,
+    /// How many did not match.
+    pub off: i64,
+    /// Never above 0.
+    pub short: Money,
+    pub over: Money,
+}
+
+/// By who closed them, the largest shortage first.
+pub fn balances(conn: &Connection) -> Result<Vec<Balance>, DataError> {
+    let mut stmt = conn.prepare(
+        "SELECT u.name, count(*), sum(s.counted <> s.expected),
+                sum(min(s.counted - s.expected, 0)), sum(max(s.counted - s.expected, 0))
+         FROM shift s JOIN user u ON u.id = s.closed_by
+         WHERE s.closed_at IS NOT NULL GROUP BY u.id ORDER BY 4, u.name",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Balance {
+            name: r.get(0)?,
+            shifts: r.get(1)?,
+            off: r.get(2)?,
+            short: Money(r.get(3)?),
+            over: Money(r.get(4)?),
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Fails with [`DataError::Stale`] if one is already open.

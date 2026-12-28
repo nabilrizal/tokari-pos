@@ -1,0 +1,113 @@
+import { LineEdit } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme } from "theme.slint";
+import { Modal, Label, ErrorText } from "widgets.slint";
+
+// Whose PIN is asked for, and a way to pick someone else.
+export component PinField inherits VerticalLayout {
+    /// Empty for one's own.
+    in property <string> approver;
+    in property <bool> more;
+    out property <string> text: pin.text;
+    callback accepted();
+    callback next();
+
+    public function take-focus() { pin.focus(); }
+
+    spacing: 8px;
+    if root.approver != "": HorizontalLayout {
+        spacing: 12px;
+        Text {
+            text: @tr("Disetujui oleh {}", root.approver);
+            font-size: Theme.body;
+            font-weight: 700;
+            color: Theme.ink;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+        if root.more: Btn { text: @tr("Ctrl+U Orang lain"); clicked => { root.next(); pin.focus(); } }
+    }
+    pin := LineEdit {
+        placeholder-text: root.approver == "" ? @tr("PIN Anda") : @tr("PIN {}", root.approver);
+        font-size: Theme.large;
+        input-type: password;
+        accessible-label: @tr("PIN");
+        accepted => { root.accepted(); self.select-all(); }
+    }
+}
+
+export component AskDialog inherits Modal {
+    in property <string> title;
+    in property <bool> needs-reason;
+    in property <string> approver;
+    in property <bool> more;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 600px;
+
+    function answer() { root.act("answer", [reason.text, pin.text]); }
+    function to-pin() {
+        if (root.approver != "") { pin.take-focus(); } else { root.answer(); }
+    }
+
+    init => { if (root.needs-reason) { reason.focus(); } else { pin.take-focus(); } }
+
+    Text { text: root.title; font-size: Theme.large; color: Theme.ink; wrap: word-wrap; }
+    if root.approver != "": Label { text: @tr("Ini perlu izin. Orang yang berhak mengetik PIN-nya di sini."); }
+    reason := LineEdit {
+        visible: root.needs-reason;
+        height: root.needs-reason ? self.preferred-height : 0px;
+        placeholder-text: @tr("Alasan, contoh tukar uang kecil");
+        font-size: Theme.large;
+        accessible-label: @tr("Alasan");
+        accepted => { root.to-pin(); }
+    }
+    pin := PinField {
+        visible: root.approver != "";
+        height: root.approver != "" ? self.preferred-height : 0px;
+        approver: root.approver;
+        more: root.more;
+        next => { root.act("next-approver", []); }
+        accepted => { root.answer(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Lanjut"); primary: true; clicked => { root.answer(); } }
+    }
+}
+
+export component HandOverDialog inherits Modal {
+    in property <string> next;
+    in property <bool> more;
+    in property <string> error;
+    callback act(string, [string]);
+
+    card-width: 600px;
+    init => { pin.focus(); }
+
+    Text { text: @tr("Serahkan kas ke {}", root.next); font-size: Theme.large; color: Theme.ink; wrap: word-wrap; }
+    Label { text: @tr("Kas ditutup atas nama Anda lalu dibuka lagi dengan uang yang tadi dihitung. Kasir berikutnya mengetik PIN-nya."); }
+    if root.more: HorizontalLayout {
+        alignment: start;
+        Btn { text: @tr("Ctrl+U Orang lain"); clicked => { root.act("next-approver", []); pin.focus(); } }
+    }
+    pin := LineEdit {
+        placeholder-text: @tr("PIN {}", root.next);
+        font-size: Theme.large;
+        input-type: password;
+        accessible-label: @tr("PIN");
+        accepted(text) => { root.act("hand-over", [text]); self.select-all(); }
+    }
+    if root.error != "": ErrorText { text: root.error; }
+    HorizontalLayout {
+        spacing: 8px;
+        Btn { text: @tr("Esc Batal"); clicked => { root.act("escape", []); } }
+        Rectangle { horizontal-stretch: 1; }
+        Btn { text: @tr("Enter Serahkan"); primary: true; clicked => { root.act("hand-over", [pin.text]); } }
+    }
+}

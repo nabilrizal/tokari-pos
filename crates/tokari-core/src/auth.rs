@@ -2,8 +2,9 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use chrono::Duration;
 use tokari_data::{audit, settings, users};
 
+use crate::access::Grant;
 use crate::config::to_json;
-use crate::{Core, CoreError, PrinterConfig, StoreProfile};
+use crate::{Core, CoreError, PrinterConfig, Role, StoreProfile};
 
 const MAX_ATTEMPTS: u32 = 5;
 const LOCK_SECONDS: i64 = 30;
@@ -21,15 +22,16 @@ pub struct SetupInput {
 pub struct Session {
     pub user_id: String,
     pub user_name: String,
+    pub(crate) grant: Option<Grant>,
 }
 
 #[derive(Clone, Copy)]
-enum Secret {
+pub(crate) enum Secret {
     Pin,
     Recovery,
 }
 
-fn check_pin_format(pin: &str) -> Result<(), CoreError> {
+pub(crate) fn check_pin_format(pin: &str) -> Result<(), CoreError> {
     if pin.len() == 6 && pin.bytes().all(|b| b.is_ascii_digit()) {
         Ok(())
     } else {
@@ -37,7 +39,7 @@ fn check_pin_format(pin: &str) -> Result<(), CoreError> {
     }
 }
 
-fn hash(secret: &str) -> Result<String, CoreError> {
+pub(crate) fn hash(secret: &str) -> Result<String, CoreError> {
     Argon2::default()
         .hash_password(secret.as_bytes())
         .map(|h| h.to_string())
@@ -67,7 +69,7 @@ impl Core {
         Ok(users::list_active(self.db.read())?.is_empty())
     }
 
-    /// Creates the store and its admin. Returns the recovery code, which is
+    /// Creates the store and its owner. Returns the recovery code, which is
     /// shown once and only its hash is kept.
     pub fn setup(&mut self, input: SetupInput) -> Result<String, CoreError> {
         if !self.needs_setup()? {
@@ -86,7 +88,7 @@ impl Core {
         let user = users::UserRow {
             id: uuid::Uuid::now_v7().to_string(),
             name,
-            role: "admin".into(),
+            role: Role::Owner.code().into(),
             pin_hash: hash(&input.pin)?,
             recovery_hash: Some(hash(&code)?),
             failed_count: 0,
@@ -124,12 +126,8 @@ impl Core {
         Ok(Session {
             user_id: user.id,
             user_name: user.name,
+            grant: None,
         })
-    }
-
-    /// Asks the signed-in user for their PIN again before something weighty.
-    pub(crate) fn confirm_pin(&mut self, s: &Session, pin: &str) -> Result<(), CoreError> {
-        self.verify(&s.user_id, pin, Secret::Pin).map(|_| ())
     }
 
     pub fn reset_pin(
@@ -139,6 +137,12 @@ impl Core {
         new_pin: &str,
     ) -> Result<(), CoreError> {
         check_pin_format(new_pin)?;
+        if users::get(self.db.read(), user_id)?.recovery_hash.is_none() {
+            return Err(CoreError::InvalidInput(
+                "Pengguna ini tidak punya kode pemulihan. Minta pemilik atau admin mengganti PIN \
+                 di Pengaturan, Pengguna.",
+            ));
+        }
         let user = self.verify(user_id, &plain_code(recovery), Secret::Recovery)?;
         let pin_hash = hash(new_pin)?;
         let now = self.clock.now();
@@ -150,7 +154,7 @@ impl Core {
     }
 
     /// Checks a PIN or recovery code. Both share one failure counter and lock.
-    fn verify(
+    pub(crate) fn verify(
         &mut self,
         user_id: &str,
         given: &str,

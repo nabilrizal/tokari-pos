@@ -13,6 +13,7 @@ fn setup_input(printer: PrinterConfig) -> SetupInput {
             terminal: "K01".into(),
             require_shift: false,
             credit_days: 30,
+            auto_drawer: false,
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),
@@ -116,7 +117,7 @@ fn scan_known_adds_line() {
 fn scan_unknown_opens_quick_add_then_adds_to_cart() {
     let mut app = app();
     let effects = scan(&mut app, "089686386219");
-    assert!(matches!(effects[..], [Effect::Beep(BeepKind::Error)]));
+    assert!(matches!(effects[..], [Effect::Beep(BeepKind::Unknown)]));
     assert_eq!(
         app.view().dialog,
         Dialog::QuickAdd {
@@ -1077,6 +1078,7 @@ fn dus(barcode: &str) -> ProductExtras {
         pack_price: "130.000".into(),
         pack_barcode: barcode.into(),
         min_stock: "10".into(),
+        ..Default::default()
     }
 }
 
@@ -1895,4 +1897,434 @@ fn a_running_report_and_a_drop_leave_the_drawer_open() {
     assert!(cash.open);
     assert_eq!(cash.moves[0].amount, "-50.000");
     assert_eq!(cash.moves[0].reason, "Setor: pemilik");
+}
+
+const PIN: &str = "123456";
+
+/// Adds a user and signs them in.
+fn sign_in(app: &mut App, name: &str, role: tokari_core::Role) {
+    let owner = app.session.clone().unwrap();
+    app.core.save_user(&owner, None, name, role, PIN).unwrap();
+    switch(app, name);
+}
+
+fn switch(app: &mut App, name: &str) {
+    if app.screen != Screen::Login {
+        app.handle(Intent::Logout);
+    }
+    let users = app.view().users;
+    let user_id = users.iter().find(|u| u.1 == name).unwrap().0.clone();
+    app.handle(Intent::Login {
+        user_id,
+        pin: PIN.into(),
+    });
+}
+
+fn answer(app: &mut App, reason: &str, pin: &str) -> Vec<Effect> {
+    app.handle(Intent::Answer {
+        reason: reason.into(),
+        pin: pin.into(),
+    })
+}
+
+fn receipt_printer() -> PrinterConfig {
+    PrinterConfig::Windows {
+        name: "Tidak ada".into(),
+        paper: Paper::Mm58,
+    }
+}
+
+#[test]
+fn a_count_before_the_star_goes_to_the_next_item_only() {
+    let mut app = app();
+    scan(&mut app, "12*");
+    assert_eq!(app.view().times, "12 x");
+    scan(&mut app, INDOMIE);
+    assert_eq!(app.view().rows[0].qty, "12");
+    scan(&mut app, INDOMIE);
+    assert_eq!(app.view().rows[0].qty, "13");
+    scan(&mut app, &format!("5*{INDOMIE}"));
+    assert_eq!(app.view().rows[0].qty, "18");
+    app.handle(Intent::Undo);
+    assert_eq!(app.view().rows[0].qty, "13");
+
+    scan(&mut app, "3*");
+    app.handle(Intent::Escape);
+    assert_eq!(
+        (app.view().times.as_str(), app.view().dialog),
+        ("", Dialog::None)
+    );
+    assert!(matches!(
+        scan(&mut app, "0*")[..],
+        [Effect::Beep(BeepKind::Refused)]
+    ));
+}
+
+#[test]
+fn the_three_outcomes_of_a_scan_sound_different() {
+    let mut app = app();
+    let sound = |effects: Vec<Effect>| match effects[..] {
+        [Effect::Beep(kind)] => kind,
+        _ => panic!("no sound"),
+    };
+    assert_eq!(sound(scan(&mut app, INDOMIE)), BeepKind::Ok);
+    assert_eq!(sound(scan(&mut app, "8999999999999")), BeepKind::Unknown);
+    app.handle(Intent::Escape);
+    let full = sound(scan(&mut app, &format!("9999*{INDOMIE}")));
+    assert_eq!(full, BeepKind::Refused);
+}
+
+#[test]
+fn five_hundred_scans_in_a_row_all_count_and_are_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let mut app = app_on(Db::open(&path).unwrap(), PrinterConfig::None);
+    let start = std::time::Instant::now();
+    for _ in 0..500 {
+        scan(&mut app, INDOMIE);
+    }
+    println!("500 scans in {:?}", start.elapsed());
+    assert_eq!(app.view().rows[0].qty, "500");
+    drop(app);
+
+    // As after a power cut: nothing was closed or signed out.
+    let core = Core::new(Db::open(&path).unwrap(), Box::new(SystemClock));
+    let mut app = App::new(core, std::env::temp_dir()).unwrap();
+    switch(&mut app, "Admin");
+    let view = app.view();
+    assert_eq!((view.rows[0].qty.as_str(), view.rows.len()), ("500", 1));
+    assert!(view.notice.contains("dibuka lagi"), "{}", view.notice);
+    pay(&mut app, "");
+    assert_eq!(sales(&app), 1);
+    assert!(app.core.open_note().unwrap().lines().is_empty());
+}
+
+#[test]
+fn notes_are_held_by_name_and_called_back() {
+    let mut app = app();
+    app.handle(Intent::OpenHold);
+    assert!(app.view().notice.contains("Tidak ada"));
+    for (name, qty) in [("Bu Ani", "2*"), ("", "3*")] {
+        scan(&mut app, qty);
+        scan(&mut app, INDOMIE);
+        app.handle(Intent::OpenHold);
+        assert_eq!(app.view().dialog, Dialog::Hold);
+        app.handle(Intent::Hold(name.into()));
+        assert!(app.view().rows.is_empty());
+    }
+    assert_eq!(app.view().held_count, 2);
+    app.handle(Intent::OpenHold);
+    let view = app.view();
+    assert_eq!(view.held[0].name, "Bu Ani");
+    assert!(view.held[1].name.starts_with("Nota "));
+    app.handle(Intent::Recall);
+    assert_eq!(app.view().rows[0].qty, "2");
+    assert_eq!(app.view().held_count, 1);
+    // A second Enter does nothing more.
+    app.handle(Intent::Recall);
+    pay(&mut app, "");
+    app.handle(Intent::CloseDone);
+
+    app.handle(Intent::OpenHold);
+    app.handle(Intent::OpenDiscard);
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().dialog, Dialog::Held);
+    app.handle(Intent::OpenDiscard);
+    app.handle(Intent::ConfirmDiscard);
+    assert_eq!(
+        (app.view().held_count, app.view().dialog),
+        (0, Dialog::None)
+    );
+    assert!(actions(&app).contains(&"note.discarded".to_string()));
+}
+
+#[test]
+fn quick_keys_follow_the_products_marked_for_them() {
+    let mut app = app();
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::PickProduct(0));
+    let id = app.view().editing.unwrap().id;
+    app.handle(Intent::SaveProduct {
+        id: Some(id),
+        name: "Indomie".into(),
+        price: "3.500".into(),
+        barcode: INDOMIE.into(),
+        extras: ProductExtras {
+            alias: "supermi".into(),
+            quick: true,
+            ..Default::default()
+        },
+    });
+    app.handle(Intent::Search("supermi".into()));
+    assert!(app.view().products[0].extras.quick);
+    app.handle(Intent::Back);
+    assert_eq!(app.view().quick, ["Indomie"]);
+    scan(&mut app, "4*");
+    app.handle(Intent::Quick(0));
+    app.handle(Intent::Quick(7));
+    assert_eq!(app.view().rows[0].qty, "4");
+}
+
+#[test]
+fn a_cashier_sees_only_what_a_cashier_may() {
+    let mut app = app();
+    scan(&mut app, INDOMIE);
+    pay(&mut app, "");
+    app.handle(Intent::CloseDone);
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::PickProduct(0));
+    let id = app.view().editing.unwrap().id;
+    app.handle(Intent::OpenStockIn(id.clone()));
+    app.handle(Intent::StockIn {
+        count: "10".into(),
+        price: "2500".into(),
+    });
+    assert_eq!(app.view().editing.unwrap().average, "2.500");
+    app.handle(Intent::Back);
+
+    sign_in(&mut app, "Sari", tokari_core::Role::Cashier);
+    app.handle(Intent::OpenSettings);
+    assert_eq!(app.view().screen, Screen::Sale);
+    assert!(app.view().error.contains("admin dan pemilik"));
+    app.handle(Intent::OpenReport);
+    let report = app.view().report.unwrap();
+    assert!(!report.full && report.total.is_empty() && report.profit.is_empty());
+    assert!(report.best.is_empty());
+    assert_eq!(report.sales.len(), 1);
+    app.handle(Intent::ExportReport);
+    assert!(app.view().error.contains("pemilik"));
+    app.handle(Intent::Back);
+
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::PickProduct(0));
+    assert_eq!(app.view().editing.unwrap().average, "");
+    app.handle(Intent::SaveProduct {
+        id: Some(id),
+        name: "Indomie".into(),
+        price: "1".into(),
+        barcode: INDOMIE.into(),
+        extras: Default::default(),
+    });
+    assert!(app.view().error.contains("harganya"));
+    app.handle(Intent::Back);
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("0".into()));
+    app.handle(Intent::OpenXReport);
+    assert_eq!(app.view().dialog, Dialog::None);
+    app.handle(Intent::OpenBalances);
+    assert_eq!(app.view().dialog, Dialog::None);
+}
+
+#[test]
+fn stock_keepers_start_at_the_products_and_ask_to_count() {
+    let mut app = app();
+    sign_in(&mut app, "Gudang", tokari_core::Role::Stock);
+    assert_eq!(app.view().screen, Screen::Products);
+    app.handle(Intent::Back);
+    app.handle(Intent::Escape);
+    assert_eq!(app.view().screen, Screen::Products);
+    app.handle(Intent::PickProduct(0));
+    let id = app.view().editing.unwrap().id;
+    app.handle(Intent::OpenStockCount(id));
+    app.handle(Intent::StockCount {
+        packs: "".into(),
+        pieces: "7".into(),
+    });
+    assert!(matches!(
+        app.view().dialog,
+        Dialog::Ask { reason: false, .. }
+    ));
+    assert_eq!(app.view().approver, "Admin");
+    answer(&mut app, "", "000000");
+    assert!(app.view().error.contains("PIN salah"));
+    assert_eq!(app.view().editing.unwrap().stock, "");
+    answer(&mut app, "", PIN);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert_eq!(app.view().editing.unwrap().stock, "7 pcs");
+    app.handle(Intent::Logout);
+    assert_eq!(app.view().screen, Screen::Login);
+}
+
+#[test]
+fn a_cashier_adds_an_unknown_product_with_leave() {
+    let mut app = app();
+    sign_in(&mut app, "Sari", tokari_core::Role::Cashier);
+    scan(&mut app, "2*8991002101654");
+    app.handle(Intent::QuickAdd {
+        name: "Teh".into(),
+        price: "4000".into(),
+    });
+    assert!(matches!(app.view().dialog, Dialog::Ask { .. }));
+    app.handle(Intent::Escape);
+    assert!(matches!(app.view().dialog, Dialog::QuickAdd { .. }));
+    app.handle(Intent::QuickAdd {
+        name: "Teh".into(),
+        price: "4000".into(),
+    });
+    answer(&mut app, "", PIN);
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert_eq!(app.view().rows[0].qty, "2");
+    // The leave was for that one only.
+    scan(&mut app, "8991002101630");
+    app.handle(Intent::QuickAdd {
+        name: "Kopi".into(),
+        price: "4000".into(),
+    });
+    assert!(matches!(app.view().dialog, Dialog::Ask { .. }));
+}
+
+#[test]
+fn a_cashier_cancels_a_note_with_someone_elses_pin() {
+    let mut app = app();
+    sign_in(&mut app, "Budi", tokari_core::Role::Supervisor);
+    switch(&mut app, "Admin");
+    sign_in(&mut app, "Sari", tokari_core::Role::Cashier);
+    scan(&mut app, INDOMIE);
+    pay(&mut app, "");
+    app.handle(Intent::CloseDone);
+    app.handle(Intent::OpenReport);
+    app.handle(Intent::OpenSale);
+    app.handle(Intent::OpenVoid);
+    assert_eq!(app.view().approver, "Admin");
+    assert!(app.view().more_approvers);
+    app.handle(Intent::NextApprover);
+    assert_eq!(app.view().approver, "Budi");
+    app.handle(Intent::Approve {
+        reason: "salah".into(),
+        pin: PIN.into(),
+    });
+    assert!(app.view().notice.contains("Kembalikan uang"));
+    assert_eq!(app.view().report.unwrap().sales[0].status, "Batal");
+}
+
+#[test]
+fn goods_come_back_without_a_note() {
+    let mut app = app();
+    app.handle(Intent::OpenFindNote);
+    app.handle(Intent::OpenBlindReturn);
+    assert_eq!(app.view().screen, Screen::Sale);
+    assert!(app.view().notice.contains("Ctrl+J"));
+    scan(&mut app, INDOMIE);
+    app.handle(Intent::OpenBlindReturn);
+    let view = app.view().correction.unwrap();
+    assert!(view.blind && view.restocked);
+    assert_eq!(view.refund, "3.500");
+    app.handle(Intent::Approve {
+        reason: "".into(),
+        pin: PIN.into(),
+    });
+    assert!(app.view().error.contains("alasan"));
+    app.handle(Intent::Approve {
+        reason: "struk hilang".into(),
+        pin: PIN.into(),
+    });
+    assert_eq!(app.view().dialog, Dialog::None);
+    assert!(app.view().rows.is_empty());
+    assert!(app.view().notice.contains("3.500"));
+    app.handle(Intent::OpenReport);
+    let report = app.view().report.unwrap();
+    assert_eq!(
+        (report.total.as_str(), report.sales[0].status.as_str()),
+        ("-3.500", "Retur")
+    );
+    app.handle(Intent::OpenSale);
+    assert!(matches!(app.view().dialog, Dialog::ReturnSlip { .. }));
+}
+
+#[test]
+fn the_drawer_opens_only_with_a_reason() {
+    let mut app = app_on(Db::open_in_memory().unwrap(), receipt_printer());
+    app.handle(Intent::OpenDrawer);
+    assert!(matches!(
+        app.view().dialog,
+        Dialog::Ask { reason: true, .. }
+    ));
+    assert_eq!(app.view().approver, "");
+    answer(&mut app, "", "");
+    assert!(app.view().error.contains("alasan"));
+    app.handle(Intent::OpenDrawer);
+    let job = job_of(answer(&mut app, "tukar uang", ""));
+    assert!(job.open_drawer && job.lines.is_empty());
+    let log = app.core.audit_entries().unwrap();
+    assert!(log.contains(&("drawer.opened".into(), Some("tukar uang".into()))));
+
+    sign_in(&mut app, "Sari", tokari_core::Role::Cashier);
+    app.handle(Intent::OpenDrawer);
+    assert_eq!(app.view().approver, "Admin");
+    answer(&mut app, "", PIN);
+    assert!(app.view().error.contains("alasan"));
+    job_of(answer(&mut app, "tukar uang", PIN));
+}
+
+fn count_hundreds(app: &mut App, hundreds: &str) {
+    let mut typed = vec![String::new(); 10];
+    typed[0] = hundreds.into();
+    app.handle(Intent::CashCount(typed));
+}
+
+#[test]
+fn the_drawer_is_handed_to_the_next_cashier() {
+    let mut app = app();
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenShift("150000".into()));
+    app.handle(Intent::OpenHandOver);
+    assert!(app.view().error.contains("Belum ada kasir lain"));
+    app.handle(Intent::Back);
+    sign_in(&mut app, "Sari", tokari_core::Role::Cashier);
+    app.handle(Intent::OpenCash);
+    app.handle(Intent::OpenHandOver);
+    count_hundreds(&mut app, "1");
+    assert!(matches!(app.view().dialog, Dialog::CashDiff { .. }));
+    app.handle(Intent::CloseShift("".into()));
+    assert!(app.view().error.contains("alasan"));
+    app.handle(Intent::CloseShift("tidak tahu".into()));
+    assert_eq!(app.view().dialog, Dialog::HandOver);
+    app.handle(Intent::HandOver("999999".into()));
+    assert!(app.view().error.contains("PIN salah"));
+    app.handle(Intent::HandOver(PIN.into()));
+    let view = app.view();
+    assert_eq!(view.user_name, "Admin");
+    assert!(matches!(view.dialog, Dialog::ShiftReport { .. }));
+    let cash = view.cash.unwrap();
+    assert!(cash.open && cash.opened.contains("Admin") && cash.opened.contains("100.000"));
+    app.handle(Intent::Escape);
+    app.handle(Intent::OpenBalances);
+    let sum = app.view().balances[0].clone();
+    assert_eq!((sum.name.as_str(), sum.short.as_str()), ("Sari", "-50.000"));
+}
+
+#[test]
+fn users_are_added_and_switched_off_on_their_screen() {
+    let mut app = app();
+    app.handle(Intent::OpenSettings);
+    app.handle(Intent::OpenUsers);
+    let staff = app.view().staff.unwrap();
+    assert_eq!((staff.rows.len(), staff.access.len()), (1, 4));
+    app.handle(Intent::NewUser);
+    let staff = app.view().staff.unwrap();
+    assert_eq!(
+        (staff.id.as_str(), staff.roles[staff.role].as_str()),
+        ("", "Kasir")
+    );
+    app.handle(Intent::SaveUser {
+        id: "".into(),
+        name: "Sari".into(),
+        role: staff.role,
+        pin: "12".into(),
+    });
+    assert!(app.view().error.contains("6 angka"));
+    app.handle(Intent::SaveUser {
+        id: "".into(),
+        name: "Sari".into(),
+        role: staff.role,
+        pin: PIN.into(),
+    });
+    assert_eq!(app.view().staff.unwrap().name, "Sari");
+    app.handle(Intent::ToggleUser);
+    assert!(!app.view().staff.unwrap().active);
+    assert_eq!(app.view().users.len(), 1);
+    app.handle(Intent::ToggleAccess(2));
+    assert!(app.view().staff.unwrap().access[2]);
+    app.handle(Intent::Back);
+    assert_eq!(app.view().screen, Screen::Settings);
 }

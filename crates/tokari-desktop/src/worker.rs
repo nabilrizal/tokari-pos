@@ -8,8 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::app::{
-    App, BeepKind, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect,
-    ImportView, Intent, PayView, ProductView, ReportView, Screen, ViewState,
+    App, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect, ImportView, Intent,
+    PayView, ProductView, ReportView, Screen, UsersView, ViewState,
 };
 use crate::platform;
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
@@ -19,8 +19,9 @@ use tokari_domain::{Method, format_rupiah};
 use tokari_print::Line;
 
 use crate::ui::{
-    BestItem, CashMoveItem, CustomerItem, DebtItem, FailureItem, LineRow, MainWindow, MoveItem,
-    NoteItem, PartItem, ProductItem, ReceiptLine, ReturnItem, ShiftItem,
+    BalanceItem, BestItem, CashMoveItem, CustomerItem, DebtItem, FailureItem, HeldItem, LineRow,
+    MainWindow, MoveItem, NoteItem, PartItem, ProductItem, ReceiptLine, ReturnItem, Rights,
+    ShiftItem, UserItem,
 };
 
 pub enum Msg {
@@ -185,9 +186,7 @@ pub fn spawn(
                                 // job then stays pending and is marked at start.
                                 let _ = print_tx.send(job);
                             }
-                            Effect::Beep(BeepKind::Error) => platform::error_sound(),
-                            // The scanner already beeps.
-                            Effect::Beep(BeepKind::Ok) => {}
+                            Effect::Beep(kind) => platform::beep(kind),
                         }
                     }
                 }
@@ -245,6 +244,7 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
         ui.set_address(store.address.as_str().into());
         ui.set_terminal(store.terminal.as_str().into());
         ui.set_require_shift(store.require_shift);
+        ui.set_auto_drawer(store.auto_drawer);
         ui.set_credit_days(store.credit_days.to_string().into());
     }
     let paper_index = |p: &Paper| i32::from(*p == Paper::Mm80);
@@ -279,6 +279,8 @@ fn receipt(lines: &[Line]) -> ModelRc<ReceiptLine> {
 fn fill_report(ui: &MainWindow, report: &ReportView) {
     ui.set_report_date(report.date.as_str().into());
     ui.set_report_today(report.today);
+    ui.set_report_full(report.full);
+    ui.set_report_show_profit(report.show_profit);
     ui.set_report_total(report.total.as_str().into());
     ui.set_report_notes(report.notes.as_str().into());
     ui.set_report_items(report.items.as_str().into());
@@ -302,6 +304,7 @@ fn fill_report(ui: &MainWindow, report: &ReportView) {
 
 fn fill_correction(ui: &MainWindow, view: &CorrectionView) {
     ui.set_voiding(view.void);
+    ui.set_blind(view.blind);
     ui.set_return_items(model(view.rows.iter().map(|r| ReturnItem {
         name: r.name.as_str().into(),
         price: r.price.as_str().into(),
@@ -390,6 +393,62 @@ fn fill_import(ui: &MainWindow, import: &ImportView) {
     ui.set_import_update(import.update_existing);
 }
 
+/// What depends on who is signed in, and what others may do for them.
+fn fill_team(ui: &MainWindow, view: &ViewState) {
+    let r = view.rights;
+    ui.set_rights(Rights {
+        sell: r.sell,
+        price: r.price,
+        cost: r.cost,
+        receive: r.receive,
+        reports: r.reports,
+        cash_reports: r.cash_reports,
+        credit: r.credit,
+        manage: r.manage,
+    });
+    ui.set_times(view.times.as_str().into());
+    ui.set_quick(strings(view.quick.iter().cloned()));
+    ui.set_held_count(view.held_count as i32);
+    ui.set_held(model(view.held.iter().map(|h| HeldItem {
+        name: h.name.as_str().into(),
+        what: h.what.as_str().into(),
+        total: h.total.as_str().into(),
+    })));
+    ui.set_held_selected(view.held_selected as i32);
+    ui.set_approver(view.approver.as_str().into());
+    ui.set_more_approvers(view.more_approvers);
+    ui.set_handing(view.handing);
+    ui.set_balances(model(view.balances.iter().map(|b| BalanceItem {
+        name: b.name.as_str().into(),
+        shifts: b.shifts.as_str().into(),
+        short: b.short.as_str().into(),
+        over: b.over.as_str().into(),
+    })));
+    if let Some(staff) = &view.staff {
+        fill_users(ui, staff, view.user_loads);
+    }
+}
+
+fn fill_users(ui: &MainWindow, view: &UsersView, loads: u32) {
+    ui.set_users(model(view.rows.iter().map(|u| UserItem {
+        name: u.name.as_str().into(),
+        role: u.role.as_str().into(),
+        active: u.active,
+    })));
+    ui.set_user_selected(view.selected as i32);
+    ui.set_user_id(view.id.as_str().into());
+    ui.set_user_active(view.active);
+    ui.set_user_roles(strings(view.roles.iter().cloned()));
+    ui.set_user_access(model(view.access.iter().copied()));
+    // Only when someone is newly opened, so typing is not overwritten.
+    if loads as i32 != ui.get_user_loads() {
+        ui.set_form_user(view.name.as_str().into());
+        ui.set_form_role(view.role as i32);
+        ui.set_form_pin("".into());
+        ui.set_user_loads(loads as i32);
+    }
+}
+
 pub fn apply(ui: &MainWindow, frame: Frame) {
     let view = frame.view;
     let screen = match &view.screen {
@@ -405,6 +464,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Screen::Report => "report",
         Screen::Cash => "cash",
         Screen::Customers => "customers",
+        Screen::Users => "users",
     };
     let dialog = match &view.dialog {
         Dialog::None => "",
@@ -466,6 +526,23 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         Dialog::FindNote => "find-note",
         Dialog::ReturnItems => "return-items",
         Dialog::Approve => "approve",
+        Dialog::Ask { title, reason } => {
+            ui.set_ask_title(title.as_str().into());
+            ui.set_ask_reason(*reason);
+            "ask"
+        }
+        Dialog::Hold => "hold",
+        Dialog::Held => "held",
+        Dialog::ConfirmDiscard { name } => {
+            ui.set_discard_name(name.as_str().into());
+            "discard"
+        }
+        Dialog::HandOver => "hand-over",
+        Dialog::Balances => "balances",
+        Dialog::ReturnSlip { preview, .. } => {
+            ui.set_preview(receipt(preview));
+            "shift-report"
+        }
         Dialog::CashMove { kind } => {
             let kind = match kind {
                 CashKind::In => "in",
@@ -545,6 +622,8 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         ui.set_form_pack_price(product.extras.pack_price.as_str().into());
         ui.set_form_pack_barcode(product.extras.pack_barcode.as_str().into());
         ui.set_form_min_stock(product.extras.min_stock.as_str().into());
+        ui.set_form_alias(product.extras.alias.as_str().into());
+        ui.set_form_quick(product.extras.quick);
         ui.set_edit_id(product.id.as_str().into());
         ui.set_edits(view.edits as i32);
     }
@@ -581,6 +660,7 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     if let Some(import) = &view.import {
         fill_import(ui, import);
     }
+    fill_team(ui, &view);
     ui.set_busy(false);
     // Screen and dialog last, so what they show is already in place.
     ui.set_screen(screen.into());

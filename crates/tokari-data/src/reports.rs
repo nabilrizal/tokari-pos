@@ -49,6 +49,8 @@ pub struct SaleHead {
     pub refunded: Money,
     /// Money is still awaited.
     pub pending: bool,
+    /// Goods brought back without their note; `id` is that of the return.
+    pub blind: bool,
 }
 
 /// Goods sold, or brought back with a negative quantity and amount.
@@ -100,13 +102,12 @@ pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataErr
         |r| Ok((Money(r.get(0)?), r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
     )?;
     let (qty_back, profit_back, without_cost_back): (i64, i64, i64) = conn.query_row(
-        "SELECT coalesce(sum(r.qty_milli * i.factor_milli / 1000), 0),
+        "SELECT coalesce(sum(r.qty_milli * r.factor_milli / 1000), 0),
                 coalesce(sum(r.amount - CASE WHEN r.restocked THEN r.cost
                                              WHEN r.cost IS NOT NULL THEN 0 END), 0),
                 coalesce(sum(CASE WHEN r.cost IS NULL THEN r.amount END), 0)
          FROM sale_return b
-         JOIN sale_return_item r ON r.return_id = b.id
-         JOIN sale_item i ON i.id = r.sale_item_id WHERE b.business_date = ?1",
+         JOIN sale_return_item r ON r.return_id = b.id WHERE b.business_date = ?1",
         [key(date)],
         |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
@@ -139,11 +140,10 @@ pub fn best_sellers(
            FROM sale s JOIN sale_item i ON i.sale_id = s.id
            WHERE s.business_date = ?1
            UNION ALL
-           SELECT i.product_unit_id, i.name, i.unit_name, -r.qty_milli,
-                  -r.qty_milli * i.factor_milli, -r.amount, 0
+           SELECT r.product_unit_id, r.name, r.unit_name, -r.qty_milli,
+                  -r.qty_milli * r.factor_milli, -r.amount, 0
            FROM sale_return b
            JOIN sale_return_item r ON r.return_id = b.id
-           JOIN sale_item i ON i.id = r.sale_item_id
            WHERE b.business_date = ?1)
          GROUP BY unit HAVING sum(qty) > 0
          ORDER BY sum(pieces) DESC, sum(amount) DESC, name LIMIT ?2",
@@ -181,7 +181,32 @@ pub fn sales_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SaleHead>, Dat
             voided: r.get(5)?,
             refunded: Money(r.get(6)?),
             pending: r.get(7)?,
+            blind: false,
         });
+    }
+    let mut stmt = conn.prepare(
+        "SELECT b.id, b.number, b.created_at, u.name, b.total
+         FROM sale_return b JOIN user u ON u.id = b.user_id
+         WHERE b.business_date = ?1 AND b.sale_id IS NULL",
+    )?;
+    let mut rows = stmt.query([key(date)])?;
+    let sales = found.len();
+    while let Some(r) = rows.next()? {
+        found.push(SaleHead {
+            id: r.get(0)?,
+            number: r.get(1)?,
+            created_at: parse_time(&r.get::<_, String>(2)?)?,
+            cashier: r.get(3)?,
+            total: Money(-r.get::<_, i64>(4)?),
+            voided: false,
+            refunded: Money(0),
+            pending: false,
+            blind: true,
+        });
+    }
+    if found.len() > sales {
+        // Ids are made in order of time, so they place the two kinds together.
+        found.sort_by(|a, b| b.id.cmp(&a.id));
     }
     Ok(found)
 }
@@ -194,15 +219,14 @@ pub fn lines_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SoldLine>, Dat
                 i.unit_price, i.subtotal, i.cost, NULL, NULL
          FROM sale s JOIN user u ON u.id = s.user_id JOIN sale_item i ON i.sale_id = s.id
          WHERE s.business_date = ?1 ORDER BY s.rowid, i.line_no",
-        "SELECT b.number, b.created_at, u.name, i.name, i.unit_name, -r.qty_milli,
-                i.unit_price, -r.amount,
+        "SELECT b.number, b.created_at, u.name, r.name, r.unit_name, -r.qty_milli,
+                r.unit_price, -r.amount,
                 CASE WHEN r.restocked THEN -r.cost WHEN r.cost IS NOT NULL THEN 0 END,
                 b.kind, b.reason
          FROM sale_return b
          JOIN user u ON u.id = b.user_id
          JOIN sale_return_item r ON r.return_id = b.id
-         JOIN sale_item i ON i.id = r.sale_item_id
-         WHERE b.business_date = ?1 ORDER BY b.rowid, i.line_no",
+         WHERE b.business_date = ?1 ORDER BY b.rowid, r.rowid",
     ] {
         let mut stmt = conn.prepare(query)?;
         let mut rows = stmt.query([key(date)])?;

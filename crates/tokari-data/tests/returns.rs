@@ -2,7 +2,7 @@
 
 use chrono::{NaiveDate, Utc};
 use tokari_data::products::{self, PackInput, ProductInput, ProductRow};
-use tokari_data::returns::{self, Goods, NewReturn, ReturnHead, ReturnKind};
+use tokari_data::returns::{self, BlindReturn, Goods, NewReturn, ReturnHead, ReturnKind};
 use tokari_data::sales::{self, NewSale};
 use tokari_data::shifts::{self, CashKind, Count};
 use tokari_data::stock::{self, By, MoveKind};
@@ -26,7 +26,7 @@ fn add_user(db: &Db) {
         &users::UserRow {
             id: "u1".into(),
             name: "Admin".into(),
-            role: "admin".into(),
+            role: "owner".into(),
             pin_hash: "h".into(),
             recovery_hash: None,
             failed_count: 0,
@@ -117,6 +117,7 @@ fn correct(
                 terminal: "K01",
                 business_date: date,
                 by: by(),
+                approved_by: None,
                 sale_id,
                 reason: "salah barang",
                 goods,
@@ -368,4 +369,92 @@ fn a_0_4_shop_is_upgraded_with_its_stock_moves() {
     assert_eq!(broken, 0);
     bring_back(&mut db, day(29), "s", 0, 3, true).unwrap();
     assert_eq!(stock::level(db.read(), "p").unwrap().stock, Qty(10_000));
+}
+
+#[test]
+fn goods_come_back_without_their_note() {
+    let (mut db, p) = shop();
+    db.write(|c| shifts::open(c, Money(50_000), by())).unwrap();
+    sell(&mut db, day(28), &[piece(&p, 5)]);
+    let lines = [boxes(&p, 1), piece(&p, 2)];
+    let new = |restocked| BlindReturn {
+        terminal: "K01",
+        business_date: day(28),
+        by: by(),
+        approved_by: Some("u1"),
+        reason: "struk hilang",
+        lines: &lines,
+        restocked,
+    };
+    let made = db.write(|c| returns::save_blind(c, &new(true))).unwrap();
+    assert_eq!(made.head.number, "K01-261228-R001");
+    assert_eq!(made.head.paid_back, Money(137_000));
+    assert_eq!(made.approved_by.as_deref(), Some("Admin"));
+    assert_eq!(made.items.len(), 2);
+    let on_hand = |db: &Db| stock::level(db.read(), &p.product_id).unwrap().stock;
+    assert_eq!(on_hand(&db), Qty::units(100 - 5 + 42));
+
+    let summary = reports::summary(db.read(), day(28)).unwrap();
+    assert_eq!(summary.total, Money(17_500 - 137_000));
+    assert_eq!((summary.sales, summary.returns), (1, 1));
+    // 5 pieces earned 1.000 each; 42 that cost 2.500 went for 137.000.
+    assert_eq!(summary.profit, Money(5_000 - (137_000 - 105_000)));
+    let shift = shifts::current(db.read()).unwrap().unwrap();
+    let left = shifts::expected(db.read(), &shift).unwrap();
+    assert_eq!(left, Money(50_000 + 17_500 - 137_000));
+    let heads = reports::sales_on(db.read(), day(28)).unwrap();
+    assert!(heads.iter().any(|h| h.blind && h.total == Money(-137_000)));
+    let exported = reports::lines_on(db.read(), day(28)).unwrap();
+    assert_eq!(exported.iter().map(|l| l.subtotal.0).sum::<i64>(), -119_500);
+
+    // Broken goods stay out, and all they cost is lost.
+    db.write(|c| returns::save_blind(c, &new(false))).unwrap();
+    assert_eq!(on_hand(&db), Qty::units(137));
+    let summary = reports::summary(db.read(), day(28)).unwrap();
+    assert_eq!(summary.profit, Money(5_000 - 32_000 - 137_000));
+}
+
+#[test]
+fn a_0_6_shop_is_upgraded_with_its_returns_and_its_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tokari.db");
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for sql in [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/schema_v2.sql"),
+        include_str!("../src/schema_v3.sql"),
+        include_str!("../src/schema_v4.sql"),
+        "INSERT INTO user (id, name, role, pin_hash) VALUES ('u1', 'Admin', 'admin', 'h');
+         INSERT INTO product (id, name, archived, created_at, updated_at) VALUES ('p', 'Teh', 0, '', '');
+         INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)
+           VALUES ('pu', 'p', 'pcs', 1000, 1, 4000);
+         INSERT INTO sale (id, number, business_date, created_at, user_id, currency, total)
+           VALUES ('s', 'K01-261228-0001', '2026-12-28', '2026-12-28T10:00:00.000Z', 'u1', 'IDR',
+                   12000);
+         INSERT INTO sale_item VALUES ('i', 's', 1, 'pu', 'Teh', 'pcs', 1000, 3000, 4000, 12000,
+                                       9000);
+         INSERT INTO payment (id, sale_id, method, amount, tendered, change)
+           VALUES ('y', 's', 'cash', 12000, 12000, 0);
+         INSERT INTO sale_return (id, sale_id, number, kind, business_date, created_at, user_id,
+                                  reason, total)
+           VALUES ('r', 's', 'K01-261228-R001', 'return', '2026-12-28',
+                   '2026-12-28T11:00:00.000Z', 'u1', 'x', 4000);
+         INSERT INTO sale_return_item VALUES ('ri', 'r', 'i', 1000, 4000, 3000, 1);
+         INSERT INTO return_payment (id, return_id, method, amount) VALUES ('rp', 'r', 'cash', 4000);
+         PRAGMA user_version = 4;",
+    ] {
+        old.execute_batch(sql).unwrap();
+    }
+    drop(old);
+    let mut db = Db::open(&path).unwrap();
+    assert_eq!(users::get(db.read(), "u1").unwrap().role, "owner");
+    let summary = reports::summary(db.read(), day(28)).unwrap();
+    assert_eq!((summary.total, summary.profit), (Money(8000), Money(2000)));
+    assert_eq!(summary.qty, Qty::units(2));
+    let line = &reports::lines_on(db.read(), day(28)).unwrap()[1];
+    assert_eq!((line.name.as_str(), line.qty), ("Teh", Qty(-1000)));
+    // What is left can still come back, and the rows still point to a user.
+    bring_back(&mut db, day(29), "s", 0, 2, true).unwrap();
+    assert!(bring_back(&mut db, day(29), "s", 0, 1, true).is_err());
+    assert!(db.read().execute("DELETE FROM user", []).is_err());
 }

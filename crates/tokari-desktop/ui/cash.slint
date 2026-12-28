@@ -1,6 +1,6 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
-import { Theme, CashMoveItem, ShiftItem } from "theme.slint";
+import { Theme, CashMoveItem, ShiftItem, BalanceItem, Rights } from "theme.slint";
 import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
 
 component OpenForm inherits Panel {
@@ -33,6 +33,7 @@ component OpenForm inherits Panel {
 }
 
 export component CashScreen inherits Rectangle {
+    in property <Rights> rights;
     in property <bool> open;
     in property <string> opened;
     in property <[CashMoveItem]> moves;
@@ -54,12 +55,19 @@ export component CashScreen inherits Rectangle {
             if root.open: Btn { text: @tr("Ctrl+M Masuk"); clicked => { root.act("open-cash-move", ["in"]); } }
             if root.open: Btn { text: @tr("Ctrl+K Keluar"); clicked => { root.act("open-cash-move", ["out"]); } }
             if root.open: Btn { text: @tr("Ctrl+S Setor"); clicked => { root.act("open-cash-move", ["drop"]); } }
-            if root.open: Btn { text: @tr("Ctrl+X Laporan X"); clicked => { root.act("open-x-report", []); } }
+            if root.open: Btn { text: @tr("Ctrl+G Serah terima"); clicked => { root.act("open-hand-over", []); } }
             if root.open: Btn { text: @tr("Ctrl+T Tutup kas"); primary: true; clicked => { root.act("open-cash-count", []); } }
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
         }
         if root.notice != "": Notice { text: root.notice; }
         if root.open && root.error != "": Notice { text: root.error; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Btn { text: @tr("Ctrl+D Buka laci"); clicked => { root.act("open-drawer", []); } }
+            if root.open && root.rights.cash-reports: Btn { text: @tr("Ctrl+X Laporan X"); clicked => { root.act("open-x-report", []); } }
+            if root.rights.cash-reports: Btn { text: @tr("Ctrl+E Selisih per kasir"); clicked => { root.act("open-balances", []); } }
+        }
         HorizontalLayout {
             spacing: 12px;
             vertical-stretch: 1;
@@ -104,7 +112,7 @@ export component CashScreen inherits Rectangle {
                     }
                 }
             }
-            Panel {
+            if root.rights.cash-reports: Panel {
                 horizontal-stretch: 1;
                 preferred-width: 400px;
                 VerticalLayout {
@@ -113,11 +121,11 @@ export component CashScreen inherits Rectangle {
                         height: 36px;
                         padding-left: 14px;
                         padding-right: 14px;
-                        spacing: 12px;
-                        Cell { text: @tr("Kas yang sudah ditutup"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
-                        Cell { text: @tr("Oleh"); font-size: Theme.small; color: Theme.muted; width: 90px; }
-                        Cell { text: @tr("Uang dihitung"); font-size: Theme.small; color: Theme.muted; width: 110px; horizontal-alignment: right; }
-                        Cell { text: @tr("Selisih"); font-size: Theme.small; color: Theme.muted; width: 90px; horizontal-alignment: right; }
+                        spacing: 8px;
+                        Cell { text: @tr("Ditutup"); font-size: Theme.small; color: Theme.muted; horizontal-stretch: 1; }
+                        Cell { text: @tr("Oleh"); font-size: Theme.small; color: Theme.muted; width: 70px; }
+                        Cell { text: @tr("Uang dihitung"); font-size: Theme.small; color: Theme.muted; width: 95px; horizontal-alignment: right; }
+                        Cell { text: @tr("Selisih"); font-size: Theme.small; color: Theme.muted; width: 84px; horizontal-alignment: right; }
                     }
                     Rectangle { height: 1px; background: Theme.line; }
                     ListView {
@@ -140,13 +148,13 @@ export component CashScreen inherits Rectangle {
                             HorizontalLayout {
                                 padding-left: 14px;
                                 padding-right: 14px;
-                                spacing: 12px;
+                                spacing: 8px;
                                 Cell { text: item.closed; horizontal-stretch: 1; min-width: 0px; }
-                                Cell { text: item.by; width: 90px; }
-                                Cell { text: item.counted; width: 110px; horizontal-alignment: right; }
+                                Cell { text: item.by; width: 70px; }
+                                Cell { text: item.counted; width: 95px; horizontal-alignment: right; }
                                 Cell {
                                     text: item.difference;
-                                    width: 90px;
+                                    width: 84px;
                                     horizontal-alignment: right;
                                     font-weight: 600;
                                     color: item.matches ? Theme.ink : Theme.error;
@@ -278,6 +286,7 @@ export component CashCountDialog inherits Modal {
 }
 
 export component CashDiffDialog inherits Modal {
+    in property <bool> handing;
     in property <string> expected;
     in property <string> counted;
     in property <string> difference;
@@ -308,6 +317,46 @@ export component CashDiffDialog inherits Modal {
         spacing: 8px;
         Btn { text: @tr("Esc Hitung ulang"); clicked => { root.recount(); } }
         Rectangle { horizontal-stretch: 1; }
-        Btn { text: @tr("Enter Tutup kas"); primary: true; clicked => { root.close(note.text); } }
+        Btn { text: root.handing ? @tr("Enter Lanjut") : @tr("Enter Tutup kas"); primary: true; clicked => { root.close(note.text); } }
+    }
+}
+
+export component BalancesDialog inherits Modal {
+    in property <[BalanceItem]> rows;
+    callback cancel();
+
+    card-width: 640px;
+
+    Text { text: @tr("Selisih kas per kasir"); font-size: Theme.large; color: Theme.ink; }
+    Label { text: @tr("Dari semua kas yang sudah ditutup, menurut siapa yang menutupnya."); }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Cell { text: @tr("Kasir"); horizontal-stretch: 1; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Kas berselisih"); width: 130px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Kurang"); width: 120px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+        Cell { text: @tr("Lebih"); width: 120px; horizontal-alignment: right; color: Theme.muted; font-size: Theme.small; }
+    }
+    Rectangle {
+        height: 280px;
+        border-color: Theme.line;
+        border-width: 1px;
+        ListView {
+            for item in root.rows: HorizontalLayout {
+                height: 40px;
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 12px;
+                Cell { text: item.name; horizontal-stretch: 1; min-width: 0px; }
+                Cell { text: item.shifts; width: 130px; horizontal-alignment: right; }
+                Cell { text: item.short; width: 120px; horizontal-alignment: right; color: item.short == "0" ? Theme.muted : Theme.error; }
+                Cell { text: item.over; width: 120px; horizontal-alignment: right; }
+            }
+        }
+    }
+    HorizontalLayout {
+        Btn { text: @tr("Esc Tutup"); clicked => { root.cancel(); } }
+        Rectangle { horizontal-stretch: 1; }
     }
 }

@@ -1,14 +1,17 @@
 //! Corrections to a saved sale. The sale itself is never changed.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use rusqlite::Connection;
-use tokari_domain::{ByMethod, DomainError, Method, Money, Qty, base_qty, line_subtotal, share};
+use rusqlite::{Connection, OptionalExtension};
+use tokari_domain::{
+    ByMethod, CartLine, DomainError, Method, Money, Qty, SellableUnit, base_qty, line_cost,
+    line_subtotal, share,
+};
 use uuid::Uuid;
 
 use crate::customers::{self, NewMove};
-use crate::sales::{next_number, parse_time, stamp};
+use crate::sales::{SaleItem, next_number, parse_time, stamp};
 use crate::stock::{self, By};
-use crate::{DataError, audit, shifts};
+use crate::{DataError, audit, drafts, shifts};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReturnKind {
@@ -50,11 +53,34 @@ pub struct NewReturn<'a> {
     pub terminal: &'a str,
     pub business_date: NaiveDate,
     pub by: By<'a>,
+    /// Who allowed it, if someone else did.
+    pub approved_by: Option<&'a str>,
     pub sale_id: &'a str,
     pub reason: &'a str,
     pub goods: Goods<'a>,
     /// How money goes back once the debt is settled. Not [`Method::Credit`].
     pub method: Method,
+}
+
+/// Goods brought back without the note they were sold on, paid back in cash.
+pub struct BlindReturn<'a> {
+    pub terminal: &'a str,
+    pub business_date: NaiveDate,
+    pub by: By<'a>,
+    pub approved_by: Option<&'a str>,
+    pub reason: &'a str,
+    pub lines: &'a [CartLine],
+    pub restocked: bool,
+}
+
+/// What came back on one return, whether or not it had a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReturnRecord {
+    pub id: String,
+    pub head: ReturnHead,
+    pub cashier: String,
+    pub approved_by: Option<String>,
+    pub items: Vec<SaleItem>,
 }
 
 pub enum Goods<'a> {
@@ -162,6 +188,207 @@ pub(crate) fn by_method(conn: &Connection, column: &str, key: &str) -> Result<By
     )
 }
 
+struct Head<'a> {
+    terminal: &'a str,
+    business_date: NaiveDate,
+    by: By<'a>,
+    approved_by: Option<&'a str>,
+    sale_id: Option<&'a str>,
+    word: &'a str,
+    reason: &'a str,
+    total: Money,
+}
+
+/// Returns the id and number of the new return.
+fn insert_head(conn: &Connection, new: &Head) -> Result<(String, String), DataError> {
+    let id = Uuid::now_v7().to_string();
+    let number = next_number(
+        conn,
+        "sale_return",
+        &format!("{}-{}-R", new.terminal, new.business_date.format("%y%m%d")),
+        3,
+    )?;
+    conn.execute(
+        "INSERT INTO sale_return (id, number, sale_id, kind, business_date, created_at, user_id,
+                                  approved_by, reason, total, shift_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        (
+            &id,
+            &number,
+            new.sale_id,
+            new.word,
+            new.business_date.format("%Y-%m-%d").to_string(),
+            stamp(new.by.now),
+            new.by.user_id,
+            new.approved_by,
+            new.reason,
+            new.total.0,
+            shifts::open_id(conn)?,
+        ),
+    )?;
+    Ok((id, number))
+}
+
+fn insert_payment(
+    conn: &Connection,
+    return_id: &str,
+    method: Method,
+    amount: Money,
+    unpaid: bool,
+) -> Result<(), DataError> {
+    if amount.0 > 0 {
+        conn.execute(
+            "INSERT INTO return_payment (id, return_id, method, amount, unpaid)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            (
+                Uuid::now_v7().to_string(),
+                return_id,
+                method.code(),
+                amount.0,
+                unpaid,
+            ),
+        )?;
+    }
+    Ok(())
+}
+
+struct Item<'a> {
+    return_id: &'a str,
+    sale_item: Option<&'a str>,
+    unit: &'a SellableUnit,
+    qty: Qty,
+    cost: Option<Money>,
+    restocked: bool,
+}
+
+fn insert_item(conn: &Connection, item: &Item) -> Result<(), DataError> {
+    conn.execute(
+        "INSERT INTO sale_return_item (id, return_id, sale_item_id, product_unit_id, name,
+                                       unit_name, factor_milli, unit_price, qty_milli, amount,
+                                       cost, restocked)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        (
+            Uuid::now_v7().to_string(),
+            item.return_id,
+            item.sale_item,
+            &item.unit.unit_id,
+            &item.unit.name,
+            &item.unit.unit_name,
+            item.unit.factor_milli,
+            item.unit.price.0,
+            item.qty.0,
+            line_subtotal(item.unit.price, item.qty)?.0,
+            item.cost.map(|c| c.0),
+            item.restocked,
+        ),
+    )?;
+    Ok(())
+}
+
+/// Writes a return without a note. The goods go back at what stock costs now.
+pub fn save_blind(conn: &Connection, new: &BlindReturn) -> Result<ReturnRecord, DataError> {
+    if new.lines.is_empty() {
+        return Err(DataError::EmptySale);
+    }
+    let mut total = Money(0);
+    for line in new.lines {
+        let amount = line_subtotal(line.unit.price, line.qty)?;
+        total = Money(total.0.checked_add(amount.0).ok_or(DomainError::Overflow)?);
+    }
+    let head = Head {
+        terminal: new.terminal,
+        business_date: new.business_date,
+        by: new.by,
+        approved_by: new.approved_by,
+        sale_id: None,
+        word: "return",
+        reason: new.reason,
+        total,
+    };
+    let (id, number) = insert_head(conn, &head)?;
+    insert_payment(conn, &id, Method::Cash, total, false)?;
+    for line in new.lines {
+        let base = base_qty(line.qty, line.unit.factor_milli)?;
+        let (_, level) = stock::on_hand(conn, &line.unit.unit_id)?.ok_or(DataError::NotFound)?;
+        let item = Item {
+            return_id: &id,
+            sale_item: None,
+            unit: &line.unit,
+            qty: line.qty,
+            cost: level.average.map(|c| line_cost(c, base)).transpose()?,
+            restocked: new.restocked,
+        };
+        insert_item(conn, &item)?;
+        if new.restocked {
+            stock::put_back(conn, &line.unit.unit_id, base, None, "return", new.by)?;
+        }
+    }
+    // The goods were on screen as if to be sold.
+    drafts::clear_open(conn)?;
+    let detail = format!("{number} tanpa nota total={} {}", total.0, new.reason);
+    audit::append(
+        conn,
+        new.by.now,
+        Some(new.by.user_id),
+        "sale.returned",
+        Some(&detail),
+    )?;
+    load(conn, &id)
+}
+
+pub fn load(conn: &Connection, id: &str) -> Result<ReturnRecord, DataError> {
+    let found = conn
+        .query_row(
+            "SELECT b.number, b.kind = 'void', b.created_at, b.reason, b.total,
+                    (SELECT coalesce(sum(p.amount), 0) FROM return_payment p
+                     WHERE p.return_id = b.id AND p.unpaid = 0 AND p.method <> 'credit'),
+                    u.name, a.name
+             FROM sale_return b JOIN user u ON u.id = b.user_id
+             LEFT JOIN user a ON a.id = b.approved_by WHERE b.id = ?1",
+            [id],
+            |r| {
+                let at: String = r.get(2)?;
+                let head = ReturnHead {
+                    number: r.get(0)?,
+                    kind: match r.get(1)? {
+                        true => ReturnKind::Void,
+                        false => ReturnKind::Return,
+                    },
+                    created_at: DateTime::UNIX_EPOCH,
+                    reason: r.get(3)?,
+                    total: Money(r.get(4)?),
+                    paid_back: Money(r.get(5)?),
+                };
+                Ok((head, at, r.get(6)?, r.get(7)?))
+            },
+        )
+        .optional()?;
+    let (mut head, at, cashier, approved_by) = found.ok_or(DataError::NotFound)?;
+    head.created_at = parse_time(&at)?;
+    let mut stmt = conn.prepare(
+        "SELECT name, unit_name, qty_milli, unit_price, amount FROM sale_return_item
+         WHERE return_id = ?1 ORDER BY rowid",
+    )?;
+    let items = stmt
+        .query_map([id], |r| {
+            Ok(SaleItem {
+                name: r.get(0)?,
+                unit_name: r.get(1)?,
+                qty: Qty(r.get(2)?),
+                unit_price: Money(r.get(3)?),
+                subtotal: Money(r.get(4)?),
+            })
+        })?
+        .collect::<Result<_, _>>()?;
+    Ok(ReturnRecord {
+        id: id.into(),
+        head,
+        cashier,
+        approved_by,
+        items,
+    })
+}
+
 /// Writes the correction, its stock moves, and the audit entry. Fails with
 /// [`DataError::Stale`] if the goods asked for have come back already.
 pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError> {
@@ -200,52 +427,27 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
     }
 
     let refund = split_refund(conn, new.sale_id, total)?;
-    let id = Uuid::now_v7().to_string();
-    let number = next_number(
-        conn,
-        "sale_return",
-        &format!("{}-{}-R", new.terminal, new.business_date.format("%y%m%d")),
-        3,
-    )?;
     let (word, action) = match kind {
         ReturnKind::Void => ("void", "sale.voided"),
         ReturnKind::Return => ("return", "sale.returned"),
     };
-    conn.execute(
-        "INSERT INTO sale_return (id, number, sale_id, kind, business_date, created_at, user_id,
-                                  reason, total, shift_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        (
-            &id,
-            &number,
-            new.sale_id,
-            word,
-            new.business_date.format("%Y-%m-%d").to_string(),
-            stamp(new.by.now),
-            new.by.user_id,
-            new.reason,
-            total.0,
-            shifts::open_id(conn)?,
-        ),
-    )?;
+    let head = Head {
+        terminal: new.terminal,
+        business_date: new.business_date,
+        by: new.by,
+        approved_by: new.approved_by,
+        sale_id: Some(new.sale_id),
+        word,
+        reason: new.reason,
+        total,
+    };
+    let (id, number) = insert_head(conn, &head)?;
     for (method, amount, unpaid) in [
         (Method::Credit, refund.credit, false),
         (Method::Transfer, refund.unpaid, true),
         (new.method, refund.money, false),
     ] {
-        if amount.0 > 0 {
-            conn.execute(
-                "INSERT INTO return_payment (id, return_id, method, amount, unpaid)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                (
-                    Uuid::now_v7().to_string(),
-                    &id,
-                    method.code(),
-                    amount.0,
-                    unpaid,
-                ),
-            )?;
-        }
+        insert_payment(conn, &id, method, amount, unpaid)?;
     }
     if refund.credit.0 > 0 {
         let customer_id: String = conn.query_row(
@@ -266,32 +468,33 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
         customers::record(conn, &back, new.by)?;
     }
     for (line, qty) in &chosen {
-        let (unit_id, factor, cost): (String, i64, Option<i64>) = conn.query_row(
+        let (unit_id, factor_milli, cost): (String, i64, Option<i64>) = conn.query_row(
             "SELECT product_unit_id, factor_milli, cost FROM sale_item WHERE id = ?1",
             [&line.item_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        let cost = cost.map(|c| share(Money(c), line.returned, *qty, line.sold));
-        conn.execute(
-            "INSERT INTO sale_return_item (id, return_id, sale_item_id, qty_milli, amount, cost,
-                                           restocked)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            (
-                Uuid::now_v7().to_string(),
-                &id,
-                &line.item_id,
-                qty.0,
-                line_subtotal(line.unit_price, *qty)?.0,
-                cost.map(|c| c.0),
-                restocked,
-            ),
-        )?;
+        let unit = SellableUnit {
+            unit_id,
+            name: line.name.clone(),
+            unit_name: line.unit_name.clone(),
+            factor_milli,
+            price: line.unit_price,
+        };
+        let back = Item {
+            return_id: &id,
+            sale_item: Some(&line.item_id),
+            unit: &unit,
+            qty: *qty,
+            cost: cost.map(|c| share(Money(c), line.returned, *qty, line.sold)),
+            restocked,
+        };
+        insert_item(conn, &back)?;
         if restocked {
             stock::put_back(
                 conn,
-                &unit_id,
-                base_qty(*qty, factor)?,
-                new.sale_id,
+                &unit.unit_id,
+                base_qty(*qty, factor_milli)?,
+                Some(new.sale_id),
                 word,
                 new.by,
             )?;

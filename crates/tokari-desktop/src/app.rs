@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 
 use tokari_core::{
     Core, CoreError, Correctable, DrawerCount, PackForm, PrintJob, PrinterConfig, ProductForm,
-    Scan, Session, SetupInput, StoreProfile,
+    Right, Scan, Session, SetupInput, StoreProfile,
 };
 use tokari_data::DataError;
 use tokari_data::products::ProductRow;
@@ -31,6 +31,7 @@ pub enum Screen {
     Report,
     Cash,
     Customers,
+    Users,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -85,6 +86,28 @@ pub enum Dialog {
     ReturnItems,
     /// Reason and PIN for a correction.
     Approve,
+    /// Something that needs a reason, or the PIN of whoever is in
+    /// [`ViewState::approver`].
+    Ask {
+        title: String,
+        reason: bool,
+    },
+    /// What to call the note being set aside.
+    Hold,
+    /// Notes set aside; see [`ViewState::held`].
+    Held,
+    ConfirmDiscard {
+        name: String,
+    },
+    /// The next cashier and their PIN.
+    HandOver,
+    /// How shifts came out, by who closed them.
+    Balances,
+    /// Goods that came back without their note.
+    ReturnSlip {
+        return_id: String,
+        preview: Vec<Line>,
+    },
     /// Money put in the drawer or taken out.
     CashMove {
         kind: CashKind,
@@ -278,12 +301,52 @@ pub enum Intent {
     },
     /// Shows only products that need buying, or all again.
     ToggleLow,
+    /// Someone else gives their PIN.
+    NextApprover,
+    Answer {
+        reason: String,
+        pin: String,
+    },
+    OpenDrawer,
+    /// Takes back what is on the note.
+    OpenBlindReturn,
+    /// Sets the note aside, or lists those that are.
+    OpenHold,
+    Hold(String),
+    MoveHeld(isize),
+    SelectHeld(usize),
+    Recall,
+    OpenDiscard,
+    ConfirmDiscard,
+    /// The product with this quick key.
+    Quick(usize),
+    OpenHandOver,
+    HandOver(String),
+    OpenBalances,
+    OpenUsers,
+    PickUser(usize),
+    MoveUser(isize),
+    NewUser,
+    SaveUser {
+        /// Empty for a new one.
+        id: String,
+        name: String,
+        /// Position in [`UsersView::roles`].
+        role: usize,
+        /// Empty to keep the one they have.
+        pin: String,
+    },
+    /// Switches the user on the form off or on.
+    ToggleUser,
+    ToggleAccess(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BeepKind {
     Ok,
-    Error,
+    /// Nothing has that barcode.
+    Unknown,
+    Refused,
 }
 
 #[derive(Debug)]
@@ -314,6 +377,19 @@ pub struct ProductView {
     /// Average cost of a piece; empty while unknown.
     pub average: String,
     pub extras: ProductExtras,
+}
+
+/// What the one signed in may do, so that the rest is not offered.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rights {
+    pub sell: bool,
+    pub price: bool,
+    pub cost: bool,
+    pub receive: bool,
+    pub reports: bool,
+    pub cash_reports: bool,
+    pub credit: bool,
+    pub manage: bool,
 }
 
 /// Everything a screen needs, already formatted.
@@ -367,6 +443,24 @@ pub struct ViewState {
     pub customers: Option<CustomersView>,
     /// Counts customers put on the form, so that typing is not overwritten.
     pub customer_loads: u32,
+    pub rights: Rights,
+    /// How many of the next item, such as `12 x`; empty for one.
+    pub times: String,
+    /// Names on the quick keys.
+    pub quick: Vec<String>,
+    pub held_count: usize,
+    pub held: Vec<HeldView>,
+    pub held_selected: usize,
+    /// Whose PIN is asked for; empty for one's own.
+    pub approver: String,
+    /// Someone else could give it too.
+    pub more_approvers: bool,
+    /// The count is for handing the drawer over, not for closing it.
+    pub handing: bool,
+    pub balances: Vec<BalanceView>,
+    pub staff: Option<UsersView>,
+    /// Counts users put on the form.
+    pub user_loads: u32,
 }
 
 /// A product form as typed.
@@ -385,6 +479,8 @@ struct Unconfirmed {
     barcode: String,
     pack: Option<PackForm>,
     min_stock: u32,
+    alias: String,
+    quick: bool,
     /// The quick add dialog it came from, `None` for the products screen.
     quick_add: Option<String>,
 }
@@ -433,6 +529,41 @@ pub struct App {
     paying: payment::Paying,
     book: customers::Book,
     customer_loads: u32,
+    /// The note as last written to the database.
+    kept: Vec<CartLine>,
+    /// The note was open when the program stopped, and nobody was told yet.
+    recovered: bool,
+    /// How many of the next item.
+    times: Option<u32>,
+    quick: Vec<ProductRow>,
+    shelf: notes::Shelf,
+    /// Who could give their PIN, the chosen one first; empty for one's own.
+    approvers: Vec<(String, String)>,
+    asking: Option<approval::Asking>,
+    /// A return without a note, and whether the goods can be sold again.
+    blind: Option<bool>,
+    /// The drawer goes to the next cashier, with the reason for a difference.
+    handing: Option<String>,
+    /// Who closed the shift on screen.
+    closer: Option<Session>,
+    balances: Vec<BalanceView>,
+    staff: users::Staff,
+    user_loads: u32,
+}
+
+fn refusal(right: Right) -> &'static str {
+    match right {
+        Right::Sell => "Pengguna ini tidak bisa berjualan.",
+        Right::Correct | Right::OpenDrawer | Right::Count | Right::CashReports => {
+            "Ini perlu supervisor, admin, atau pemilik."
+        }
+        Right::SeeCost => "Modal barang tidak ditampilkan untuk pengguna ini.",
+        Right::ChangePrice => "Barang dan harganya hanya bisa diubah admin atau pemilik.",
+        Right::Receive => "Pengguna ini tidak bisa mencatat barang masuk.",
+        Right::Reports => "Laporan penjualan hanya untuk pemilik.",
+        Right::Credit => "Batas kasbon dan penghapusan pelanggan perlu supervisor.",
+        Right::Manage => "Pengaturan hanya untuk admin dan pemilik.",
+    }
 }
 
 fn message(error: &CoreError) -> String {
@@ -448,6 +579,7 @@ fn message(error: &CoreError) -> String {
         }
         CoreError::File(cause) => format!("File tidak bisa ditulis: {cause}"),
         CoreError::Refused(text) => text.clone(),
+        CoreError::NeedsApproval(right) => refusal(*right).into(),
         CoreError::Data(DataError::File(cause)) => format!("Berkas tidak bisa dipakai: {cause}."),
         CoreError::Domain(e) => domain_message(e).into(),
         CoreError::Data(DataError::Invalid(e)) => domain_message(e).into(),
@@ -500,7 +632,7 @@ impl App {
             Screen::Login
         };
         core.fail_pending_print_jobs()?;
-        Ok(App {
+        let mut app = App {
             core,
             pdf_dir,
             session: None,
@@ -536,7 +668,22 @@ impl App {
             paying: Default::default(),
             book: Default::default(),
             customer_loads: 0,
-        })
+            kept: Vec::new(),
+            recovered: false,
+            times: None,
+            quick: Vec::new(),
+            shelf: Default::default(),
+            approvers: Vec::new(),
+            asking: None,
+            blind: None,
+            handing: None,
+            closer: None,
+            balances: Vec::new(),
+            staff: Default::default(),
+            user_loads: 0,
+        };
+        app.reopen_note()?;
+        Ok(app)
     }
 
     /// Applies one action. Actions that do not fit the current screen and
@@ -559,12 +706,34 @@ impl App {
         }
         self.notice.clear();
         self.error.clear();
-        match self.apply(intent) {
+        let mut effects = match self.apply(intent) {
             Ok(effects) => effects,
             Err(e) => {
                 self.error = message(&e);
-                vec![Effect::Beep(BeepKind::Error)]
+                vec![Effect::Beep(BeepKind::Refused)]
             }
+        };
+        if let Err(e) = self.keep_note() {
+            self.notice = format!("Nota ini belum aman bila listrik padam. {}", message(&e));
+            effects.push(Effect::Beep(BeepKind::Refused));
+        }
+        effects
+    }
+
+    pub(crate) fn rights(&self) -> Rights {
+        let Some(s) = &self.session else {
+            return Rights::default();
+        };
+        let may = |right| self.core.may(s, right);
+        Rights {
+            sell: may(Right::Sell),
+            price: may(Right::ChangePrice),
+            cost: may(Right::SeeCost),
+            receive: may(Right::Receive),
+            reports: may(Right::Reports),
+            cash_reports: may(Right::CashReports),
+            credit: may(Right::Credit),
+            manage: may(Right::Manage),
         }
     }
 
@@ -703,7 +872,7 @@ impl App {
         // An error here means nothing was replaced.
         let problem = self.core.restore(self.session.as_ref(), &file, &dir)?;
         self.session = None;
-        self.cart.clear();
+        self.empty_note();
         self.unprinted.clear();
         self.backup_failure.clear();
         self.last_copies = (None, None);
@@ -792,6 +961,15 @@ impl App {
             })
             .collect();
         let backups = self.core.backup_status().unwrap_or_default();
+        let rights = self.rights();
+        let product_view = |row: &ProductRow| {
+            let mut view = product_view(row);
+            if !rights.cost {
+                view.average.clear();
+            }
+            view
+        };
+        let (held, held_selected) = self.held_view();
         ViewState {
             screen: self.screen.clone(),
             dialog: self.dialog.clone(),
@@ -841,6 +1019,22 @@ impl App {
             pay: self.pay_view(),
             customers: self.customers_view(),
             customer_loads: self.customer_loads,
+            rights,
+            times: self.times.map(|n| format!("{n} x")).unwrap_or_default(),
+            quick: self.quick.iter().map(|p| p.name.clone()).collect(),
+            held_count: self.core.held_count().unwrap_or(0) as usize,
+            held,
+            held_selected,
+            approver: self
+                .approvers
+                .first()
+                .map(|(_, name)| name.clone())
+                .unwrap_or_default(),
+            more_approvers: self.approvers.len() > 1,
+            handing: self.handing.is_some(),
+            balances: self.balances.clone(),
+            staff: self.users_view(),
+            user_loads: self.user_loads,
         }
     }
 
@@ -855,16 +1049,21 @@ impl App {
             | Screen::Settings
             | Screen::Report
             | Screen::Cash
-            | Screen::Customers => {
+            | Screen::Customers
+            | Screen::Users => {
                 let Some(session) = self.session.clone() else {
                     return Ok(Vec::new());
                 };
+                if matches!(self.dialog, Dialog::Ask { .. }) {
+                    return self.ask_dialog(&session, intent);
+                }
                 match self.screen {
                     Screen::Sale => self.sale(&session, intent),
                     Screen::Products => self.products_screen(&session, intent),
                     Screen::Report => self.report_screen(&session, intent),
                     Screen::Cash => self.cash_screen(&session, intent),
                     Screen::Customers => self.customers_screen(&session, intent),
+                    Screen::Users => self.users_screen(&session, intent),
                     _ => self.settings_screen(&session, intent),
                 }
             }
@@ -889,8 +1088,18 @@ impl App {
             (Screen::Recovery { .. }, Intent::RecoveryNoted) => self.screen = Screen::Login,
             (Screen::Login, Intent::Login { user_id, pin }) => {
                 self.session = Some(self.core.login(&user_id, &pin)?);
+                self.quick = self.core.quick_products()?;
+                self.times = None;
+                if !self.rights().sell {
+                    self.open_products()?;
+                    return Ok(());
+                }
                 self.screen = Screen::Sale;
                 self.notice = self.drawer_notice();
+                if std::mem::take(&mut self.recovered) {
+                    let told = "Nota yang belum dibayar dibuka lagi. Periksa barangnya.";
+                    self.notice = format!("{told} {}", self.notice).trim_end().into();
+                }
             }
             (
                 Screen::Login,
@@ -917,6 +1126,15 @@ impl App {
                 | Dialog::NewCustomer { .. }
         ) {
             return self.pay_dialog(s, intent);
+        }
+        if matches!(
+            self.dialog,
+            Dialog::Hold | Dialog::Held | Dialog::ConfirmDiscard { .. }
+        ) {
+            return self.held_dialog(s, intent);
+        }
+        if self.dialog == Dialog::Approve {
+            return self.blind_dialog(s, intent);
         }
         let idle = self.dialog == Dialog::None;
         let done = matches!(self.dialog, Dialog::Done { .. });
@@ -962,7 +1180,17 @@ impl App {
                     self.core.log(s, "sale.undo", "1")?;
                 }
             }
+            Intent::Escape if idle && self.times.is_some() => self.times = None,
             Intent::Escape => self.escape(),
+            Intent::Quick(index) if idle || done => {
+                if let Some(row) = self.quick.get(index).cloned() {
+                    self.dialog = Dialog::None;
+                    return Ok(vec![self.add(tokari_core::sellable(row))]);
+                }
+            }
+            Intent::OpenHold if idle => self.open_hold()?,
+            Intent::OpenBlindReturn if idle => return self.open_blind_return(s),
+            Intent::OpenDrawer if idle => self.ask(s, Right::OpenDrawer, Asked::Drawer)?,
             Intent::ConfirmClear if self.dialog == Dialog::ConfirmClear => {
                 let detail = format!(
                     "lines={} total={}",
@@ -1000,7 +1228,7 @@ impl App {
                     }
                     Err(e) => {
                         self.notice = message(&e);
-                        return Ok(vec![Effect::Beep(BeepKind::Error)]);
+                        return Ok(vec![Effect::Beep(BeepKind::Refused)]);
                     }
                 }
             }
@@ -1029,26 +1257,39 @@ impl App {
             Intent::CloseDone if done => self.dialog = Dialog::None,
             Intent::DismissPrintWarning => self.unprinted.clear(),
             Intent::OpenProducts if idle => {
-                self.product_query.clear();
-                self.only_low = false;
-                self.refresh_products()?;
-                self.screen = Screen::Products;
+                self.open_products()?;
             }
-            Intent::OpenSettings if idle => self.screen = Screen::Settings,
-            Intent::OpenReport if idle => self.open_report()?,
+            Intent::OpenSettings if idle => {
+                if !self.rights().manage {
+                    return Err(CoreError::NeedsApproval(Right::Manage));
+                }
+                self.screen = Screen::Settings;
+            }
+            Intent::OpenReport if idle => self.open_report(s)?,
             Intent::OpenFindNote if idle => {
-                self.open_report()?;
+                self.open_report(s)?;
                 self.dialog = Dialog::FindNote;
             }
             Intent::OpenCustomers if idle => self.open_customers()?,
-            Intent::OpenCash if idle => self.open_drawer()?,
-            Intent::Logout if idle => {
-                self.session = None;
-                self.screen = Screen::Login;
-            }
+            Intent::OpenCash if idle => self.open_cash(s)?,
+            Intent::Logout if idle => self.log_out(),
             _ => {}
         }
         Ok(Vec::new())
+    }
+
+    fn log_out(&mut self) {
+        self.session = None;
+        self.times = None;
+        self.screen = Screen::Login;
+    }
+
+    fn open_products(&mut self) -> Result<(), CoreError> {
+        self.product_query.clear();
+        self.only_low = false;
+        self.refresh_products()?;
+        self.screen = Screen::Products;
+        Ok(())
     }
 
     fn reprint(&mut self, s: &Session, sale_id: &str) -> Result<Vec<Effect>, CoreError> {
@@ -1105,6 +1346,12 @@ impl App {
             Intent::ConfirmZeroPrice if self.dialog == Dialog::ConfirmZeroPrice => {
                 return self.confirm_zero_price(s);
             }
+            // Those who do not sell have this screen for their first.
+            Intent::Escape | Intent::Back if self.dialog == Dialog::None && !self.rights().sell => {
+            }
+            Intent::Logout if self.dialog == Dialog::None && !self.rights().sell => {
+                self.log_out();
+            }
             _ if self.dialog == Dialog::Import => self.import_dialog(s, intent)?,
             _ if matches!(
                 self.dialog,
@@ -1114,7 +1361,10 @@ impl App {
                 self.stock_dialog(s, intent)?
             }
             Intent::Escape if self.dialog != Dialog::None => self.escape(),
-            Intent::Escape | Intent::Back => self.screen = Screen::Sale,
+            Intent::Escape | Intent::Back => {
+                self.quick = self.core.quick_products()?;
+                self.screen = Screen::Sale;
+            }
             _ if self.dialog != Dialog::None => {}
             Intent::ImportFile(path) => self.read_import(&path)?,
             Intent::SaveTemplate => {
@@ -1193,6 +1443,10 @@ impl App {
                 }
             }
             Intent::ChooseRestore(file) => self.choose_restore(file)?,
+            Intent::OpenUsers => {
+                self.load_users(s, None)?;
+                self.screen = Screen::Users;
+            }
             Intent::SaveSettings(store, printer) => {
                 self.core.save_settings(s, store, printer)?;
                 self.notice = "Pengaturan disimpan.".into();
@@ -1208,6 +1462,14 @@ impl App {
     }
 
     fn scan(&mut self, text: &str) -> Result<Vec<Effect>, CoreError> {
+        let (times, text) = notes::split_times(text);
+        if let Some(n) = times {
+            if n == 0 {
+                self.notice = domain_message(&DomainError::QtyOutOfRange).into();
+                return Ok(vec![Effect::Beep(BeepKind::Refused)]);
+            }
+            self.times = Some(n);
+        }
         match self.core.scan(text)? {
             Scan::Found(unit) => Ok(vec![self.add(unit)]),
             Scan::Unknown(code) => {
@@ -1216,7 +1478,7 @@ impl App {
                 } else {
                     self.open_search(code)?;
                 }
-                Ok(vec![Effect::Beep(BeepKind::Error)])
+                Ok(vec![Effect::Beep(BeepKind::Unknown)])
             }
             Scan::Empty => Ok(Vec::new()),
         }
@@ -1230,14 +1492,14 @@ impl App {
     }
 
     fn add(&mut self, unit: SellableUnit) -> Effect {
-        match self.cart.add(unit) {
+        match self.cart.add_many(unit, self.times.take().unwrap_or(1)) {
             Ok(index) => {
                 self.selected = index;
                 Effect::Beep(BeepKind::Ok)
             }
             Err(e) => {
                 self.notice = domain_message(&e).into();
-                Effect::Beep(BeepKind::Error)
+                Effect::Beep(BeepKind::Refused)
             }
         }
     }
@@ -1297,6 +1559,8 @@ impl App {
             pack: self.typed_pack(extras)?,
             min_stock: Self::typed_count(&extras.min_stock, "Isi stok minimum dengan angka saja.")?
                 .unwrap_or(0),
+            alias: extras.alias.clone(),
+            quick: extras.quick,
             name: typed.name,
             barcode: typed.barcode,
             quick_add,
@@ -1330,12 +1594,18 @@ impl App {
         p: Unconfirmed,
         price: Money,
     ) -> Result<Vec<Effect>, CoreError> {
+        if p.quick_add.is_some() && !s.has_leave() && !self.core.may(s, Right::ChangePrice) {
+            self.ask(s, Right::ChangePrice, Asked::Product(p, price))?;
+            return Ok(Vec::new());
+        }
         let form = ProductForm {
             name: p.name,
             price,
             barcode: p.barcode,
             pack: p.pack,
             min_stock: p.min_stock,
+            alias: p.alias,
+            quick: p.quick,
         };
         let row = self.core.save_product(s, p.id.as_deref(), &form)?;
         if p.quick_add.is_some() {
@@ -1364,21 +1634,27 @@ impl App {
     }
 }
 
+mod approval;
 mod cash;
 mod corrections;
 mod customers;
 mod import;
+mod notes;
 mod payment;
 mod report;
 mod stock;
 #[cfg(test)]
 mod tests;
+mod users;
 
-pub use cash::{CashMoveView, CashView, ShiftView, drawer_count};
+use approval::Asked;
+pub use cash::{BalanceView, CashMoveView, CashView, ShiftView, drawer_count};
 pub use corrections::{CorrectionView, ReturnRow};
 pub use customers::{CustomersView, DebtMoveView};
 pub use import::ImportView;
+pub use notes::HeldView;
 pub use payment::{CustomerRow, PayView};
 pub use report::{BestView, NoteView, ReportView};
 pub use stock::{MoveView, ProductExtras};
 use stock::{SearchHit, StockTask, stock_text, unit_label};
+pub use users::{UserView, UsersView};

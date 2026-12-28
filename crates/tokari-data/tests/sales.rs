@@ -11,7 +11,7 @@ fn setup() -> (Db, Vec<CartLine>) {
         &users::UserRow {
             id: "u1".into(),
             name: "Admin".into(),
-            role: "admin".into(),
+            role: "owner".into(),
             pin_hash: "h".into(),
             recovery_hash: None,
             failed_count: 0,

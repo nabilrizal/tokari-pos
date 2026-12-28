@@ -6,7 +6,7 @@ use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, ErrorCode, OpenFlags, TransactionBehavior};
 use tokari_domain::DomainError;
 
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Step `n` takes the database from version `n` to `n + 1`.
 const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
@@ -14,6 +14,7 @@ const MIGRATIONS: [&str; SCHEMA_VERSION as usize] = [
     include_str!("schema_v2.sql"),
     include_str!("schema_v3.sql"),
     include_str!("schema_v4.sql"),
+    include_str!("schema_v5.sql"),
 ];
 
 #[derive(Debug)]
@@ -156,14 +157,26 @@ impl Db {
         self.apply_migrations(from)
     }
 
+    /// Foreign keys are off meanwhile, as SQLite asks for when a table that
+    /// others point to is built again, and checked before anything is kept.
     fn apply_migrations(&mut self, from: i64) -> Result<(), DataError> {
-        self.write(|c| {
+        self.conn.pragma_update(None, "foreign_keys", false)?;
+        let done = self.write(|c| {
             for step in &MIGRATIONS[from.max(0) as usize..] {
                 c.execute_batch(step)?;
             }
+            let broken: i64 =
+                c.query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                    r.get(0)
+                })?;
+            if broken > 0 {
+                return Err(DataError::Corrupt);
+            }
             c.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             Ok(())
-        })
+        });
+        self.conn.pragma_update(None, "foreign_keys", true)?;
+        done
     }
 }
 

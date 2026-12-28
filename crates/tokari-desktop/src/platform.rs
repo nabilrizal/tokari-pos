@@ -3,19 +3,21 @@
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Component, Path, PathBuf, Prefix};
+use std::sync::OnceLock;
 
+use crate::app::BeepKind;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
+use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
-use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONHAND, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+    MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
 };
 
 fn data_dir_from(override_dir: Option<OsString>) -> PathBuf {
@@ -167,14 +169,85 @@ pub fn same_disk(a: &Path, b: &Path) -> bool {
     }
 }
 
-pub fn error_sound() {
-    // SAFETY: plays a system sound; takes no pointers.
-    unsafe { MessageBeep(MB_ICONHAND) };
+/// Tones as `(hertz, milliseconds)`; 0 hertz is silence.
+fn tones(kind: BeepKind) -> &'static [(u32, u32)] {
+    match kind {
+        // One short high, two middling, one long low: told apart unseen.
+        BeepKind::Ok => &[(1760, 70)],
+        BeepKind::Unknown => &[(740, 110), (0, 60), (740, 110)],
+        BeepKind::Refused => &[(260, 450)],
+    }
+}
+
+/// The tones as a WAV file: 8 bits, one channel.
+fn wav(tones: &[(u32, u32)]) -> Vec<u8> {
+    const RATE: u32 = 22_050;
+    let mut samples: Vec<u8> = Vec::new();
+    for (hertz, ms) in tones {
+        let count = RATE * ms / 1000;
+        for i in 0..count {
+            // Quiet at both ends, or it would click.
+            let edge = (i.min(count - i) as f32 / 110.0).min(1.0);
+            let angle = std::f32::consts::TAU * (*hertz * i) as f32 / RATE as f32;
+            samples.push((128.0 + 70.0 * edge * angle.sin()) as u8);
+        }
+    }
+    let size = samples.len() as u32;
+    let mut out = Vec::with_capacity(samples.len() + 44);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(size + 36).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&RATE.to_le_bytes());
+    out.extend_from_slice(&RATE.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&8u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&size.to_le_bytes());
+    out.extend(samples);
+    out
+}
+
+/// Plays without waiting for the end. A newer sound cuts off an older one.
+pub fn beep(kind: BeepKind) {
+    static SOUNDS: OnceLock<[Vec<u8>; 3]> = OnceLock::new();
+    let sounds = SOUNDS.get_or_init(|| {
+        [BeepKind::Ok, BeepKind::Unknown, BeepKind::Refused].map(|kind| wav(tones(kind)))
+    });
+    let sound = &sounds[match kind {
+        BeepKind::Ok => 0,
+        BeepKind::Unknown => 1,
+        BeepKind::Refused => 2,
+    }];
+    // SAFETY: with SND_MEMORY the pointer is to a whole WAV file, which stays
+    // in place for as long as the program runs.
+    unsafe {
+        PlaySoundW(
+            sound.as_ptr().cast(),
+            std::ptr::null_mut(),
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        )
+    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_sound_is_a_whole_wav_file_and_differs_from_the_others() {
+        let sounds =
+            [BeepKind::Ok, BeepKind::Unknown, BeepKind::Refused].map(|kind| wav(tones(kind)));
+        for sound in &sounds {
+            assert_eq!(&sound[8..12], b"WAVE");
+            let size = u32::from_le_bytes(sound[40..44].try_into().unwrap());
+            assert_eq!(size as usize, sound.len() - 44);
+            assert!(sound[44..].iter().any(|b| *b > 180));
+        }
+        assert!(sounds[0] != sounds[1] && sounds[1] != sounds[2]);
+    }
 
     #[test]
     fn data_dir_respects_env_override() {

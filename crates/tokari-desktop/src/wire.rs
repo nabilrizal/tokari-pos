@@ -70,6 +70,7 @@ fn store_of(ui: &MainWindow) -> StoreProfile {
         require_shift: ui.get_require_shift(),
         // 0 is refused when the settings are saved.
         credit_days: ui.get_credit_days().trim().parse().unwrap_or(0),
+        auto_drawer: ui.get_auto_drawer(),
     }
 }
 

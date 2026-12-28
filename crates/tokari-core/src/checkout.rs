@@ -6,7 +6,7 @@ use tokari_domain::{Cart, Method, Money, Tender, settle};
 
 use crate::customers::{checked_reference, looks_like_card};
 
-use crate::{Core, CoreError, PrinterConfig, Session};
+use crate::{Core, CoreError, PrinterConfig, Right, Session};
 
 const CURRENCY: &str = "IDR";
 
@@ -56,6 +56,7 @@ impl Core {
         tenders: &[Tender],
         customer_id: Option<&str>,
     ) -> Result<Checkout, CoreError> {
+        self.allow(s, Right::Sell)?;
         self.check_drawer()?;
         let store = self.store()?;
         let tenders = checked(tenders)?;
@@ -70,7 +71,8 @@ impl Core {
             ))?;
             self.check_limit(&self.customer(id)?, Money(owed))?;
         }
-        let due = self.today() + Days::new(store.credit_days.into());
+        let business_date = self.today();
+        let due = business_date + Days::new(store.credit_days.into());
         let queue_print = self.printer()? != PrinterConfig::None;
         let now = self.clock.now();
         let clock_rolled_back = sales::last(self.db.read())?.is_some_and(|l| l.created_at > now);
@@ -78,7 +80,7 @@ impl Core {
             &mut self.db,
             &NewSale {
                 terminal: &store.terminal,
-                business_date: self.clock.local(now).date(),
+                business_date,
                 created_at: now,
                 user_id: &s.user_id,
                 currency: CURRENCY,
@@ -110,6 +112,7 @@ impl Core {
 
     /// Marks an awaited transfer as arrived.
     pub fn confirm_payment(&mut self, s: &Session, sale_id: &str) -> Result<bool, CoreError> {
+        self.allow(s, Right::Sell)?;
         let by = By {
             user_id: &s.user_id,
             now: self.clock.now(),

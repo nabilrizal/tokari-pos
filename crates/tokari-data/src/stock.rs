@@ -179,7 +179,7 @@ pub(crate) fn put_back(
     conn: &Connection,
     unit_id: &str,
     base: Qty,
-    sale_id: &str,
+    sale_id: Option<&str>,
     kind: &str,
     by: By,
 ) -> Result<(), DataError> {
@@ -191,7 +191,7 @@ pub(crate) fn put_back(
             kind,
             qty: base,
             cost: None,
-            sale_id: Some(sale_id),
+            sale_id,
         };
         record(conn, &product_id, before, change, by)?;
     }

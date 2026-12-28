@@ -1,9 +1,10 @@
 //! The cash drawer screen.
 
-use tokari_core::{CoreError, DENOMINATIONS, DrawerCount, Session, signed_rupiah};
+use tokari_core::{CoreError, DENOMINATIONS, DrawerCount, Right, Session, signed_rupiah};
 use tokari_data::shifts::{CashKind, CashMove, Shift};
 use tokari_domain::{Money, format_rupiah};
 
+use super::approval::Asked;
 use super::{App, Dialog, Effect, Intent, Screen};
 
 pub(super) struct Drawer {
@@ -42,6 +43,15 @@ pub struct CashView {
     pub selected: usize,
 }
 
+/// How the shifts one person closed came out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BalanceView {
+    pub name: String,
+    pub shifts: String,
+    pub short: String,
+    pub over: String,
+}
+
 /// Counts as typed, one per denomination. `None` if any is not a number.
 pub fn drawer_count(typed: &[String]) -> Option<DrawerCount> {
     let mut count = DrawerCount::default();
@@ -55,7 +65,7 @@ pub fn drawer_count(typed: &[String]) -> Option<DrawerCount> {
 }
 
 impl App {
-    fn load_drawer(&mut self) -> Result<(), CoreError> {
+    fn load_drawer(&mut self, s: &Session) -> Result<(), CoreError> {
         let shift = self.core.shift()?;
         self.drawer = Some(Drawer {
             moves: match &shift {
@@ -63,14 +73,17 @@ impl App {
                 None => Vec::new(),
             },
             shift,
-            history: self.core.shift_history()?,
+            history: match self.core.may(s, Right::CashReports) {
+                true => self.core.shift_history(s)?,
+                false => Vec::new(),
+            },
             selected: 0,
         });
         Ok(())
     }
 
-    pub(super) fn open_drawer(&mut self) -> Result<(), CoreError> {
-        self.load_drawer()?;
+    pub(super) fn open_cash(&mut self, s: &Session) -> Result<(), CoreError> {
+        self.load_drawer(s)?;
         self.screen = Screen::Cash;
         Ok(())
     }
@@ -109,13 +122,35 @@ impl App {
             }
             (_, Intent::Escape) => {
                 self.counted = None;
+                self.handing = None;
+                self.closer = None;
                 self.dialog = Dialog::None;
+            }
+            (Dialog::None, Intent::OpenDrawer) => {
+                self.ask(s, Right::OpenDrawer, Asked::Drawer)?;
+            }
+            (Dialog::None, Intent::OpenBalances) => {
+                self.balances = self
+                    .core
+                    .cash_balances(s)?
+                    .into_iter()
+                    .map(|b| BalanceView {
+                        name: b.name,
+                        shifts: format!("{} dari {}", b.off, b.shifts),
+                        short: signed_rupiah(b.short),
+                        over: signed_rupiah(b.over),
+                    })
+                    .collect();
+                match self.balances.is_empty() {
+                    true => self.notice = "Belum ada kas yang ditutup.".into(),
+                    false => self.dialog = Dialog::Balances,
+                }
             }
             (Dialog::None, Intent::OpenShift(amount)) if !open => {
                 const OPENING: &str = "Isi uang yang ada di laci, 0 bila kosong.";
                 let opening = self.typed_amount(&amount, OPENING)?;
                 self.core.open_shift(s, Money(opening))?;
-                self.load_drawer()?;
+                self.load_drawer(s)?;
                 self.notice = "Kas dibuka.".into();
             }
             (Dialog::None, Intent::OpenCashMove { kind }) if open => {
@@ -126,7 +161,7 @@ impl App {
                     self.typed_amount(&amount, "Isi nominal dengan angka saja, contoh 50000.")?;
                 self.core.move_cash(s, kind, Money(amount), &reason)?;
                 self.dialog = Dialog::None;
-                self.load_drawer()?;
+                self.load_drawer(s)?;
                 let what = match kind {
                     CashKind::In => "Uang masuk",
                     CashKind::Out => "Uang keluar",
@@ -142,13 +177,37 @@ impl App {
                     };
                 }
             }
-            (Dialog::None, Intent::OpenCashCount) if open => {
+            (Dialog::None, intent @ (Intent::OpenCashCount | Intent::OpenHandOver)) if open => {
                 if !self.cart.lines().is_empty() {
                     return Err(CoreError::InvalidInput(
                         "Selesaikan atau kosongkan nota dulu.",
                     ));
                 }
+                self.handing = None;
+                if matches!(intent, Intent::OpenHandOver) {
+                    self.approvers = self.core.approvers(Right::Sell)?;
+                    self.approvers.retain(|(id, _)| *id != s.user_id);
+                    if self.approvers.is_empty() {
+                        return Err(CoreError::InvalidInput(
+                            "Belum ada kasir lain. Tambahkan di Pengaturan, Pengguna.",
+                        ));
+                    }
+                    self.handing = Some(String::new());
+                }
                 self.dialog = Dialog::CashCount;
+            }
+            (Dialog::HandOver, Intent::NextApprover) => self.next_approver(),
+            (Dialog::HandOver, Intent::HandOver(pin)) => {
+                if let (Some(count), Some(note)) = (self.counted.clone(), self.handing.clone()) {
+                    let next = self.approver(s);
+                    let (next, id) = self.core.hand_over(s, &count, &note, (&next, &pin))?;
+                    self.counted = None;
+                    self.handing = None;
+                    self.show_shift(s, &id)?;
+                    self.load_drawer(&next)?;
+                    self.notice = format!("Kas diserahkan ke {}.", next.user_name);
+                    self.session = Some(next);
+                }
             }
             (Dialog::CashCount, Intent::CashCount(typed)) => {
                 const COUNT: &str = "Isi jumlah lembar atau keping dengan angka saja.";
@@ -160,7 +219,10 @@ impl App {
                 }
                 let expected = self.core.compare_drawer(s, &count)?;
                 let counted = count.total();
-                if expected == counted {
+                if expected == counted && self.handing.is_some() {
+                    self.counted = Some(count);
+                    self.dialog = Dialog::HandOver;
+                } else if expected == counted {
                     self.finish_shift(s, &count, "")?;
                 } else {
                     self.dialog = Dialog::CashDiff {
@@ -172,7 +234,15 @@ impl App {
                 }
             }
             (Dialog::CashDiff { .. }, Intent::CloseShift(note)) => {
-                if let Some(count) = self.counted.clone() {
+                if self.handing.is_some() {
+                    if note.trim().is_empty() {
+                        return Err(CoreError::InvalidInput(
+                            "Isi alasannya, paling banyak 100 huruf.",
+                        ));
+                    }
+                    self.handing = Some(note);
+                    self.dialog = Dialog::HandOver;
+                } else if let Some(count) = self.counted.clone() {
                     self.finish_shift(s, &count, &note)?;
                 }
             }
@@ -191,11 +261,12 @@ impl App {
                 let chosen = self.drawer.as_ref();
                 if let Some(shift) = chosen.and_then(|d| d.history.get(d.selected)) {
                     let id = shift.id.clone();
-                    self.show_shift(&id)?;
+                    self.show_shift(s, &id)?;
                 }
             }
             (Dialog::ShiftReport { shift_id, .. }, Intent::Reprint) => {
-                match self.core.print_shift(&shift_id)? {
+                let who = self.closer.clone().unwrap_or(s.clone());
+                match self.core.print_shift(&who, &shift_id)? {
                     Some(job) => return Ok(vec![Effect::Print(job)]),
                     None => self.notice = "Printer belum diatur.".into(),
                 }
@@ -213,17 +284,18 @@ impl App {
     ) -> Result<(), CoreError> {
         let id = self.core.close_shift(s, count, note)?;
         self.counted = None;
-        self.load_drawer()?;
-        self.show_shift(&id)?;
+        self.load_drawer(s)?;
+        self.show_shift(s, &id)?;
         self.notice = "Kas ditutup.".into();
         Ok(())
     }
 
-    fn show_shift(&mut self, id: &str) -> Result<(), CoreError> {
+    fn show_shift(&mut self, s: &Session, id: &str) -> Result<(), CoreError> {
         self.dialog = Dialog::ShiftReport {
             shift_id: id.into(),
-            preview: self.core.shift_lines(id)?,
+            preview: self.core.shift_lines(s, id)?,
         };
+        self.closer = Some(s.clone());
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 //! Cancelling a note and taking goods back, from the report screen.
 
 use chrono::NaiveDate;
-use tokari_core::{CoreError, Correction, Session};
+use tokari_core::{CoreError, Correction, Right, Session};
 use tokari_data::returns::Returnable;
 use tokari_domain::{Method, Money, Qty, format_rupiah};
 
@@ -48,6 +48,8 @@ pub struct ReturnRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CorrectionView {
     pub void: bool,
+    /// The goods come back without their note.
+    pub blind: bool,
     pub rows: Vec<ReturnRow>,
     pub selected: usize,
     pub restocked: bool,
@@ -75,17 +77,27 @@ impl App {
         Ok(())
     }
 
-    pub(super) fn find_note(&mut self, text: &str, day: NaiveDate) -> Result<(), CoreError> {
+    pub(super) fn find_note(
+        &mut self,
+        s: &Session,
+        text: &str,
+        day: NaiveDate,
+    ) -> Result<(), CoreError> {
         let Some((sale_id, date)) = self.core.find_sale(text, day)? else {
             return Err(CoreError::InvalidInput(
                 "Nota tidak ditemukan. Ketik nomor lengkap di struk, contoh K01-261229-0001.",
             ));
         };
-        self.show_sale(date, &sale_id)?;
+        self.show_sale(s, date, &sale_id)?;
         self.open_receipt(&sale_id)
     }
 
-    pub(super) fn start_correction(&mut self, sale_id: &str, void: bool) -> Result<(), CoreError> {
+    pub(super) fn start_correction(
+        &mut self,
+        s: &Session,
+        sale_id: &str,
+        void: bool,
+    ) -> Result<(), CoreError> {
         let can = self.core.correctable(sale_id)?;
         if !(if void { can.void } else { can.returns }) {
             return Err(CoreError::InvalidInput(if void {
@@ -94,6 +106,7 @@ impl App {
                 "Semua barang di nota ini sudah kembali."
             }));
         }
+        self.find_approvers(s, Right::Correct)?;
         let lines: Vec<(Returnable, u32)> = self
             .core
             .returnable(sale_id)?
@@ -123,6 +136,11 @@ impl App {
         s: &Session,
         intent: Intent,
     ) -> Result<Vec<Effect>, CoreError> {
+        if matches!(intent, Intent::NextApprover) {
+            self.next_approver();
+            return Ok(Vec::new());
+        }
+        let by = self.approver(s);
         let Some(c) = &mut self.correcting else {
             self.dialog = Dialog::None;
             return Ok(Vec::new());
@@ -163,12 +181,12 @@ impl App {
             Intent::Approve { reason, pin } if !choosing => {
                 let (sale_id, what) = (c.sale_id.clone(), c.what());
                 let method = c.methods.first().copied().unwrap_or(Method::Cash);
-                let made = self
-                    .core
-                    .correct_by(s, &pin, &sale_id, &what, &reason, method)?;
+                let made =
+                    self.core
+                        .correct_by(s, (&by, &pin), &sale_id, &what, &reason, method)?;
                 // Saved: what follows only shows it.
                 if let Some(day) = self.report_day() {
-                    self.show_sale(day, &sale_id)?;
+                    self.show_sale(s, day, &sale_id)?;
                 }
                 self.open_receipt(&sale_id)?;
                 self.notice = match (made.paid_back.0, method) {
@@ -197,6 +215,9 @@ impl App {
     }
 
     pub(super) fn correction_view(&self) -> Option<CorrectionView> {
+        if self.blind.is_some() {
+            return self.blind_view();
+        }
         let c = self.correcting.as_ref()?;
         let total = self.core.refund(&c.sale_id, &c.what()).unwrap_or(Money(0));
         let refund = self.core.split_refund(&c.sale_id, total).ok()?;
@@ -215,6 +236,7 @@ impl App {
         }
         Some(CorrectionView {
             void: c.void,
+            blind: false,
             rows: c
                 .lines
                 .iter()

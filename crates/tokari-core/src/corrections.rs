@@ -8,7 +8,7 @@ use tokari_domain::{Method, Money, Qty, format_rupiah, line_subtotal};
 use tokari_print::{Row, slip};
 
 use crate::cash::checked_reason;
-use crate::{Core, CoreError, PrintJob, Session};
+use crate::{Core, CoreError, PrintJob, Right, Session};
 
 /// What is to be undone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,14 +93,16 @@ impl Core {
         what: &Correction,
         reason: &str,
     ) -> Result<ReturnHead, CoreError> {
-        self.correct_by(s, pin, sale_id, what, reason, Method::Cash)
+        let by = s.user_id.clone();
+        self.correct_by(s, (&by, pin), sale_id, what, reason, Method::Cash)
     }
 
-    /// Like [`Core::correct`], with money going back by `method`.
+    /// Like [`Core::correct`], allowed by the `(id, PIN)` of someone who may,
+    /// and with money going back by `method`.
     pub fn correct_by(
         &mut self,
         s: &Session,
-        pin: &str,
+        (approver_id, pin): (&str, &str),
         sale_id: &str,
         what: &Correction,
         reason: &str,
@@ -123,7 +125,8 @@ impl Core {
                 "Nota ini tidak bisa dikoreksi seperti itu lagi. Tutup lalu buka lagi notanya.",
             ));
         }
-        self.confirm_pin(s, pin)?;
+        let s = self.approve(s, Right::Correct, approver_id, pin)?;
+        let approved_by = self.allow(&s, Right::Correct)?;
         let store = self.store()?;
         let now = self.clock.now();
         let new = NewReturn {
@@ -133,6 +136,7 @@ impl Core {
                 user_id: &s.user_id,
                 now,
             },
+            approved_by: approved_by.as_deref(),
             sale_id,
             reason,
             goods: match what {

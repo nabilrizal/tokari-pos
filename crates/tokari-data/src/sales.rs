@@ -6,7 +6,7 @@ use tokari_domain::{
 use uuid::Uuid;
 
 use crate::customers::{self, NewMove};
-use crate::{DataError, Db, audit, shifts, stock};
+use crate::{DataError, Db, audit, drafts, shifts, stock};
 
 pub struct NewSale<'a> {
     pub terminal: &'a str,
@@ -143,6 +143,7 @@ pub fn save(db: &mut Db, sale: &NewSale) -> Result<SaleRecord, DataError> {
                 ),
             )?;
         }
+        drafts::clear_open(c)?;
         let mut ways = Vec::new();
         for p in &paid {
             c.execute(

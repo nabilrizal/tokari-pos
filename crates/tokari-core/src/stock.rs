@@ -6,7 +6,7 @@ use tokari_data::products::{self, ProductRow};
 use tokari_data::stock::{self, By, Move};
 use tokari_domain::{Cart, DomainError, MAX_PRICE, Money, Qty, UnitCost, base_qty};
 
-use crate::{Core, CoreError, Session, sellable, sellable_pack};
+use crate::{Core, CoreError, Right, Session, sellable, sellable_pack};
 
 const MAX_COUNT: u32 = 99_999;
 const CARD_LENGTH: usize = 100;
@@ -23,6 +23,7 @@ impl Core {
         in_pack: bool,
         price: Option<Money>,
     ) -> Result<ProductRow, CoreError> {
+        self.allow(s, Right::Receive)?;
         if !(1..=MAX_COUNT).contains(&count) {
             return Err(CoreError::InvalidInput("Jumlah harus 1 sampai 99.999."));
         }
@@ -64,6 +65,7 @@ impl Core {
         packs: u32,
         pieces: u32,
     ) -> Result<ProductRow, CoreError> {
+        let approver = self.allow(s, Right::Count)?;
         if packs > MAX_COUNT || pieces > MAX_COUNT {
             return Err(CoreError::InvalidInput("Jumlah paling banyak 99.999."));
         }
@@ -78,10 +80,11 @@ impl Core {
         let row = self.db.write(|c| {
             stock::count(c, product_id, actual, by)?;
             let detail = format!(
-                "{product_id} {} {} -> {}",
+                "{product_id} {} {} -> {}{}",
                 row.name,
                 row.stock.0 / 1000,
-                actual.0 / 1000
+                actual.0 / 1000,
+                approver.map_or(String::new(), |id| format!(" disetujui={id}"))
             );
             audit::append(c, now, Some(&s.user_id), "stock.counted", Some(&detail))?;
             products::get(c, product_id)

@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
-use tokari_data::{DataError, audit, backup, sales, settings};
+use tokari_data::{DataError, audit, backup, drafts, sales, settings};
 
-use crate::{Core, CoreError, Session};
+use crate::{Core, CoreError, Right, Session};
 
 /// Kept regardless of age.
 const NEWEST: usize = 10;
@@ -129,6 +129,7 @@ impl Core {
         s: &Session,
         folder: Option<String>,
     ) -> Result<(), CoreError> {
+        self.allow(s, Right::Manage)?;
         let folder = folder.unwrap_or_default();
         let token = if folder.is_empty() {
             String::new()
@@ -303,8 +304,14 @@ impl Core {
         local: &Path,
     ) -> Result<Option<String>, CoreError> {
         let fresh = self.needs_setup()?;
-        if !fresh && session.is_none() {
-            return Err(CoreError::InvalidInput("Masuk dulu untuk memulihkan data."));
+        match session {
+            Some(s) if !fresh => {
+                self.allow(s, Right::Manage)?;
+            }
+            None if !fresh => {
+                return Err(CoreError::InvalidInput("Masuk dulu untuk memulihkan data."));
+            }
+            _ => {}
         }
         backup::inspect(file)?;
         let mut kept = Vec::new();
@@ -326,6 +333,8 @@ impl Core {
             for (key, value) in &kept {
                 settings::set(c, key, value)?;
             }
+            // The note open when the copy was made is long finished.
+            drafts::clear_open(c)?;
             sales::fail_pending_jobs(c)?;
             audit::append(c, now, None, "backup.restored", from.as_deref())
         });

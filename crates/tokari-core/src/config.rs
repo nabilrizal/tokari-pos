@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use tokari_data::settings;
 use tokari_print::Paper;
 
-use crate::{Core, CoreError, Session};
+use crate::{Core, CoreError, Right, Session};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PrinterConfig {
@@ -52,6 +52,9 @@ pub struct StoreProfile {
     /// Days until a debt is due.
     #[serde(default = "default_credit_days")]
     pub credit_days: u16,
+    /// Open the drawer when a sale takes in cash.
+    #[serde(default)]
+    pub auto_drawer: bool,
 }
 
 pub fn default_credit_days() -> u16 {
@@ -104,6 +107,7 @@ impl Core {
         store: StoreProfile,
         printer: PrinterConfig,
     ) -> Result<(), CoreError> {
+        self.allow(session, Right::Manage)?;
         let store = store.validated()?;
         printer.validated()?;
         let (store, printer) = (to_json(&store)?, to_json(&printer)?);
@@ -116,7 +120,10 @@ impl Core {
         Ok(())
     }
 
-    fn load_json<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<Option<T>, CoreError> {
+    pub(crate) fn load_json<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &str,
+    ) -> Result<Option<T>, CoreError> {
         match settings::get(self.db.read(), key)? {
             Some(text) => serde_json::from_str(&text)
                 .map(Some)

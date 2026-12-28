@@ -103,3 +103,34 @@ export struct MoveItem {
     balance: string,
     user: string,
 }
+
+/// What the one signed in may do.
+export struct Rights {
+    sell: bool,
+    price: bool,
+    cost: bool,
+    receive: bool,
+    reports: bool,
+    cash-reports: bool,
+    credit: bool,
+    manage: bool,
+}
+
+export struct HeldItem {
+    name: string,
+    what: string,
+    total: string,
+}
+
+export struct BalanceItem {
+    name: string,
+    shifts: string,
+    short: string,
+    over: string,
+}
+
+export struct UserItem {
+    name: string,
+    role: string,
+    active: bool,
+}

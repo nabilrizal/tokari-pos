@@ -1,20 +1,26 @@
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use tokari_data::reports::{self, BestSeller, DaySummary, SaleHead};
 use tokari_data::returns::ReturnKind;
+use tokari_data::shifts;
 use tokari_domain::Qty;
 use tokari_sheet::csv_bytes;
 
 use crate::files::write_new;
-use crate::{Core, CoreError};
+use crate::{Core, CoreError, Right, Session};
 
 const BEST_SELLERS: usize = 50;
+/// A shift open longer than this was forgotten, and no longer sets the date.
+const SHIFT_HOURS: i64 = 20;
 
 #[derive(Debug, Clone)]
 pub struct DayReport {
     pub date: NaiveDate,
-    pub summary: DaySummary,
+    /// `None` for those who only look up notes.
+    pub summary: Option<DaySummary>,
+    /// Whether the profit in it may be shown.
+    pub profit: bool,
     pub best: Vec<BestSeller>,
     /// Newest first.
     pub sales: Vec<SaleHead>,
@@ -29,8 +35,16 @@ fn plain_qty(qty: Qty) -> String {
 }
 
 impl Core {
+    /// The business day: the one the open shift began on, so that sales after
+    /// midnight stay with it, or else the calendar's.
     pub fn today(&self) -> NaiveDate {
-        self.clock.local(self.clock.now()).date()
+        let now = self.clock.now();
+        let began = match shifts::current(self.db.read()) {
+            Ok(Some(shift)) => shift.opened_at,
+            _ => now,
+        };
+        let recent = began <= now && now - began < Duration::hours(SHIFT_HOURS);
+        self.local_day(if recent { began } else { now })
     }
 
     /// The calendar day of `at` in the shop.
@@ -43,18 +57,34 @@ impl Core {
         self.clock.local(at).format("%H:%M").to_string()
     }
 
-    pub fn day_report(&self, date: NaiveDate) -> Result<DayReport, CoreError> {
+    pub fn day_report(&self, s: &Session, date: NaiveDate) -> Result<DayReport, CoreError> {
         let conn = self.db.read();
+        let all = self.may(s, Right::Reports);
         Ok(DayReport {
             date,
-            summary: reports::summary(conn, date)?,
-            best: reports::best_sellers(conn, date, BEST_SELLERS)?,
+            summary: match all {
+                true => Some(reports::summary(conn, date)?),
+                false => None,
+            },
+            profit: all && self.may(s, Right::SeeCost),
+            best: match all {
+                true => reports::best_sellers(conn, date, BEST_SELLERS)?,
+                false => Vec::new(),
+            },
             sales: reports::sales_on(conn, date)?,
         })
     }
 
-    /// Writes one row per item sold that day as CSV.
-    pub fn export_day(&self, date: NaiveDate, dir: &Path) -> Result<PathBuf, CoreError> {
+    /// Writes one row per item sold that day as CSV. Costs are left empty for
+    /// those who may not see them.
+    pub fn export_day(
+        &self,
+        s: &Session,
+        date: NaiveDate,
+        dir: &Path,
+    ) -> Result<PathBuf, CoreError> {
+        self.allow(s, Right::Reports)?;
+        let costs = self.may(s, Right::SeeCost);
         let header = [
             "nomor", "tanggal", "jam", "kasir", "nama", "satuan", "qty", "harga", "subtotal",
             "modal", "laba", "jenis", "alasan",
@@ -62,6 +92,7 @@ impl Core {
         let mut rows = vec![header.map(String::from).to_vec()];
         // Corrections come last, with negative amounts, so that columns add up.
         for line in reports::lines_on(self.db.read(), date)? {
+            let cost = line.cost.filter(|_| costs);
             rows.push(vec![
                 line.number,
                 date.to_string(),
@@ -72,9 +103,8 @@ impl Core {
                 plain_qty(line.qty),
                 line.unit_price.0.to_string(),
                 line.subtotal.0.to_string(),
-                line.cost.map(|c| c.0.to_string()).unwrap_or_default(),
-                line.cost
-                    .map(|c| (line.subtotal.0 - c.0).to_string())
+                cost.map(|c| c.0.to_string()).unwrap_or_default(),
+                cost.map(|c| (line.subtotal.0 - c.0).to_string())
                     .unwrap_or_default(),
                 match &line.correction {
                     None => "jual",

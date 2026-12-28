@@ -1,6 +1,6 @@
-import { LineEdit, ListView } from "std-widgets.slint";
+import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
-import { Theme, ProductItem } from "theme.slint";
+import { Theme, ProductItem, Rights } from "theme.slint";
 import { Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
 
 // Typing or scanning into a field replaces what was there.
@@ -28,6 +28,9 @@ export component ProductsScreen inherits Rectangle {
     in-out property <string> form-pack-price;
     in-out property <string> form-pack-barcode;
     in-out property <string> form-min-stock;
+    in-out property <string> form-alias;
+    in-out property <bool> form-quick;
+    in property <Rights> rights;
     in property <string> stock-now;
     in property <string> stock-average;
     in property <int> low-count;
@@ -48,6 +51,8 @@ export component ProductsScreen inherits Rectangle {
         self.form-pack-price = "";
         self.form-pack-barcode = "";
         self.form-min-stock = "";
+        self.form-alias = "";
+        self.form-quick = false;
     }
 
     public function new-product() {
@@ -65,7 +70,7 @@ export component ProductsScreen inherits Rectangle {
         self.act("save-product", [
             self.id, name.text, price.text, barcode.text,
             self.form-pack-name, self.form-pack-size, self.form-pack-price, self.form-pack-barcode,
-            self.form-min-stock,
+            self.form-min-stock, self.form-alias, self.form-quick ? "true" : "",
         ]);
     }
 
@@ -115,9 +120,10 @@ export component ProductsScreen inherits Rectangle {
                 text: root.only-low ? @tr("Ctrl+T Semua barang") : @tr("Ctrl+T Stok menipis ({})", root.low-count);
                 clicked => { root.act("toggle-low", []); }
             }
-            Btn { text: @tr("Unduh templat Excel"); clicked => { root.act("save-template", []); } }
-            Btn { text: @tr("Ctrl+I Impor"); clicked => { root.pick-import(); } }
-            Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+            if root.rights.price: Btn { text: @tr("Unduh templat Excel"); clicked => { root.act("save-template", []); } }
+            if root.rights.price: Btn { text: @tr("Ctrl+I Impor"); clicked => { root.pick-import(); } }
+            if root.rights.sell: Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
+            if !root.rights.sell: Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
         }
         if root.notice != "": Notice { text: root.notice; }
         HorizontalLayout {
@@ -221,20 +227,26 @@ export component ProductsScreen inherits Rectangle {
                             Field { text <=> root.form-min-stock; accessible-label: @tr("Stok minimum"); accepted => { root.save(); } }
                         }
                         VerticalLayout {
-                            alignment: end;
-                            Btn { text: @tr("Simpan"); primary: true; height: 36px; clicked => { root.save(); } }
+                            spacing: 5px;
+                            Label { text: @tr("Nama lain, pisahkan dengan koma"); }
+                            Field { text <=> root.form-alias; accessible-label: @tr("Nama lain"); accepted => { root.save(); } }
                         }
+                    }
+                    if root.rights.price: HorizontalLayout {
+                        spacing: 10px;
+                        CheckBox { text: @tr("Tombol cepat di layar jual"); checked <=> root.form-quick; horizontal-stretch: 1; }
+                        Btn { text: @tr("Simpan"); primary: true; height: 36px; clicked => { root.save(); } }
                     }
                     if root.error != "": ErrorText { text: root.error; font-size: 16px; }
                     if root.id != "": HorizontalLayout {
                         spacing: 8px;
-                        Btn { text: @tr("Ctrl+M Barang masuk"); height: 38px; clicked => { root.act("open-stock-in", [root.id]); } }
-                        Btn { text: @tr("Ctrl+H Hitung stok"); height: 38px; clicked => { root.act("open-stock-count", [root.id]); } }
+                        if root.rights.receive: Btn { text: @tr("Ctrl+M Barang masuk"); height: 38px; clicked => { root.act("open-stock-in", [root.id]); } }
+                        if root.rights.receive: Btn { text: @tr("Ctrl+H Hitung stok"); height: 38px; clicked => { root.act("open-stock-count", [root.id]); } }
                     }
                     if root.id != "": HorizontalLayout {
                         spacing: 8px;
                         Btn { text: @tr("Ctrl+K Kartu stok"); height: 38px; clicked => { root.act("open-stock-card", [root.id]); } }
-                        Btn {
+                        if root.rights.price: Btn {
                             text: root.confirm-archive ? @tr("Tekan lagi") : @tr("Arsipkan");
                             height: 38px;
                             clicked => {
@@ -247,7 +259,7 @@ export component ProductsScreen inherits Rectangle {
                             }
                         }
                     }
-                    Btn { text: @tr("Ctrl+N Produk baru"); height: 38px; clicked => { root.new-product(); } }
+                    if root.rights.price: Btn { text: @tr("Ctrl+N Produk baru"); height: 38px; clicked => { root.new-product(); } }
                 }
             }
         }

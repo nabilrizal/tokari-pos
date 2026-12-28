@@ -1,12 +1,12 @@
 //! Opening, using, and closing the cash drawer.
 
 use tokari_data::audit;
-use tokari_data::shifts::{self, CashKind, CashMove, Count, Shift, Totals};
+use tokari_data::shifts::{self, Balance, CashKind, CashMove, Count, Shift, Totals};
 use tokari_data::stock::By;
 use tokari_domain::{ByMethod, MAX_PRICE, Money, format_rupiah};
 use tokari_print::{Line, Row, slip};
 
-use crate::{Core, CoreError, PrintJob, Session};
+use crate::{Core, CoreError, PrintJob, PrinterConfig, Right, Session};
 
 /// Notes and coins, largest first.
 pub const DENOMINATIONS: [i64; 10] = [
@@ -63,8 +63,16 @@ impl Core {
         Ok(shifts::current(self.db.read())?)
     }
 
-    pub fn shift_history(&self) -> Result<Vec<Shift>, CoreError> {
+    /// Closed shifts of everyone, the latest first.
+    pub fn shift_history(&self, s: &Session) -> Result<Vec<Shift>, CoreError> {
+        self.allow(s, Right::CashReports)?;
         Ok(shifts::history(self.db.read(), HISTORY)?)
+    }
+
+    /// How the shifts each person closed came out.
+    pub fn cash_balances(&self, s: &Session) -> Result<Vec<Balance>, CoreError> {
+        self.allow(s, Right::CashReports)?;
+        Ok(shifts::balances(self.db.read())?)
     }
 
     pub fn cash_moves(&self, shift_id: &str) -> Result<Vec<CashMove>, CoreError> {
@@ -82,6 +90,7 @@ impl Core {
     }
 
     pub fn open_shift(&mut self, s: &Session, opening: Money) -> Result<(), CoreError> {
+        self.allow(s, Right::Sell)?;
         if !(0..=MAX_PRICE).contains(&opening.0) {
             return Err(CoreError::InvalidInput("Modal awal terlalu besar."));
         }
@@ -100,6 +109,7 @@ impl Core {
         amount: Money,
         reason: &str,
     ) -> Result<(), CoreError> {
+        self.allow(s, Right::Sell)?;
         if !(1..=MAX_PRICE).contains(&amount.0) {
             return Err(CoreError::InvalidInput("Isi nominal lebih dari 0."));
         }
@@ -116,6 +126,7 @@ impl Core {
     /// What should be in the drawer. Logged with the count, so that counting
     /// again after seeing the answer leaves a trace.
     pub fn compare_drawer(&mut self, s: &Session, count: &DrawerCount) -> Result<Money, CoreError> {
+        self.allow(s, Right::Sell)?;
         let Some(shift) = self.shift()? else {
             return Err(CoreError::InvalidInput("Kas sudah ditutup."));
         };
@@ -135,6 +146,51 @@ impl Core {
         count: &DrawerCount,
         note: &str,
     ) -> Result<String, CoreError> {
+        if self.held_count()? > 0 {
+            return Err(CoreError::InvalidInput(
+                "Masih ada nota yang ditahan. Selesaikan atau hapus dulu lewat Ctrl+H.",
+            ));
+        }
+        self.end_shift(s, count, note, None)
+    }
+
+    /// Closes the drawer and opens it again for the next cashier, with what is
+    /// in it. Returns their session and the id of the closed shift.
+    pub fn hand_over(
+        &mut self,
+        s: &Session,
+        count: &DrawerCount,
+        note: &str,
+        next: (&str, &str),
+    ) -> Result<(Session, String), CoreError> {
+        let (next_id, pin) = next;
+        if next_id == s.user_id {
+            return Err(CoreError::InvalidInput("Pilih kasir yang menggantikan."));
+        }
+        if !self
+            .approvers(Right::Sell)?
+            .iter()
+            .any(|(id, _)| id == next_id)
+        {
+            return Err(CoreError::InvalidInput(
+                "Pengguna itu tidak bisa berjualan.",
+            ));
+        }
+        // Said before their PIN is asked for in vain.
+        self.checked_close(s, count, note)?;
+        let next = self.login(next_id, pin)?;
+        let id = self.end_shift(s, count, note, Some(&next))?;
+        Ok((next, id))
+    }
+
+    /// The open shift and the note to close it with.
+    fn checked_close<'a>(
+        &self,
+        s: &Session,
+        count: &DrawerCount,
+        note: &'a str,
+    ) -> Result<(Shift, &'a str), CoreError> {
+        self.allow(s, Right::Sell)?;
         let Some(shift) = self.shift()? else {
             return Err(CoreError::InvalidInput("Kas sudah ditutup."));
         };
@@ -143,34 +199,82 @@ impl Core {
             "" if expected == count.total() => "",
             _ => checked_reason(note)?,
         };
-        let by = By {
-            user_id: &s.user_id,
-            now: self.clock.now(),
-        };
+        Ok((shift, note))
+    }
+
+    fn end_shift(
+        &mut self,
+        s: &Session,
+        count: &DrawerCount,
+        note: &str,
+        next: Option<&Session>,
+    ) -> Result<String, CoreError> {
+        let (shift, note) = self.checked_close(s, count, note)?;
+        let now = self.clock.now();
         let detail = count.detail();
         let count = Count {
             counted: count.total(),
             detail: &detail,
             note,
         };
-        self.db.write(|c| shifts::close(c, &count, by))?;
+        self.db.write(|c| {
+            let user_id = &s.user_id;
+            shifts::close(c, &count, By { user_id, now })?;
+            next.map_or(Ok(()), |next| {
+                let user_id = &next.user_id;
+                shifts::open(c, count.counted, By { user_id, now })
+            })
+        })?;
         Ok(shift.id)
+    }
+
+    /// Opens the drawer without a sale.
+    pub fn open_drawer(&mut self, s: &Session, reason: &str) -> Result<PrintJob, CoreError> {
+        let reason = checked_reason(reason)?;
+        let target = self.printer()?;
+        if !matches!(
+            target,
+            PrinterConfig::Windows { .. } | PrinterConfig::Lan { .. }
+        ) {
+            return Err(CoreError::InvalidInput(
+                "Laci dibuka lewat printer struk. Atur printernya di Pengaturan dulu.",
+            ));
+        }
+        let approver = self.allow(s, Right::OpenDrawer)?;
+        let detail = match approver {
+            Some(id) => format!("{reason} disetujui={id}"),
+            None => reason.to_string(),
+        };
+        self.log(s, "drawer.opened", &detail)?;
+        Ok(PrintJob {
+            title: "Buka laci",
+            job_id: String::new(),
+            sale_id: String::new(),
+            target,
+            open_drawer: true,
+            lines: Vec::new(),
+        })
     }
 
     /// Records that the running totals were looked at, then lays them out.
     pub fn x_report(&mut self, s: &Session) -> Result<Vec<Line>, CoreError> {
+        self.allow(s, Right::CashReports)?;
         let Some(shift) = self.shift()? else {
             return Err(CoreError::InvalidInput("Kas sudah ditutup."));
         };
         self.log(s, "shift.x_report", &shift.id)?;
-        self.shift_lines(&shift.id)
+        self.shift_lines(s, &shift.id)
     }
 
     /// The report of a shift, laid out for the printer. While it is open what
     /// should be in the drawer is left out, so that it is counted unseen.
-    pub fn shift_lines(&self, shift_id: &str) -> Result<Vec<Line>, CoreError> {
+    /// Whoever closed it may see it too.
+    pub fn shift_lines(&self, s: &Session, shift_id: &str) -> Result<Vec<Line>, CoreError> {
         let conn = self.db.read();
         let shift = shifts::get(conn, shift_id)?;
+        if !matches!(&shift.closed, Some(end) if end.by_id == s.user_id) {
+            self.allow(s, Right::CashReports)?;
+        }
         let Totals {
             sales,
             notes,
@@ -275,7 +379,7 @@ impl Core {
     }
 
     /// The closing report for the printer, or `None` without one.
-    pub fn print_shift(&self, shift_id: &str) -> Result<Option<PrintJob>, CoreError> {
-        self.slip_job("Laporan kas", self.shift_lines(shift_id)?)
+    pub fn print_shift(&self, s: &Session, shift_id: &str) -> Result<Option<PrintJob>, CoreError> {
+        self.slip_job("Laporan kas", self.shift_lines(s, shift_id)?)
     }
 }

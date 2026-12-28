@@ -6,7 +6,7 @@ use tokari_data::stock::By;
 use tokari_domain::{Aging, MAX_PRICE, Method, Money, aging, format_rupiah, outstanding};
 use tokari_print::{Row, slip};
 
-use crate::{Core, CoreError, PrintJob, Session};
+use crate::{Core, CoreError, PrintJob, Right, Session};
 
 const SHOWN: usize = 100;
 const MAX_REFERENCE: usize = 40;
@@ -82,7 +82,12 @@ impl Core {
         id: Option<&str>,
         input: &CustomerInput,
     ) -> Result<Customer, CoreError> {
+        self.allow(s, Right::Sell)?;
         let input = checked(input)?;
+        let old = id.map(|id| self.customer(id)).transpose()?;
+        if old.and_then(|c| c.limit) != input.limit {
+            self.allow(s, Right::Credit)?;
+        }
         let twin = |c: &Customer| {
             Some(c.id.as_str()) != id && c.name == input.name && c.phone == input.phone
         };
@@ -106,6 +111,7 @@ impl Core {
 
     /// Removes name and phone number. Notes stay, without them.
     pub fn erase_customer(&mut self, s: &Session, id: &str) -> Result<(), CoreError> {
+        self.allow(s, Right::Credit)?;
         if self.customer(id)?.debt.0 != 0 {
             return Err(CoreError::InvalidInput(
                 "Pelanggan ini masih punya kasbon. Lunasi dulu sebelum dihapus.",
@@ -159,6 +165,7 @@ impl Core {
         method: Method,
         reference: &str,
     ) -> Result<Money, CoreError> {
+        self.allow(s, Right::Sell)?;
         self.check_drawer()?;
         if amount.0 <= 0 {
             return Err(CoreError::InvalidInput("Isi nominal lebih dari 0."));

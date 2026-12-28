@@ -4,6 +4,8 @@ import { Theme } from "theme.slint";
 export component Btn inherits Rectangle {
     in property <string> text;
     in property <bool> primary;
+    /// Less room at the sides, for rows with many buttons.
+    in property <bool> compact;
     callback clicked();
 
     accessible-role: button;
@@ -11,7 +13,7 @@ export component Btn inherits Rectangle {
     accessible-action-default => { root.clicked(); }
 
     height: 44px;
-    min-width: label.preferred-width + 32px;
+    min-width: label.preferred-width + (root.compact ? 18px : 32px);
     forward-focus: focus;
     border-radius: 6px;
     border-width: focus.has-focus ? 3px : 1px;
@@ -24,6 +26,8 @@ export component Btn inherits Rectangle {
         color: root.primary ? white : Theme.ink;
         font-size: 16px;
         font-weight: 600;
+        width: min(self.preferred-width, root.width - 12px);
+        overflow: elide;
     }
     // Tab reaches the button; a click leaves focus in the text field.
     focus := FocusScope {

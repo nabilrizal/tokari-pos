@@ -84,7 +84,14 @@ fn cancelling_needs_the_pin_and_a_reason() {
         core.correct(s, "000000", &sale, &Correction::Void, "salah"),
         Err(CoreError::Locked { .. })
     ));
-    assert_eq!(core.day_report(core.today()).unwrap().summary.voids, 0);
+    assert_eq!(
+        core.day_report(&shop.s, core.today())
+            .unwrap()
+            .summary
+            .unwrap()
+            .voids,
+        0
+    );
     shop.clock.advance(31);
     assert_eq!(shop.correct(&sale, &Correction::Void).unwrap(), Money(7000));
     assert!(audit_actions(&shop.core).contains(&"sale.voided".to_string()));
@@ -205,7 +212,7 @@ fn a_difference_is_explained_and_printed() {
         .core
         .close_shift(&shop.s, &count, "kembalian kurang")
         .unwrap();
-    let text = joined(&shop.core.shift_lines(&id).unwrap());
+    let text = joined(&shop.core.shift_lines(&shop.s, &id).unwrap());
     for part in [
         "TUTUP KAS",
         "Penjualan (1 nota)",
@@ -219,7 +226,7 @@ fn a_difference_is_explained_and_printed() {
         assert!(text.contains(part), "{part} missing in {text}");
     }
     assert!(shop.core.shift().unwrap().is_none());
-    assert_eq!(shop.core.shift_history().unwrap().len(), 1);
+    assert_eq!(shop.core.shift_history(&shop.s).unwrap().len(), 1);
     assert!(audit_actions(&shop.core).contains(&"shift.counted".to_string()));
 }
 
@@ -229,7 +236,10 @@ fn the_export_lists_corrections_with_their_reason() {
     let sale = shop.sell(2);
     shop.correct(&sale, &Correction::Void).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let path = shop.core.export_day(shop.core.today(), dir.path()).unwrap();
+    let path = shop
+        .core
+        .export_day(&shop.s, shop.core.today(), dir.path())
+        .unwrap();
     let text = std::fs::read_to_string(path).unwrap();
     let last = text.trim_end().lines().last().unwrap();
     assert!(last.contains("K01-261227-R001"), "{last}");

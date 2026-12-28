@@ -5,7 +5,10 @@ use std::time::Duration;
 
 use tokari_data::returns::{self, ReturnKind};
 use tokari_data::{audit, sales};
-use tokari_print::{Line, Paper, ReceiptData, ReceiptItem, ReceiptPayment, escpos, layout, pdf};
+use tokari_domain::Method;
+use tokari_print::{
+    Line, OPEN_DRAWER, Paper, ReceiptData, ReceiptItem, ReceiptPayment, escpos, layout, pdf,
+};
 
 use crate::corrections::return_label;
 use crate::{Core, CoreError, PrinterConfig, Session};
@@ -23,21 +26,34 @@ pub struct PrintJob {
     /// Empty for anything but a receipt.
     pub sale_id: String,
     pub target: PrinterConfig,
+    /// Opens the cash drawer first, on a receipt printer.
+    pub open_drawer: bool,
     pub lines: Vec<Line>,
 }
 
 impl PrintJob {
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        if self.open_drawer {
+            out.extend_from_slice(OPEN_DRAWER);
+        }
+        if !self.lines.is_empty() {
+            out.extend(escpos(&self.lines));
+        }
+        out
+    }
+
     pub fn send(&self) -> Result<(), String> {
         match &self.target {
             PrinterConfig::None => Err("Printer belum diatur.".into()),
             PrinterConfig::Windows { name, .. } => {
-                tokari_devices::send_windows(name, &escpos(&self.lines)).map_err(|e| e.to_string())
+                tokari_devices::send_windows(name, &self.bytes()).map_err(|e| e.to_string())
             }
             PrinterConfig::Sheet { name, paper } => {
                 tokari_devices::send_page(name, &self.lines, *paper).map_err(|e| e.to_string())
             }
             PrinterConfig::Lan { host, port, .. } => {
-                tokari_devices::send_lan(host, *port, &escpos(&self.lines), LAN_TIMEOUT)
+                tokari_devices::send_lan(host, *port, &self.bytes(), LAN_TIMEOUT)
                     .map_err(|e| e.to_string())
             }
         }
@@ -76,6 +92,7 @@ impl Core {
             job_id: String::new(),
             sale_id: String::new(),
             target,
+            open_drawer: false,
             lines,
         }))
     }
@@ -145,7 +162,11 @@ impl Core {
             return Ok(None);
         }
         let lines = self.receipt_lines(sale_id, copy)?;
-        let queued = sales::load(self.db.read(), sale_id)?.print_job_id;
+        let sale = sales::load(self.db.read(), sale_id)?;
+        let open_drawer = !copy
+            && self.store()?.auto_drawer
+            && sale.payments.iter().any(|p| p.method == Method::Cash);
+        let queued = sale.print_job_id;
         let now = self.clock.now();
         let job_id = self.db.write(|c| {
             if copy {
@@ -161,6 +182,7 @@ impl Core {
             job_id,
             sale_id: sale_id.to_string(),
             target,
+            open_drawer,
             lines,
         }))
     }
@@ -205,6 +227,7 @@ impl Core {
             job_id: String::new(),
             sale_id: String::new(),
             target: printer.clone(),
+            open_drawer: false,
             lines,
         })
     }

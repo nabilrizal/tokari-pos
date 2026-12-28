@@ -116,3 +116,49 @@ fn search_matches_barcode_and_name_case_insensitive() {
     assert_eq!(names(&db, "indomie"), ["Indomie Goreng"]);
     assert_eq!(names(&db, "010947"), ["Indomie Goreng"]);
 }
+
+#[test]
+fn words_match_in_any_order_and_in_other_names() {
+    let mut db = Db::open_in_memory().unwrap();
+    let mie = add(&mut db, "Indomie Goreng 85g", Some("8991")).unwrap();
+    add(&mut db, "Mie Sedaap Goreng", None).unwrap();
+    add(&mut db, "Teh 100% Asli", None).unwrap();
+    products::set_alias(db.read(), &mie.product_id, "supermi, mi instan").unwrap();
+    assert_eq!(names(&db, "goreng indomie"), ["Indomie Goreng 85g"]);
+    assert_eq!(names(&db, "MI INSTAN"), ["Indomie Goreng 85g"]);
+    assert_eq!(names(&db, "899"), ["Indomie Goreng 85g"]);
+    assert_eq!(names(&db, "100%"), ["Teh 100% Asli"]);
+    assert_eq!(names(&db, "").len(), 3);
+}
+
+#[test]
+fn a_mistyped_name_is_guessed_only_when_nothing_matches() {
+    let mut db = Db::open_in_memory().unwrap();
+    add(&mut db, "Indomie Goreng", None).unwrap();
+    add(&mut db, "Indomilk", None).unwrap();
+    add(&mut db, "Telur Ayam", None).unwrap();
+    assert_eq!(names(&db, "indomei"), ["Indomie Goreng", "Indomilk"]);
+    assert_eq!(names(&db, "indomi"), ["Indomie Goreng", "Indomilk"]);
+    assert_eq!(names(&db, "telor"), ["Telur Ayam"]);
+    assert_eq!(names(&db, "sabun"), Vec::<String>::new());
+}
+
+#[test]
+fn quick_products_keep_the_order_they_were_chosen_in() {
+    let mut db = Db::open_in_memory().unwrap();
+    let ids: Vec<String> = ["C", "A", "B"]
+        .iter()
+        .map(|n| add(&mut db, n, None).unwrap().product_id)
+        .collect();
+    for id in &ids {
+        products::set_quick(db.read(), id, true).unwrap();
+    }
+    products::set_quick(db.read(), &ids[1], true).unwrap();
+    products::set_quick(db.read(), &ids[0], false).unwrap();
+    let order: Vec<String> = products::quick(db.read())
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(order, ["A", "B"]);
+}

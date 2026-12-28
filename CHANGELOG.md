@@ -1,5 +1,26 @@
 # Catatan perubahan
 
+## 0.7.0 - 2026-12-29
+
+- Banyak pengguna dengan lima peran: pemilik, admin, supervisor, gudang, dan
+  kasir. Pengguna lama menjadi pemilik
+- Tindakan yang tidak boleh dilakukan kasir bisa disetujui di tempat dengan PIN
+  supervisor, admin, atau pemilik. Modal dan laba tidak tampil untuk kasir
+- Tahan nota dengan nama lalu panggil lagi (Ctrl+H)
+- Nota yang sedang dibuat kembali setelah aplikasi berhenti mendadak
+- Ketik `12*` lalu scan untuk 12 barang sekaligus
+- Tombol cepat (Ctrl+1 sampai Ctrl+0) dan nama lain per barang. Pencarian tetap
+  menemukan barang meski ada huruf yang salah ketik
+- Bunyi berbeda untuk scan yang berhasil, barcode yang belum terdaftar, dan
+  yang ditolak
+- Retur tanpa nota (Ctrl+J), dengan izin dan alasan
+- Buka laci uang lewat printer struk (Ctrl+D), tercatat dengan alasannya. Bisa
+  juga terbuka sendiri saat menerima tunai
+- Serah terima kas antar kasir, dan jumlah selisih per kasir
+- Penjualan lewat tengah malam ikut tanggal kas dibuka, sampai 20 jam
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.6.0 tidak bisa membuka data 0.7.0
+
 ## 0.6.0 - 2026-12-29
 
 - Cara bayar baru: QRIS statis, transfer, dan kartu lewat mesin EDC, dengan

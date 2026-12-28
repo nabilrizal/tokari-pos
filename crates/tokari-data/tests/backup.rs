@@ -13,7 +13,7 @@ fn shop(path: &Path, sales_wanted: u32) -> Db {
         &users::UserRow {
             id: "u1".into(),
             name: "Admin".into(),
-            role: "admin".into(),
+            role: "owner".into(),
             pin_hash: "h".into(),
             recovery_hash: None,
             failed_count: 0,

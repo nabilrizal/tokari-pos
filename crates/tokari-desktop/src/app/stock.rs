@@ -1,12 +1,13 @@
 //! Larger units and stock on the products screen.
 
-use tokari_core::{CoreError, PackForm, Session, sellable, sellable_pack, unlikely_cost};
+use tokari_core::{CoreError, PackForm, Right, Session, sellable, sellable_pack, unlikely_cost};
 use tokari_data::products::ProductRow;
 use tokari_data::stock::MoveKind;
 use tokari_domain::{
     Money, SellableUnit, UnitCost, format_rupiah, format_stock, normalize_barcode,
 };
 
+use super::approval::Asked;
 use super::{App, Dialog, Intent, ProductView, product_view};
 
 /// The rest of the product form, as typed.
@@ -17,6 +18,9 @@ pub struct ProductExtras {
     pub pack_price: String,
     pub pack_barcode: String,
     pub min_stock: String,
+    /// Other names, separated by commas.
+    pub alias: String,
+    pub quick: bool,
 }
 
 impl ProductExtras {
@@ -28,6 +32,8 @@ impl ProductExtras {
         let Some(pack) = &row.pack else {
             return ProductExtras {
                 min_stock,
+                alias: row.alias.clone(),
+                quick: row.quick,
                 ..Default::default()
             };
         };
@@ -37,6 +43,8 @@ impl ProductExtras {
             pack_price: format_rupiah(pack.price),
             pack_barcode: pack.barcode.clone().unwrap_or_default(),
             min_stock,
+            alias: row.alias.clone(),
+            quick: row.quick,
         }
     }
 }
@@ -274,12 +282,21 @@ impl App {
                 if packs.is_none() && pieces.is_none() {
                     return Err(CoreError::InvalidInput(COUNT));
                 }
-                self.core
-                    .count_stock(s, &id, packs.unwrap_or(0), pieces.unwrap_or(0))?
+                let (packs, pieces) = (packs.unwrap_or(0), pieces.unwrap_or(0));
+                if !self.core.may(s, Right::Count) {
+                    return self.ask(s, Right::Count, Asked::Count { packs, pieces });
+                }
+                self.core.count_stock(s, &id, packs, pieces)?
             }
             _ => return Ok(()),
         };
-        let average = row.average.map_or(String::new(), |c| {
+        self.stock_changed(row)
+    }
+
+    /// Says what the stock is now and closes the dialog.
+    pub(super) fn stock_changed(&mut self, row: ProductRow) -> Result<(), CoreError> {
+        let average = row.average.filter(|_| self.rights().cost);
+        let average = average.map_or(String::new(), |c| {
             format!(", modal {} per pcs", format_rupiah(c.rupiah()))
         });
         self.notice = format!("Stok {} sekarang {}{average}.", row.name, stock_text(&row));

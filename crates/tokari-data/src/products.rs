@@ -1,6 +1,6 @@
 use chrono::{DateTime, SecondsFormat, Utc};
-use rusqlite::{Connection, OptionalExtension, Row};
-use tokari_domain::{Money, Qty, UnitCost};
+use rusqlite::{Connection, OptionalExtension, Row, ToSql, params_from_iter};
+use tokari_domain::{Money, Qty, Typed, UnitCost};
 use uuid::Uuid;
 
 use crate::DataError;
@@ -45,6 +45,10 @@ pub struct ProductRow {
     pub stock: Qty,
     pub min_stock: Qty,
     pub average: Option<UnitCost>,
+    /// Other names people use for it, separated by commas.
+    pub alias: String,
+    /// Has a button on the sale screen.
+    pub quick: bool,
 }
 
 impl ProductRow {
@@ -56,7 +60,8 @@ impl ProductRow {
 
 const SELECT: &str = "SELECT p.id, u.id, p.name, u.sell_price, b.barcode,
            k.id, k.name, k.factor_milli, k.sell_price, kb.barcode,
-           p.track_stock, p.stock_milli, p.min_stock_milli, p.avg_cost_e4
+           p.track_stock, p.stock_milli, p.min_stock_milli, p.avg_cost_e4,
+           p.alias, p.quick_pos IS NOT NULL
     FROM product p
     JOIN product_unit u ON u.product_id = p.id AND u.is_base = 1
     LEFT JOIN product_barcode b ON b.product_unit_id = u.id
@@ -86,6 +91,8 @@ fn from_row(row: &Row) -> rusqlite::Result<ProductRow> {
         stock: Qty(row.get(11)?),
         min_stock: Qty(row.get(12)?),
         average: row.get::<_, Option<i64>>(13)?.map(UnitCost),
+        alias: row.get(14)?,
+        quick: row.get(15)?,
     })
 }
 
@@ -238,6 +245,34 @@ pub fn set_min_stock(conn: &Connection, product_id: &str, min: Qty) -> Result<()
     Ok(())
 }
 
+pub fn set_alias(conn: &Connection, product_id: &str, alias: &str) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE product SET alias = ?2 WHERE id = ?1",
+        (product_id, alias),
+    )?;
+    Ok(())
+}
+
+/// Gives the product a button after the others, or takes it away.
+pub fn set_quick(conn: &Connection, product_id: &str, quick: bool) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE product SET quick_pos = CASE WHEN ?2 THEN
+           coalesce(quick_pos, (SELECT coalesce(max(quick_pos), 0) + 1 FROM product)) END
+         WHERE id = ?1",
+        (product_id, quick),
+    )?;
+    Ok(())
+}
+
+/// Products with a button, in the order they were given one.
+pub fn quick(conn: &Connection) -> Result<Vec<ProductRow>, DataError> {
+    let mut stmt = conn.prepare(&format!(
+        "{SELECT} AND p.quick_pos IS NOT NULL ORDER BY p.quick_pos"
+    ))?;
+    let rows = stmt.query_map([], from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// The product a barcode belongs to, and whether it is that of the larger unit.
 pub fn find_unit(conn: &Connection, code: &str) -> Result<Option<(ProductRow, bool)>, DataError> {
     let found: Option<(String, bool)> = conn
@@ -269,19 +304,54 @@ pub fn low_stock(conn: &Connection, limit: usize) -> Result<Vec<ProductRow>, Dat
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Products whose name or other names hold every word, in any order, or whose
+/// barcode holds all that was typed. If none do, those with a name like it.
 pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<ProductRow>, DataError> {
-    let escaped = query
-        .replace('\\', "\\\\")
-        .replace('%', "\\%")
-        .replace('_', "\\_");
-    let pattern = format!("%{escaped}%");
+    let pattern = |text: &str| {
+        let escaped = text
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        format!("%{escaped}%")
+    };
+    let words: Vec<String> = query.split_whitespace().map(pattern).collect();
+    let named = |n: usize| {
+        let n = n + 3;
+        format!("(p.name LIKE ?{n} ESCAPE '\\' OR p.alias LIKE ?{n} ESCAPE '\\')")
+    };
+    let all_words = match words.len() {
+        0 => "1".into(),
+        n => (0..n).map(named).collect::<Vec<_>>().join(" AND "),
+    };
     let mut stmt = conn.prepare(&format!(
-        "{SELECT} AND (p.name LIKE ?1 ESCAPE '\\' OR b.barcode LIKE ?1 ESCAPE '\\'
-           OR kb.barcode LIKE ?1 ESCAPE '\\')
+        "{SELECT} AND (b.barcode LIKE ?1 ESCAPE '\\' OR kb.barcode LIKE ?1 ESCAPE '\\'
+           OR ({all_words}))
          ORDER BY p.name COLLATE NOCASE LIMIT ?2"
     ))?;
-    let rows = stmt.query_map((pattern, limit as i64), from_row)?;
-    Ok(rows.collect::<Result<_, _>>()?)
+    let mut args: Vec<Box<dyn ToSql>> = vec![Box::new(pattern(query)), Box::new(limit as i64)];
+    args.extend(words.into_iter().map(|w| Box::new(w) as Box<dyn ToSql>));
+    let rows = stmt.query_map(params_from_iter(args), from_row)?;
+    let found: Vec<ProductRow> = rows.collect::<Result<_, _>>()?;
+    match Typed::new(query).filter(|_| found.is_empty()) {
+        Some(typed) => alike(conn, &typed, limit),
+        None => Ok(found),
+    }
+}
+
+/// The closest names first.
+fn alike(conn: &Connection, typed: &Typed, limit: usize) -> Result<Vec<ProductRow>, DataError> {
+    let mut stmt = conn.prepare("SELECT id, name, alias FROM product WHERE archived = 0")?;
+    let mut rows = stmt.query([])?;
+    let mut near: Vec<(usize, String, String)> = Vec::new();
+    while let Some(r) = rows.next()? {
+        let (name, alias): (String, String) = (r.get(1)?, r.get(2)?);
+        if let Some(n) = typed.distance(&format!("{name} {alias}")) {
+            near.push((n, name, r.get(0)?));
+        }
+    }
+    near.sort();
+    near.truncate(limit);
+    near.iter().map(|(_, _, id)| get(conn, id)).collect()
 }
 
 /// Current price of a product that has not been archived.

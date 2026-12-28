@@ -1,6 +1,6 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
-import { Theme, LineRow } from "theme.slint";
+import { Theme, LineRow, Rights } from "theme.slint";
 import { Cell, Notice } from "widgets.slint";
 
 export component SaleScreen inherits Rectangle {
@@ -15,6 +15,11 @@ export component SaleScreen inherits Rectangle {
     in property <int> refocus;
     in property <string> print-warning;
     in property <string> backup-warning;
+    in property <Rights> rights;
+    /// How many of the next item, such as `12 x`.
+    in property <string> times;
+    in property <[string]> quick;
+    in property <int> held-count;
     in-out property <string> scan-text;
     out property <bool> scan-focused: entry.has-focus;
     callback act(string, [string]);
@@ -36,24 +41,35 @@ export component SaleScreen inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             Text { text: root.user-name; accessible-label: @tr("Kasir: {}", root.user-name); font-size: Theme.body; color: Theme.muted; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; min-width: 0px; }
-            Btn { text: @tr("Ctrl+R Laporan"); clicked => { root.act("open-report", []); } }
+            Btn { text: root.rights.reports ? @tr("Ctrl+R Laporan") : @tr("Ctrl+R Nota"); clicked => { root.act("open-report", []); } }
             Btn { text: @tr("Ctrl+K Kas"); clicked => { root.act("open-cash", []); } }
             Btn { text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
             Btn { text: @tr("Ctrl+B Pelanggan"); clicked => { root.act("open-customers", []); } }
-            Btn { text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
+            if root.rights.manage: Btn { text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
             Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
         }
 
-        entry := LineEdit {
-            text <=> root.scan-text;
-            placeholder-text: @tr("Scan barcode atau ketik nama, lalu Enter");
-            font-size: Theme.large;
-            accessible-label: @tr("Scan atau cari barang");
-            accepted(text) => {
-                root.act("scan", [text]);
-                self.text = "";
+        HorizontalLayout {
+            spacing: 12px;
+            if root.times != "": Text {
+                text: root.times;
+                accessible-label: @tr("Jumlah barang berikutnya {}", root.times);
+                font-size: Theme.large;
+                font-weight: 700;
+                color: Theme.accent;
+                vertical-alignment: center;
             }
-            init => { self.focus(); }
+            entry := LineEdit {
+                text <=> root.scan-text;
+                placeholder-text: @tr("Scan barcode atau ketik nama, lalu Enter");
+                font-size: Theme.large;
+                accessible-label: @tr("Scan atau cari barang");
+                accepted(text) => {
+                    root.act("scan", [text]);
+                    self.text = "";
+                }
+                init => { self.focus(); }
+            }
         }
 
         if root.notice != "": Notice { text: root.notice; }
@@ -129,6 +145,20 @@ export component SaleScreen inherits Rectangle {
             }
         }
 
+        if root.quick.length > 0: Rectangle {
+            property <length> cell: (self.width - 54px) / 10;
+            height: root.quick.length > 10 ? 86px : 40px;
+            for name[index] in root.quick: Btn {
+                x: mod(index, 10) * (parent.cell + 6px);
+                y: index < 10 ? 0px : 46px;
+                width: parent.cell;
+                min-width: 0px;
+                height: 40px;
+                text: index < 10 ? "\{mod(index + 1, 10)} \{name}" : name;
+                clicked => { root.act("quick", ["" + index]); entry.focus(); }
+            }
+        }
+
         Rectangle {
             background: Theme.total-ground;
             border-radius: 6px;
@@ -155,16 +185,21 @@ export component SaleScreen inherits Rectangle {
         }
 
         HorizontalLayout {
-            spacing: 8px;
-            Btn { text: @tr("F2 Cari"); clicked => { root.act("open-search", []); } }
-            Btn { text: @tr("F3 Qty"); clicked => { root.act("open-qty", []); } }
-            Btn { text: @tr("Ctrl+Z Urungkan"); clicked => { root.act("undo", []); } }
-            Btn { text: @tr("Del Hapus"); clicked => { root.act("remove", []); } }
-            Btn { text: @tr("Esc Kosongkan"); clicked => { root.act("escape", []); } }
-            Btn { text: @tr("F9 Cetak ulang"); clicked => { root.act("reprint", []); } }
-            Btn { text: @tr("F10 Retur"); clicked => { root.act("open-find-note", []); } }
+            spacing: 6px;
+            Btn { compact: true; text: @tr("F2 Cari"); clicked => { root.act("open-search", []); } }
+            Btn { compact: true; text: @tr("F3 Qty"); clicked => { root.act("open-qty", []); } }
+            Btn { compact: true; text: @tr("Ctrl+Z Urungkan"); clicked => { root.act("undo", []); } }
+            Btn { compact: true; text: @tr("Del Hapus"); clicked => { root.act("remove", []); } }
+            Btn { compact: true; text: @tr("Esc Kosong"); clicked => { root.act("escape", []); } }
+            Btn {
+                compact: true;
+                text: root.lines.length == 0 && root.held-count > 0 ? @tr("Ctrl+H Ditahan ({})", root.held-count) : @tr("Ctrl+H Tahan");
+                clicked => { root.act("open-hold", []); }
+            }
+            Btn { compact: true; text: @tr("F9 Cetak"); clicked => { root.act("reprint", []); } }
+            Btn { compact: true; text: @tr("F10 Retur"); clicked => { root.act("open-find-note", []); } }
             Rectangle { horizontal-stretch: 1; }
-            Btn { text: @tr("F12 Bayar"); primary: true; clicked => { root.act("open-pay", []); } }
+            Btn { compact: true; text: @tr("F12 Bayar"); primary: true; clicked => { root.act("open-pay", []); } }
         }
     }
 }

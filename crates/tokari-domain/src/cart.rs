@@ -18,20 +18,37 @@ pub struct CartLine {
 #[derive(Debug, Clone, Default)]
 pub struct Cart {
     lines: Vec<CartLine>,
-    /// Unit ids in the order they were added, for undo.
-    added: Vec<String>,
+    /// Unit ids and how many were added, in order, for undo.
+    added: Vec<(String, u32)>,
 }
 
 impl Cart {
+    /// A note put away earlier.
+    pub fn from_lines(lines: Vec<CartLine>) -> Cart {
+        Cart {
+            lines,
+            added: Vec::new(),
+        }
+    }
+
     /// Adds one of `unit` and returns the index of its line.
     pub fn add(&mut self, unit: SellableUnit) -> Result<usize, DomainError> {
+        self.add_many(unit, 1)
+    }
+
+    /// Adds `units` of `unit` at once and returns the index of their line.
+    pub fn add_many(&mut self, unit: SellableUnit, units: u32) -> Result<usize, DomainError> {
         if !(0..=MAX_PRICE).contains(&unit.price.0) {
             return Err(DomainError::PriceOutOfRange);
         }
+        if !(1..=MAX_QTY_UNITS).contains(&units) {
+            return Err(DomainError::QtyOutOfRange);
+        }
+        let more = Qty::units(units);
         let id = unit.unit_id.clone();
         let index = match self.position(&id) {
             Some(i) => {
-                let qty = Qty(self.lines[i].qty.0 + 1000);
+                let qty = Qty(self.lines[i].qty.0 + more.0);
                 if qty > Qty::units(MAX_QTY_UNITS) {
                     return Err(DomainError::QtyOutOfRange);
                 }
@@ -39,22 +56,23 @@ impl Cart {
                 i
             }
             None => {
-                self.lines.push(CartLine {
-                    unit,
-                    qty: Qty::units(1),
-                });
+                self.lines.push(CartLine { unit, qty: more });
                 self.lines.len() - 1
             }
         };
-        self.added.push(id);
+        self.added.push((id, units));
         Ok(index)
     }
 
     pub fn undo_last_add(&mut self) {
-        let Some(i) = self.added.pop().and_then(|id| self.position(&id)) else {
+        let Some((i, units)) = self
+            .added
+            .pop()
+            .and_then(|(id, n)| self.position(&id).map(|i| (i, n)))
+        else {
             return;
         };
-        self.lines[i].qty.0 -= 1000;
+        self.lines[i].qty.0 -= Qty::units(units).0;
         if self.lines[i].qty.0 <= 0 {
             self.lines.remove(i);
         }
@@ -143,6 +161,25 @@ mod tests {
         assert_eq!(quantities(&cart), [("a".to_string(), 2)]);
         assert_eq!(cart.total(), Ok(Money(7000)));
         assert_eq!(cart.qty_units(), 2);
+    }
+
+    #[test]
+    fn many_are_added_and_undone_at_once() {
+        let mut cart = Cart::default();
+        cart.add(unit("a", 100)).unwrap();
+        assert_eq!(cart.add_many(unit("a", 100), 12), Ok(0));
+        assert_eq!(cart.qty_units(), 13);
+        cart.undo_last_add();
+        assert_eq!(cart.qty_units(), 1);
+        assert_eq!(
+            cart.add_many(unit("a", 100), 0),
+            Err(DomainError::QtyOutOfRange)
+        );
+        assert_eq!(
+            cart.add_many(unit("a", 100), 9_999),
+            Err(DomainError::QtyOutOfRange)
+        );
+        assert_eq!(cart.qty_units(), 1);
     }
 
     #[test]

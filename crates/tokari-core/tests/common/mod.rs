@@ -38,6 +38,7 @@ pub fn setup_input() -> SetupInput {
             terminal: "K01".into(),
             require_shift: false,
             credit_days: 30,
+            auto_drawer: false,
         },
         admin_name: "Admin".into(),
         pin: "123456".into(),

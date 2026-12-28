@@ -73,7 +73,7 @@ fn user_round_trip_and_lock_fields() {
     let user = users::UserRow {
         id: "u1".into(),
         name: "Admin".into(),
-        role: "admin".into(),
+        role: "owner".into(),
         pin_hash: "h1".into(),
         recovery_hash: Some("r".into()),
         failed_count: 0,

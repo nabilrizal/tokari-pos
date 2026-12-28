@@ -1,5 +1,6 @@
 //! Application flows: setup, login, products, checkout, and printing.
 
+mod access;
 mod auth;
 mod backup;
 mod cash;
@@ -11,6 +12,7 @@ mod corrections;
 mod customers;
 mod files;
 mod import;
+mod notes;
 mod printing;
 mod report;
 mod stock;
@@ -18,6 +20,7 @@ mod stock;
 use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
 
+pub use access::{Access, Right, Role, UserInfo};
 pub use auth::{Session, SetupInput};
 pub use backup::{BackupReport, BackupStatus, RestorePreview};
 pub use cash::{DENOMINATIONS, DrawerCount, signed_rupiah};
@@ -43,6 +46,8 @@ pub enum CoreError {
         seconds: i64,
     },
     WrongRecoveryCode,
+    /// Someone with this right has to allow it.
+    NeedsApproval(Right),
     /// A file could not be written.
     File(String),
     /// Holds a message for the cashier, with details.

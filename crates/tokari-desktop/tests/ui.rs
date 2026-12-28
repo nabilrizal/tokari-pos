@@ -86,6 +86,7 @@ impl Ui {
                     terminal: "K01".into(),
                     require_shift: false,
                     credit_days: 30,
+                    auto_drawer: false,
                 },
                 admin_name: "Admin".into(),
                 pin: "123456".into(),
@@ -816,6 +817,15 @@ fn bottom_margin_is_clear(ui: &Ui) -> bool {
     last.iter().all(|p| *p == last[0])
 }
 
+/// Nothing runs off the right edge of the window.
+fn right_margin_is_clear(ui: &Ui) -> bool {
+    let shot = ui.ui.window().take_snapshot().unwrap();
+    let width = shot.width() as usize;
+    let mut edge = shot.as_slice().iter().skip(width - 1).step_by(width);
+    let first = edge.next().unwrap();
+    edge.all(|p| p == first)
+}
+
 #[test]
 fn the_products_form_fits_a_small_laptop() {
     let mut ui = Ui::selling(PrinterConfig::None);
@@ -1183,4 +1193,263 @@ fn every_payment_dialog_fits_a_small_laptop() {
     ui.enter();
     assert!(ui.ui.get_error().contains("nomor kartu"));
     assert!(bottom_margin_is_clear(&ui));
+}
+
+fn add_user(ui: &mut Ui, name: &str, role: usize) {
+    for intent in [
+        Intent::OpenSettings,
+        Intent::OpenUsers,
+        Intent::NewUser,
+        Intent::SaveUser {
+            id: "".into(),
+            name: name.into(),
+            role,
+            pin: "654321".into(),
+        },
+        Intent::Back,
+        Intent::Back,
+    ] {
+        ui.app.handle(intent);
+    }
+    ui.pump();
+}
+
+fn log_in(ui: &mut Ui, name: &str) {
+    ui.app.handle(Intent::Logout);
+    let users = ui.app.view().users;
+    let user_id = users.iter().find(|u| u.1 == name).unwrap().0.clone();
+    ui.app.handle(Intent::Login {
+        user_id,
+        pin: "654321".into(),
+    });
+    ui.pump();
+    assert_eq!(ui.ui.get_user_name(), name);
+}
+
+/// The place of a role in the list the owner chooses from.
+fn role(ui: &mut Ui, label: &str) -> usize {
+    ui.app.handle(Intent::OpenSettings);
+    ui.app.handle(Intent::OpenUsers);
+    let roles = ui.app.view().staff.unwrap().roles;
+    ui.app.handle(Intent::Back);
+    ui.app.handle(Intent::Back);
+    ui.pump();
+    roles.iter().position(|r| r == label).unwrap()
+}
+
+#[test]
+fn notes_are_held_and_called_back_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan("3*");
+    assert_eq!(ui.ui.get_times(), "3 x");
+    ui.scan(INDOMIE);
+    ui.ctrl("h");
+    assert_eq!(ui.ui.get_dialog(), "hold");
+    ui.typed("Bu Ani");
+    ui.enter();
+    assert_eq!((ui.rows().len(), ui.ui.get_held_count()), (0, 1));
+    ui.scan(AQUA);
+    ui.ctrl("h");
+    ui.enter();
+    ui.ctrl("h");
+    assert_eq!(ui.ui.get_dialog(), "held");
+    // A scan here calls up nothing.
+    ui.scan(INDOMIE);
+    assert_eq!(ui.ui.get_dialog(), "held");
+    ui.command(Key::DownArrow);
+    ui.command(Key::Delete);
+    assert_eq!(ui.ui.get_dialog(), "discard");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(
+        (ui.ui.get_dialog().as_str(), ui.ui.get_held_count()),
+        ("held", 1)
+    );
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "");
+    assert_eq!(ui.rows(), [("Indomie".into(), "3".into())]);
+    ui.scan(AQUA);
+    assert_eq!(ui.rows().len(), 2);
+}
+
+#[test]
+fn quick_keys_add_with_control_and_a_digit() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("p");
+    ui.enter();
+    ui.ui.set_form_quick(true);
+    // Name, price, then barcode, which saves.
+    for _ in 0..3 {
+        ui.enter();
+    }
+    assert_eq!(ui.ui.get_error(), "");
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_quick().row_count(), 1);
+    ui.ctrl("1");
+    ui.ctrl("2");
+    assert_eq!(ui.rows().len(), 1);
+    ui.scan(INDOMIE);
+    assert_eq!(ui.ui.get_error(), "");
+}
+
+#[test]
+fn a_cashier_cancels_a_note_with_the_supervisors_pin() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    let (cashier, supervisor) = (role(&mut ui, "Kasir"), role(&mut ui, "Supervisor"));
+    add_user(&mut ui, "Sari", cashier);
+    add_user(&mut ui, "Budi", supervisor);
+    log_in(&mut ui, "Sari");
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    ui.enter();
+    ui.command(Key::Escape);
+    ui.ctrl("r");
+    assert!(!ui.ui.get_report_full());
+    ui.enter();
+    ui.ctrl("b");
+    assert_eq!(ui.ui.get_dialog(), "approve", "{}", ui.ui.get_error());
+    if ui.ui.get_approver() != "Budi" {
+        ui.ctrl("u");
+    }
+    assert_eq!(ui.ui.get_approver(), "Budi");
+    ui.typed("salah barang");
+    ui.enter();
+    ui.typed("654321");
+    ui.enter();
+    assert_ne!(ui.ui.get_dialog(), "approve", "{}", ui.ui.get_error());
+    assert!(ui.ui.get_notice().contains("Kembalikan uang"));
+}
+
+#[test]
+fn a_cashier_asks_for_the_drawer_and_types_reason_then_pin() {
+    let mut ui = Ui::selling(PrinterConfig::Windows {
+        name: "Tidak ada".into(),
+        paper: tokari_print::Paper::Mm58,
+    });
+    let cashier = role(&mut ui, "Kasir");
+    add_user(&mut ui, "Sari", cashier);
+    log_in(&mut ui, "Sari");
+    ui.ctrl("d");
+    assert_eq!(ui.ui.get_dialog(), "ask");
+    ui.typed("tukar uang");
+    ui.enter();
+    ui.typed("000000");
+    ui.enter();
+    assert!(
+        ui.ui.get_error().contains("PIN salah"),
+        "{}",
+        ui.ui.get_error()
+    );
+    // The wrong PIN is selected: the right one replaces it.
+    ui.typed("123456");
+    let effects = ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::Print(j) if j.open_drawer))
+    );
+}
+
+#[test]
+fn a_user_is_added_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl(",");
+    ui.ctrl("u");
+    assert_eq!(ui.ui.get_screen(), "users");
+    ui.ctrl("n");
+    ui.typed("Sari");
+    ui.enter();
+    ui.typed("654321");
+    ui.enter();
+    assert_eq!(ui.ui.get_error(), "");
+    assert_eq!(ui.ui.get_users().row_count(), 2);
+    assert_eq!(ui.ui.get_form_pin(), "");
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    ui.scan(INDOMIE);
+    assert_eq!(ui.rows().len(), 1);
+}
+
+#[test]
+fn the_drawer_is_handed_over_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    let cashier = role(&mut ui, "Kasir");
+    add_user(&mut ui, "Sari", cashier);
+    ui.ctrl("k");
+    ui.typed("100000");
+    ui.enter();
+    ui.enter();
+    assert!(ui.ui.get_cash_open());
+    ui.ctrl("g");
+    ui.typed("1");
+    ui.ctrl("s");
+    assert_eq!(ui.ui.get_dialog(), "hand-over", "{}", ui.ui.get_error());
+    ui.typed("654321");
+    ui.enter();
+    assert_eq!(ui.ui.get_user_name(), "Sari", "{}", ui.ui.get_error());
+    assert!(ui.ui.get_cash_open());
+}
+
+#[test]
+fn goods_without_a_note_come_back_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.scan(INDOMIE);
+    ui.ctrl("j");
+    assert!(ui.ui.get_blind());
+    ui.ctrl("r");
+    ui.typed("struk hilang");
+    ui.enter();
+    ui.typed("123456");
+    ui.enter();
+    assert_eq!((ui.ui.get_dialog().as_str(), ui.rows().len()), ("", 0));
+    ui.scan(AQUA);
+    assert_eq!(ui.rows().len(), 1);
+}
+
+#[test]
+fn the_new_screens_fit_a_small_laptop() {
+    let mut ui = Ui::selling(PrinterConfig::Windows {
+        name: "Tidak ada".into(),
+        paper: tokari_print::Paper::Mm58,
+    });
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    let cashier = role(&mut ui, "Kasir");
+    add_user(&mut ui, "Sari", cashier);
+    for _ in 0..12 {
+        ui.app.handle(Intent::Scan(INDOMIE.into()));
+        ui.app.handle(Intent::OpenHold);
+        ui.app.handle(Intent::Hold("".into()));
+    }
+    ui.pump();
+    assert_eq!(ui.ui.get_held_count(), 12);
+    assert!(right_margin_is_clear(&ui), "sale");
+    ui.window.set_size(PhysicalSize::new(800, 600));
+    ui.pump();
+    assert!(
+        !right_margin_is_clear(&ui),
+        "the check sees buttons that are cut off"
+    );
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.pump();
+    ui.ctrl("k");
+    ui.typed("0");
+    ui.enter();
+    ui.enter();
+    assert!(ui.ui.get_cash_open());
+    assert!(right_margin_is_clear(&ui), "cash");
+    ui.command(Key::Escape);
+    ui.ctrl(",");
+    ui.ctrl("u");
+    assert!(right_margin_is_clear(&ui), "users");
+    ui.ctrl("n");
+    ui.enter();
+    ui.enter();
+    assert_ne!(ui.ui.get_error(), "");
+    assert!(bottom_margin_is_clear(&ui), "users");
+    ui.command(Key::Escape);
+    ui.command(Key::Escape);
+    ui.ctrl("p");
+    ui.enter();
+    assert!(bottom_margin_is_clear(&ui), "products");
 }

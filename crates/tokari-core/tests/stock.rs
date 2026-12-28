@@ -11,6 +11,8 @@ fn form(name: &str, barcode: &str, pack: Option<PackForm>) -> ProductForm {
         barcode: barcode.into(),
         pack,
         min_stock: 0,
+        alias: String::new(),
+        quick: false,
     }
 }
 
@@ -220,7 +222,7 @@ fn the_export_has_cost_and_profit_where_known() {
     cart.add(scanned(&core, "333")).unwrap();
     core.checkout(&s, &cart, Money(7000)).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let path = core.export_day(core.today(), dir.path()).unwrap();
+    let path = core.export_day(&s, core.today(), dir.path()).unwrap();
     let text = std::fs::read_to_string(path).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines[0].ends_with("nama;satuan;qty;harga;subtotal;modal;laba;jenis;alasan"));
