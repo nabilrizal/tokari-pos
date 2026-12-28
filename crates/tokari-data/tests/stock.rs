@@ -67,8 +67,10 @@ fn piece(p: &ProductRow, n: u32) -> CartLine {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: p.price,
+            ..Default::default()
         },
         qty: Qty::units(n),
+        ..Default::default()
     }
 }
 
@@ -81,8 +83,10 @@ fn boxes(p: &ProductRow, n: u32) -> CartLine {
             unit_name: pack.name.clone(),
             factor_milli: i64::from(pack.size) * 1000,
             price: pack.price,
+            ..Default::default()
         },
         qty: Qty::units(n),
+        ..Default::default()
     }
 }
 
@@ -104,6 +108,7 @@ fn sell(db: &mut Db, lines: &[CartLine]) {
             tenders: &[Tender::cash(Money(total))],
             customer: None,
             queue_print: false,
+            terms: Default::default(),
         },
     )
     .unwrap();
@@ -127,10 +132,11 @@ fn unbalanced(db: &Db) -> i64 {
 #[test]
 fn each_unit_has_its_own_barcode_and_price() {
     let (db, p) = shop();
-    let (row, is_pack) = products::find_unit(db.read(), "222").unwrap().unwrap();
-    assert!(is_pack);
+    let (row, unit) = products::find_unit(db.read(), "222").unwrap().unwrap();
+    assert_eq!((unit.is_base, unit.size), (false, 40));
     assert_eq!(row.pack.unwrap().price, Money(130_000));
-    assert!(!products::find_unit(db.read(), "111").unwrap().unwrap().1);
+    let (_, unit) = products::find_unit(db.read(), "111").unwrap().unwrap();
+    assert!(unit.is_base);
     let found = products::search(db.read(), "222", 50).unwrap();
     assert_eq!(found[0].product_id, p.product_id);
 }
@@ -168,7 +174,8 @@ fn a_pack_can_be_changed_and_removed_after_being_sold() {
     assert!(products::find_unit(db.read(), "222").unwrap().is_none());
     assert_eq!(products::get(db.read(), &p.product_id).unwrap().pack, None);
     products::set_pack(db.read(), &p.product_id, Some(&dus(Some("222")))).unwrap();
-    assert!(products::find_unit(db.read(), "222").unwrap().unwrap().1);
+    let (_, unit) = products::find_unit(db.read(), "222").unwrap().unwrap();
+    assert!(!unit.is_base);
     let sale = sales::last(db.read()).unwrap().unwrap();
     assert_eq!(sale.items[0].unit_name, "dus");
 }

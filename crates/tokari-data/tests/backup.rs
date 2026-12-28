@@ -49,8 +49,10 @@ fn sell(db: &mut Db, unit_id: &str) {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: Money(3000),
+            ..Default::default()
         },
         qty: Qty::units(1),
+        ..Default::default()
     }];
     sales::save(
         db,
@@ -64,6 +66,7 @@ fn sell(db: &mut Db, unit_id: &str) {
             tenders: &[Tender::cash(Money(3000))],
             customer: None,
             queue_print: false,
+            terms: Default::default(),
         },
     )
     .unwrap();

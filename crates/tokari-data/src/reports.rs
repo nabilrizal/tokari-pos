@@ -27,6 +27,10 @@ pub struct DaySummary {
     pub methods: ByMethod,
     /// Instalments received, which are not turnover.
     pub debts: ByMethod,
+    /// Taken off by discounts, less those on goods that came back.
+    pub discounts: Money,
+    /// VAT held in the total. It is not profit.
+    pub tax: Money,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +70,10 @@ pub struct SoldLine {
     pub qty: Qty,
     pub unit_price: Money,
     pub subtotal: Money,
+    /// The line's own discount and its part of the note's.
+    pub discount: Money,
+    /// Held in `subtotal`.
+    pub tax: Money,
     /// `None` if it was not known when sold. Goods written off keep their cost,
     /// so it is zero for them.
     pub cost: Option<Money>,
@@ -80,42 +88,57 @@ pub fn summary(conn: &Connection, date: NaiveDate) -> Result<DaySummary, DataErr
     for (method, amount) in returns::by_method(conn, "business_date", &key(date))?.used() {
         methods.add(method, Money(-amount.0));
     }
-    let (total, sales): (i64, i64) = conn.query_row(
-        "SELECT coalesce(sum(total), 0), count(*) FROM sale WHERE business_date = ?1",
+    let (total, sales, rounding): (i64, i64, i64) = conn.query_row(
+        "SELECT coalesce(sum(total), 0), count(*), coalesce(sum(rounding), 0)
+         FROM sale WHERE business_date = ?1",
         [key(date)],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
     )?;
-    let (qty, profit, without_cost): (i64, i64, i64) = conn.query_row(
+    let (qty, profit, without_cost, tax, discounts): (i64, i64, i64, i64, i64) = conn.query_row(
         "SELECT coalesce(sum(i.qty_milli * i.factor_milli / 1000), 0),
-                coalesce(sum(i.subtotal - i.cost), 0),
-                coalesce(sum(CASE WHEN i.cost IS NULL THEN i.subtotal END), 0)
+                coalesce(sum(i.subtotal - i.tax - i.cost), 0),
+                coalesce(sum(CASE WHEN i.cost IS NULL THEN i.subtotal END), 0),
+                coalesce(sum(i.tax), 0), coalesce(sum(i.discount + i.note_discount), 0)
          FROM sale s
          JOIN sale_item i ON i.sale_id = s.id WHERE s.business_date = ?1",
         [key(date)],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
     )?;
-    let (refunds, voids, taken_back) = conn.query_row(
+    let (refunds, voids, taken_back, rounding_back) = conn.query_row(
         "SELECT coalesce(sum(total), 0), count(CASE WHEN kind = 'void' THEN 1 END),
-                count(CASE WHEN kind = 'return' THEN 1 END)
+                count(CASE WHEN kind = 'return' THEN 1 END), coalesce(sum(rounding), 0)
          FROM sale_return WHERE business_date = ?1",
         [key(date)],
-        |r| Ok((Money(r.get(0)?), r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        |r| {
+            Ok((
+                Money(r.get(0)?),
+                r.get::<_, i64>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+            ))
+        },
     )?;
-    let (qty_back, profit_back, without_cost_back): (i64, i64, i64) = conn.query_row(
-        "SELECT coalesce(sum(r.qty_milli * r.factor_milli / 1000), 0),
-                coalesce(sum(r.amount - CASE WHEN r.restocked THEN r.cost
+    let (qty_back, profit_back, without_cost_back, tax_back, off_back): (i64, i64, i64, i64, i64) =
+        conn.query_row(
+            "SELECT coalesce(sum(r.qty_milli * r.factor_milli / 1000), 0),
+                coalesce(sum(r.amount - r.tax - CASE WHEN r.restocked THEN r.cost
                                              WHEN r.cost IS NOT NULL THEN 0 END), 0),
-                coalesce(sum(CASE WHEN r.cost IS NULL THEN r.amount END), 0)
+                coalesce(sum(CASE WHEN r.cost IS NULL THEN r.amount END), 0),
+                coalesce(sum(r.tax), 0),
+                coalesce(sum((i.discount + i.note_discount) * r.qty_milli / i.qty_milli), 0)
          FROM sale_return b
-         JOIN sale_return_item r ON r.return_id = b.id WHERE b.business_date = ?1",
-        [key(date)],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    )?;
+         JOIN sale_return_item r ON r.return_id = b.id
+         LEFT JOIN sale_item i ON i.id = r.sale_item_id WHERE b.business_date = ?1",
+            [key(date)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )?;
     Ok(DaySummary {
         total: Money(total - refunds.0),
         sales: sales - voids,
         qty: Qty(qty - qty_back),
-        profit: Money(profit - profit_back),
+        profit: Money(profit - profit_back + rounding - rounding_back),
+        discounts: Money(discounts - off_back),
+        tax: Money(tax - tax_back),
         without_cost: Money(without_cost - without_cost_back),
         refunds,
         voids,
@@ -216,16 +239,19 @@ pub fn lines_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SoldLine>, Dat
     let mut found = Vec::new();
     for query in [
         "SELECT s.number, s.created_at, u.name, i.name, i.unit_name, i.qty_milli,
-                i.unit_price, i.subtotal, i.cost, NULL, NULL
+                i.unit_price, i.subtotal, i.cost, NULL, NULL,
+                i.discount + i.note_discount, i.tax
          FROM sale s JOIN user u ON u.id = s.user_id JOIN sale_item i ON i.sale_id = s.id
          WHERE s.business_date = ?1 ORDER BY s.rowid, i.line_no",
         "SELECT b.number, b.created_at, u.name, r.name, r.unit_name, -r.qty_milli,
                 r.unit_price, -r.amount,
                 CASE WHEN r.restocked THEN -r.cost WHEN r.cost IS NOT NULL THEN 0 END,
-                b.kind, b.reason
+                b.kind, b.reason,
+                -coalesce((i.discount + i.note_discount) * r.qty_milli / i.qty_milli, 0), -r.tax
          FROM sale_return b
          JOIN user u ON u.id = b.user_id
          JOIN sale_return_item r ON r.return_id = b.id
+         LEFT JOIN sale_item i ON i.id = r.sale_item_id
          WHERE b.business_date = ?1 ORDER BY b.rowid, r.rowid",
     ] {
         let mut stmt = conn.prepare(query)?;
@@ -247,6 +273,8 @@ pub fn lines_on(conn: &Connection, date: NaiveDate) -> Result<Vec<SoldLine>, Dat
                 unit_price: Money(r.get(6)?),
                 subtotal: Money(r.get(7)?),
                 cost: r.get::<_, Option<i64>>(8)?.map(Money),
+                discount: Money(r.get(11)?),
+                tax: Money(r.get(12)?),
             });
         }
     }

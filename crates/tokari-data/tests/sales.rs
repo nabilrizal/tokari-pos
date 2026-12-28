@@ -39,8 +39,10 @@ fn setup() -> (Db, Vec<CartLine>) {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: p.price,
+            ..Default::default()
         },
         qty: Qty::units(5),
+        ..Default::default()
     };
     (db, vec![line])
 }
@@ -62,6 +64,7 @@ fn sell(db: &mut Db, lines: &[CartLine], date: NaiveDate) -> Result<SaleRecord, 
             tenders: &[Tender::cash(Money(20_000))],
             customer: None,
             queue_print: false,
+            terms: Default::default(),
         },
     )
 }
@@ -124,6 +127,7 @@ fn failure_writes_nothing() {
             ..lines[0].unit.clone()
         },
         qty: Qty::units(1),
+        ..Default::default()
     });
     assert!(sell(&mut db, &bad, day(27)).is_err());
     for table in ["sale", "sale_item", "payment", "print_job", "audit_log"] {
@@ -182,6 +186,7 @@ fn print_job_only_when_queued_and_results_recorded() {
             tenders: &[Tender::cash(Money(17_500))],
             customer: None,
             queue_print: true,
+            terms: Default::default(),
         },
     )
     .unwrap();

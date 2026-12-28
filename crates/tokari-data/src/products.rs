@@ -49,6 +49,41 @@ pub struct ProductRow {
     pub alias: String,
     /// Has a button on the sale screen.
     pub quick: bool,
+    /// Name of the base unit.
+    pub unit_name: String,
+    pub traits: Traits,
+}
+
+/// How a product is sold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Traits {
+    /// By weight, with decimals.
+    pub weighed: bool,
+    /// At a price typed each time.
+    pub open_price: bool,
+    /// Without VAT.
+    pub tax_free: bool,
+}
+
+/// One unit of a product with all its barcodes, the main one first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitRow {
+    pub id: String,
+    pub name: String,
+    /// Base units in it.
+    pub size: u32,
+    pub price: Money,
+    pub is_base: bool,
+    pub barcodes: Vec<String>,
+}
+
+/// `barcodes` must already be normalized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnitInput {
+    pub name: String,
+    pub size: u32,
+    pub price: Money,
+    pub barcodes: Vec<String>,
 }
 
 impl ProductRow {
@@ -58,15 +93,17 @@ impl ProductRow {
     }
 }
 
-const SELECT: &str = "SELECT p.id, u.id, p.name, u.sell_price, b.barcode,
-           k.id, k.name, k.factor_milli, k.sell_price, kb.barcode,
+// `k` is the first of the larger units; the others are in `units`.
+const SELECT: &str = "SELECT p.id, u.id, p.name, u.sell_price,
+           (SELECT barcode FROM product_barcode WHERE product_unit_id = u.id AND extra = 0),
+           k.id, k.name, k.factor_milli, k.sell_price,
+           (SELECT barcode FROM product_barcode WHERE product_unit_id = k.id AND extra = 0),
            p.track_stock, p.stock_milli, p.min_stock_milli, p.avg_cost_e4,
-           p.alias, p.quick_pos IS NOT NULL
+           p.alias, p.quick_pos IS NOT NULL, u.name, p.weighed, p.open_price, p.tax_free
     FROM product p
     JOIN product_unit u ON u.product_id = p.id AND u.is_base = 1
-    LEFT JOIN product_barcode b ON b.product_unit_id = u.id
-    LEFT JOIN product_unit k ON k.product_id = p.id AND k.is_base = 0 AND k.archived = 0
-    LEFT JOIN product_barcode kb ON kb.product_unit_id = k.id
+    LEFT JOIN product_unit k ON k.rowid = (SELECT min(x.rowid) FROM product_unit x
+      WHERE x.product_id = p.id AND x.is_base = 0 AND x.archived = 0)
     WHERE p.archived = 0";
 
 fn from_row(row: &Row) -> rusqlite::Result<ProductRow> {
@@ -93,6 +130,12 @@ fn from_row(row: &Row) -> rusqlite::Result<ProductRow> {
         average: row.get::<_, Option<i64>>(13)?.map(UnitCost),
         alias: row.get(14)?,
         quick: row.get(15)?,
+        unit_name: row.get(16)?,
+        traits: Traits {
+            weighed: row.get(17)?,
+            open_price: row.get(18)?,
+            tax_free: row.get(19)?,
+        },
     })
 }
 
@@ -106,30 +149,167 @@ pub fn get(conn: &Connection, product_id: &str) -> Result<ProductRow, DataError>
         .ok_or(DataError::NotFound)
 }
 
-fn ensure_barcode_free(
-    conn: &Connection,
-    barcode: Option<&str>,
-    product_id: &str,
-) -> Result<(), DataError> {
-    if let Some(code) = barcode
-        && find_by_barcode(conn, code)?.is_some_and(|p| p.product_id != product_id)
-    {
+/// Which unit in use has this barcode.
+fn owner(conn: &Connection, code: &str) -> Result<Option<String>, DataError> {
+    Ok(conn
+        .query_row(
+            "SELECT u.id FROM product_barcode b
+             JOIN product_unit u ON u.id = b.product_unit_id AND u.archived = 0
+             JOIN product p ON p.id = u.product_id AND p.archived = 0
+             WHERE b.barcode = ?1",
+            [code],
+            |r| r.get(0),
+        )
+        .optional()?)
+}
+
+fn put_barcode(conn: &Connection, unit_id: &str, code: &str, extra: bool) -> Result<(), DataError> {
+    if owner(conn, code)?.is_some_and(|id| id != unit_id) {
         return Err(DataError::DuplicateBarcode);
     }
+    conn.execute(
+        "INSERT OR REPLACE INTO product_barcode (barcode, product_unit_id, extra)
+         VALUES (?1, ?2, ?3)",
+        (code, unit_id, extra),
+    )?;
     Ok(())
 }
 
+/// Replaces the main barcode and leaves the others.
 fn set_barcode(conn: &Connection, unit_id: &str, barcode: Option<&str>) -> Result<(), DataError> {
+    if let Some(code) = barcode
+        && owner(conn, code)?.is_some_and(|id| id != unit_id)
+    {
+        return Err(DataError::DuplicateBarcode);
+    }
+    conn.execute(
+        "DELETE FROM product_barcode WHERE product_unit_id = ?1 AND extra = 0",
+        [unit_id],
+    )?;
+    barcode.map_or(Ok(()), |code| put_barcode(conn, unit_id, code, false))
+}
+
+/// Every unit in use, the base unit first.
+pub fn units(conn: &Connection, product_id: &str) -> Result<Vec<UnitRow>, DataError> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, name, factor_milli, sell_price, is_base FROM product_unit
+         WHERE product_id = ?1 AND archived = 0 ORDER BY is_base DESC, factor_milli, rowid",
+    )?;
+    let mut codes = conn.prepare_cached(
+        "SELECT barcode FROM product_barcode WHERE product_unit_id = ?1 ORDER BY extra, rowid",
+    )?;
+    let mut rows = stmt.query([product_id])?;
+    let mut found = Vec::new();
+    while let Some(r) = rows.next()? {
+        let id: String = r.get(0)?;
+        found.push(UnitRow {
+            barcodes: codes
+                .query_map([&id], |r| r.get(0))?
+                .collect::<Result<_, _>>()?,
+            id,
+            name: r.get(1)?,
+            size: (r.get::<_, i64>(2)? / 1000) as u32,
+            price: Money(r.get(3)?),
+            is_base: r.get(4)?,
+        });
+    }
+    Ok(found)
+}
+
+/// Adds a larger unit, or changes the unit with `unit_id`. The base unit keeps
+/// its size. The first barcode becomes the main one.
+pub fn save_unit(
+    conn: &Connection,
+    product_id: &str,
+    unit_id: Option<&str>,
+    input: &UnitInput,
+) -> Result<String, DataError> {
+    let id = match unit_id {
+        Some(id) => {
+            let changed = conn.execute(
+                "UPDATE product_unit SET name = ?3, sell_price = ?5,
+                        factor_milli = CASE is_base WHEN 1 THEN factor_milli ELSE ?4 END
+                 WHERE id = ?1 AND product_id = ?2 AND archived = 0",
+                (
+                    id,
+                    product_id,
+                    &input.name,
+                    i64::from(input.size) * 1000,
+                    input.price.0,
+                ),
+            )?;
+            if changed == 0 {
+                return Err(DataError::NotFound);
+            }
+            id.to_string()
+        }
+        None => insert_unit(conn, product_id, &input.name, input.size, input.price)?,
+    };
+    conn.execute(
+        "DELETE FROM product_barcode WHERE product_unit_id = ?1",
+        [&id],
+    )?;
+    for (n, code) in input.barcodes.iter().enumerate() {
+        put_barcode(conn, &id, code, n > 0)?;
+    }
+    Ok(id)
+}
+
+fn insert_unit(
+    conn: &Connection,
+    product_id: &str,
+    name: &str,
+    size: u32,
+    price: Money,
+) -> Result<String, DataError> {
+    let id = Uuid::now_v7().to_string();
+    conn.execute(
+        "INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+        (&id, product_id, name, i64::from(size) * 1000, price.0),
+    )?;
+    Ok(id)
+}
+
+/// Takes a larger unit out of use with its barcodes and prices. It is kept, so
+/// that old notes stay whole.
+pub fn archive_unit(conn: &Connection, unit_id: &str) -> Result<(), DataError> {
+    let changed = conn.execute(
+        "UPDATE product_unit SET archived = 1 WHERE id = ?1 AND is_base = 0 AND archived = 0",
+        [unit_id],
+    )?;
+    if changed == 0 {
+        return Err(DataError::NotFound);
+    }
     conn.execute(
         "DELETE FROM product_barcode WHERE product_unit_id = ?1",
         [unit_id],
     )?;
-    if let Some(code) = barcode {
-        conn.execute(
-            "INSERT INTO product_barcode (barcode, product_unit_id) VALUES (?1, ?2)",
-            [code, unit_id],
-        )?;
-    }
+    conn.execute(
+        "DELETE FROM unit_price WHERE product_unit_id = ?1",
+        [unit_id],
+    )?;
+    Ok(())
+}
+
+pub fn set_traits(conn: &Connection, product_id: &str, traits: Traits) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE product SET weighed = ?2, open_price = ?3, tax_free = ?4 WHERE id = ?1",
+        (
+            product_id,
+            traits.weighed,
+            traits.open_price,
+            traits.tax_free,
+        ),
+    )?;
+    Ok(())
+}
+
+pub fn set_unit_name(conn: &Connection, product_id: &str, name: &str) -> Result<(), DataError> {
+    conn.execute(
+        "UPDATE product_unit SET name = ?2 WHERE product_id = ?1 AND is_base = 1",
+        (product_id, name),
+    )?;
     Ok(())
 }
 
@@ -140,7 +320,6 @@ pub fn insert(
 ) -> Result<ProductRow, DataError> {
     let product_id = Uuid::now_v7().to_string();
     let unit_id = Uuid::now_v7().to_string();
-    ensure_barcode_free(conn, input.barcode.as_deref(), &product_id)?;
     conn.execute(
         "INSERT INTO product (id, name, created_at, updated_at) VALUES (?1, ?2, ?3, ?3)",
         (&product_id, &input.name, stamp(now)),
@@ -161,13 +340,6 @@ pub fn update(
     now: DateTime<Utc>,
 ) -> Result<ProductRow, DataError> {
     let current = get(conn, product_id)?;
-    ensure_barcode_free(conn, input.barcode.as_deref(), product_id)?;
-    if let Some(pack) = &current.pack
-        && input.barcode.is_some()
-        && input.barcode == pack.barcode
-    {
-        return Err(DataError::DuplicateBarcode);
-    }
     conn.execute(
         "UPDATE product SET name = ?2, updated_at = ?3 WHERE id = ?1",
         (product_id, &input.name, stamp(now)),
@@ -191,7 +363,7 @@ pub fn archive(conn: &Connection, product_id: &str, now: DateTime<Utc>) -> Resul
     Ok(())
 }
 
-/// Sets, replaces, or removes the larger unit. A unit that has been sold is
+/// Sets, replaces, or removes the first larger unit. A unit that has been sold is
 /// kept, so old notes stay whole.
 pub fn set_pack(
     conn: &Connection,
@@ -200,41 +372,27 @@ pub fn set_pack(
 ) -> Result<(), DataError> {
     let current = get(conn, product_id)?;
     let Some(pack) = pack else {
-        if let Some(old) = &current.pack {
-            set_barcode(conn, &old.unit_id, None)?;
-            conn.execute(
-                "UPDATE product_unit SET archived = 1 WHERE id = ?1",
-                [&old.unit_id],
-            )?;
-        }
-        return Ok(());
+        return current
+            .pack
+            .map_or(Ok(()), |old| archive_unit(conn, &old.unit_id));
     };
-    let code = pack.barcode.as_deref();
-    ensure_barcode_free(conn, code, product_id)?;
-    if code.is_some() && code == current.barcode.as_deref() {
-        return Err(DataError::DuplicateBarcode);
-    }
-    let factor = i64::from(pack.size) * 1000;
     let unit_id = match current.pack {
         Some(old) => {
             conn.execute(
                 "UPDATE product_unit SET name = ?2, factor_milli = ?3, sell_price = ?4
                  WHERE id = ?1",
-                (&old.unit_id, &pack.name, factor, pack.price.0),
+                (
+                    &old.unit_id,
+                    &pack.name,
+                    i64::from(pack.size) * 1000,
+                    pack.price.0,
+                ),
             )?;
             old.unit_id
         }
-        None => {
-            let id = Uuid::now_v7().to_string();
-            conn.execute(
-                "INSERT INTO product_unit (id, product_id, name, factor_milli, is_base, sell_price)
-                 VALUES (?1, ?2, ?3, ?4, 0, ?5)",
-                (&id, product_id, &pack.name, factor, pack.price.0),
-            )?;
-            id
-        }
+        None => insert_unit(conn, product_id, &pack.name, pack.size, pack.price)?,
     };
-    set_barcode(conn, &unit_id, code)
+    set_barcode(conn, &unit_id, pack.barcode.as_deref())
 }
 
 pub fn set_min_stock(conn: &Connection, product_id: &str, min: Qty) -> Result<(), DataError> {
@@ -273,21 +431,33 @@ pub fn quick(conn: &Connection) -> Result<Vec<ProductRow>, DataError> {
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// The product a barcode belongs to, and whether it is that of the larger unit.
-pub fn find_unit(conn: &Connection, code: &str) -> Result<Option<(ProductRow, bool)>, DataError> {
-    let found: Option<(String, bool)> = conn
+/// The product a barcode belongs to, and in which unit.
+pub fn find_unit(
+    conn: &Connection,
+    code: &str,
+) -> Result<Option<(ProductRow, UnitRow)>, DataError> {
+    owner(conn, code)?
+        .map(|id| unit(conn, &id))
+        .transpose()
+        .map(Option::flatten)
+}
+
+/// A unit in use and its product.
+pub fn unit(conn: &Connection, unit_id: &str) -> Result<Option<(ProductRow, UnitRow)>, DataError> {
+    let product: Option<String> = conn
         .query_row(
-            "SELECT p.id, u.is_base = 0 FROM product_barcode b
-             JOIN product_unit u ON u.id = b.product_unit_id AND u.archived = 0
-             JOIN product p ON p.id = u.product_id AND p.archived = 0
-             WHERE b.barcode = ?1",
-            [code],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            "SELECT p.id FROM product_unit u JOIN product p ON p.id = u.product_id
+             WHERE u.id = ?1 AND u.archived = 0 AND p.archived = 0",
+            [unit_id],
+            |r| r.get(0),
         )
         .optional()?;
-    found
-        .map(|(id, is_pack)| get(conn, &id).map(|row| (row, is_pack)))
-        .transpose()
+    let Some(product) = product else {
+        return Ok(None);
+    };
+    let unit = units(conn, &product)?.into_iter().find(|u| u.id == unit_id);
+    let row = get(conn, &product)?;
+    Ok(unit.map(|unit| (row, unit)))
 }
 
 pub fn find_by_barcode(conn: &Connection, code: &str) -> Result<Option<ProductRow>, DataError> {
@@ -324,7 +494,8 @@ pub fn search(conn: &Connection, query: &str, limit: usize) -> Result<Vec<Produc
         n => (0..n).map(named).collect::<Vec<_>>().join(" AND "),
     };
     let mut stmt = conn.prepare(&format!(
-        "{SELECT} AND (b.barcode LIKE ?1 ESCAPE '\\' OR kb.barcode LIKE ?1 ESCAPE '\\'
+        "{SELECT} AND (p.id IN (SELECT y.product_id FROM product_barcode x
+             JOIN product_unit y ON y.id = x.product_unit_id WHERE x.barcode LIKE ?1 ESCAPE '\\')
            OR ({all_words}))
          ORDER BY p.name COLLATE NOCASE LIMIT ?2"
     ))?;

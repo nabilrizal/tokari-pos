@@ -12,7 +12,7 @@ use tokari_data::products::{self, ProductInput};
 use tokari_data::sales::{self, NewSale};
 use tokari_data::stock::By;
 use tokari_data::{DataError, Db, audit, drafts, users};
-use tokari_domain::{CartLine, Money, Qty, SellableUnit, Tender};
+use tokari_domain::{Cart, CartLine, Money, Qty, SellableUnit, Tender};
 
 const CHILD: &str = "TOKARI_DRAFT_DB";
 /// Pieces on a note before it is sold.
@@ -56,9 +56,15 @@ fn line(db: &Db, code: &str, n: u32) -> CartLine {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: row.price,
+            ..Default::default()
         },
         qty: Qty::units(n),
+        ..Default::default()
     }
+}
+
+fn note(lines: &[CartLine]) -> Cart {
+    Cart::from_lines(lines.to_vec())
 }
 
 fn sell(db: &mut Db, lines: &[CartLine]) {
@@ -72,6 +78,7 @@ fn sell(db: &mut Db, lines: &[CartLine]) {
         tenders: &[Tender::cash(Money(1_000_000))],
         customer: None,
         queue_print: false,
+        terms: Default::default(),
     };
     sales::save(db, &new).unwrap();
 }
@@ -81,13 +88,14 @@ fn the_open_note_is_kept_until_it_is_sold() {
     let mut db = Db::open_in_memory().unwrap();
     seed(&mut db);
     let lines = [line(&db, "2", 3), line(&db, "1", 1)];
-    assert_eq!(drafts::open(db.read()).unwrap(), []);
-    db.write(|c| drafts::save_open(c, &lines[..1], by()))
+    assert_eq!(drafts::open(db.read()).unwrap(), Cart::default());
+    db.write(|c| drafts::save_open(c, &note(&lines[..1]), by()))
         .unwrap();
-    db.write(|c| drafts::save_open(c, &lines, by())).unwrap();
-    assert_eq!(drafts::open(db.read()).unwrap(), lines);
+    db.write(|c| drafts::save_open(c, &note(&lines), by()))
+        .unwrap();
+    assert_eq!(drafts::open(db.read()).unwrap(), note(&lines));
     sell(&mut db, &lines);
-    assert_eq!(drafts::open(db.read()).unwrap(), []);
+    assert_eq!(drafts::open(db.read()).unwrap(), Cart::default());
 }
 
 #[test]
@@ -96,10 +104,11 @@ fn notes_are_set_aside_and_come_back_whole() {
     seed(&mut db);
     for n in 1..=20 {
         let lines = [line(&db, "1", n)];
-        db.write(|c| drafts::save_open(c, &lines, by())).unwrap();
-        db.write(|c| drafts::hold(c, &format!("Meja {n}"), &lines, by()))
+        db.write(|c| drafts::save_open(c, &note(&lines), by()))
             .unwrap();
-        assert_eq!(drafts::open(db.read()).unwrap(), []);
+        db.write(|c| drafts::hold(c, &format!("Meja {n}"), &note(&lines), by()))
+            .unwrap();
+        assert_eq!(drafts::open(db.read()).unwrap(), Cart::default());
     }
     let held = drafts::held(db.read()).unwrap();
     assert_eq!(held.len(), 20);
@@ -114,8 +123,8 @@ fn notes_are_set_aside_and_come_back_whole() {
     assert_eq!(drafts::held_count(db.read()).unwrap(), 20);
 
     let back = db.write(|c| drafts::recall(c, &held[2].id, by())).unwrap();
-    assert_eq!(back, held[2].lines);
-    assert_eq!(drafts::open(db.read()).unwrap(), held[2].lines);
+    assert_eq!(back, held[2].cart);
+    assert_eq!(drafts::open(db.read()).unwrap(), held[2].cart);
     assert!(matches!(
         db.write(|c| drafts::recall(c, &held[2].id, by())),
         Err(DataError::Stale)
@@ -138,6 +147,7 @@ fn child(path: &Path) -> ! {
     let mut db = Db::open(path).unwrap();
     let mut n = drafts::open(db.read())
         .unwrap()
+        .lines()
         .first()
         .map_or(0, |l| l.qty.0 / 1000) as u32;
     let say = |n: u32| {
@@ -153,7 +163,8 @@ fn child(path: &Path) -> ! {
         } else {
             n += 1;
             let lines = [line(&db, "1", n)];
-            db.write(|c| drafts::save_open(c, &lines, by())).unwrap();
+            db.write(|c| drafts::save_open(c, &note(&lines), by()))
+                .unwrap();
         }
         say(n);
     }
@@ -196,7 +207,7 @@ fn a_killed_process_leaves_the_note_as_it_was() {
 
         let db = Db::open(&path).unwrap();
         let note = drafts::open(db.read()).unwrap();
-        let n = note.first().map_or(0, |l| l.qty.0 / 1000) as u32;
+        let n = note.lines().first().map_or(0, |l| l.qty.0 / 1000) as u32;
         // One more step may have been saved without being said.
         let next = if said == FULL { 0 } else { said + 1 };
         assert!(n == said || n == next, "round {round}: said {said}, is {n}");

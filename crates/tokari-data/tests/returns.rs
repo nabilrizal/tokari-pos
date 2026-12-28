@@ -7,7 +7,9 @@ use tokari_data::sales::{self, NewSale};
 use tokari_data::shifts::{self, CashKind, Count};
 use tokari_data::stock::{self, By, MoveKind};
 use tokari_data::{DataError, Db, reports, users};
-use tokari_domain::{CartLine, Method, Money, Qty, SellableUnit, Tender, UnitCost};
+use tokari_domain::{
+    CartLine, Discount, Method, Money, Qty, SellableUnit, Tender, UnitCost, price,
+};
 
 fn day(d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 12, d).unwrap()
@@ -69,8 +71,10 @@ fn piece(p: &ProductRow, n: u32) -> CartLine {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: p.price,
+            ..Default::default()
         },
         qty: Qty::units(n),
+        ..Default::default()
     }
 }
 
@@ -83,8 +87,10 @@ fn boxes(p: &ProductRow, n: u32) -> CartLine {
             unit_name: pack.name.clone(),
             factor_milli: 40_000,
             price: pack.price,
+            ..Default::default()
         },
         qty: Qty::units(n),
+        ..Default::default()
     }
 }
 
@@ -100,6 +106,7 @@ fn sell(db: &mut Db, date: NaiveDate, lines: &[CartLine]) -> String {
         tenders: &[Tender::cash(Money(total))],
         customer: None,
         queue_print: false,
+        terms: Default::default(),
     };
     sales::save(db, &sale).unwrap().id
 }
@@ -122,6 +129,7 @@ fn correct(
                 reason: "salah barang",
                 goods,
                 method: Method::Cash,
+                exchange: Money(0),
             },
         )
     })
@@ -377,7 +385,9 @@ fn goods_come_back_without_their_note() {
     db.write(|c| shifts::open(c, Money(50_000), by())).unwrap();
     sell(&mut db, day(28), &[piece(&p, 5)]);
     let lines = [boxes(&p, 1), piece(&p, 2)];
+    let priced = price(&lines, Discount::None, None).unwrap();
     let new = |restocked| BlindReturn {
+        priced: &priced,
         terminal: "K01",
         business_date: day(28),
         by: by(),

@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, Row};
 use tokari_domain::{ByMethod, Method, Money, Owed};
 use uuid::Uuid;
 
+use crate::prices::Level;
 use crate::sales::{parse_date, parse_time, stamp};
 use crate::stock::By;
 use crate::{DataError, audit, shifts};
@@ -16,6 +17,7 @@ pub struct Customer {
     pub phone: String,
     /// `None` is no limit, 0 is no credit.
     pub limit: Option<Money>,
+    pub level: Level,
     pub debt: Money,
 }
 
@@ -58,7 +60,7 @@ pub struct DebtPayment<'a> {
 pub const ERASED: &str = "Pelanggan dihapus";
 
 const COLUMNS: &str = "SELECT c.id, c.name, c.phone, c.credit_limit,
-        (SELECT coalesce(sum(m.amount), 0) FROM debt_move m WHERE m.customer_id = c.id)
+        (SELECT coalesce(sum(m.amount), 0) FROM debt_move m WHERE m.customer_id = c.id), c.level
      FROM customer c";
 
 fn read(r: &Row) -> rusqlite::Result<Customer> {
@@ -68,6 +70,7 @@ fn read(r: &Row) -> rusqlite::Result<Customer> {
         phone: r.get(2)?,
         limit: r.get::<_, Option<i64>>(3)?.map(Money),
         debt: Money(r.get(4)?),
+        level: Level::from_code(&r.get::<_, String>(5)?),
     })
 }
 
@@ -136,15 +139,35 @@ pub fn update(conn: &Connection, id: &str, input: &CustomerInput, by: By) -> Res
     )
 }
 
+pub fn set_level(conn: &Connection, id: &str, level: Level, by: By) -> Result<(), DataError> {
+    if get(conn, id)?.level == level {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE customer SET level = ?2 WHERE id = ?1",
+        (id, level.code()),
+    )?;
+    let detail = format!("{id} level={}", level.label());
+    audit::append(
+        conn,
+        by.now,
+        Some(by.user_id),
+        "customer.changed",
+        Some(&detail),
+    )
+}
+
 /// Removes the personal details of a customer who owes nothing.
 pub fn erase(conn: &Connection, id: &str, by: By) -> Result<(), DataError> {
     if get(conn, id)?.debt.0 != 0 {
         return Err(DataError::Stale);
     }
     conn.execute(
-        "UPDATE customer SET name = ?2, phone = '', credit_limit = 0, archived = 1 WHERE id = ?1",
+        "UPDATE customer SET name = ?2, phone = '', credit_limit = 0, level = '',
+                archived = 1 WHERE id = ?1",
         (id, ERASED),
     )?;
+    conn.execute("DELETE FROM unit_price WHERE customer_id = ?1", [id])?;
     audit::append(conn, by.now, Some(by.user_id), "customer.erased", Some(id))
 }
 

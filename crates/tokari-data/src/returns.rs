@@ -3,8 +3,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use rusqlite::{Connection, OptionalExtension};
 use tokari_domain::{
-    ByMethod, CartLine, DomainError, Method, Money, Qty, SellableUnit, base_qty, line_cost,
-    line_subtotal, share,
+    ByMethod, CartLine, Method, Money, Priced, Qty, SellableUnit, base_qty, line_cost, share,
 };
 use uuid::Uuid;
 
@@ -29,11 +28,19 @@ pub struct Returnable {
     pub unit_price: Money,
     pub sold: Qty,
     pub returned: Qty,
+    /// What was paid for all of the line, and the tax in it.
+    pub paid: Money,
+    pub tax: Money,
 }
 
 impl Returnable {
     pub fn left(&self) -> Qty {
         Qty(self.sold.0 - self.returned.0)
+    }
+
+    /// What was paid for the next `qty` to come back.
+    pub fn value(&self, qty: Qty) -> Money {
+        share(self.paid, self.returned, qty, self.sold)
     }
 }
 
@@ -60,6 +67,8 @@ pub struct NewReturn<'a> {
     pub goods: Goods<'a>,
     /// How money goes back once the debt is settled. Not [`Method::Credit`].
     pub method: Method,
+    /// How much of that money goes into other goods instead.
+    pub exchange: Money,
 }
 
 /// Goods brought back without the note they were sold on, paid back in cash.
@@ -70,6 +79,7 @@ pub struct BlindReturn<'a> {
     pub approved_by: Option<&'a str>,
     pub reason: &'a str,
     pub lines: &'a [CartLine],
+    pub priced: &'a Priced,
     pub restocked: bool,
 }
 
@@ -97,7 +107,8 @@ pub fn lines(conn: &Connection, sale_id: &str) -> Result<Vec<Returnable>, DataEr
     let mut stmt = conn.prepare(
         "SELECT i.id, i.name, i.unit_name, i.unit_price, i.qty_milli,
                 (SELECT coalesce(sum(r.qty_milli), 0) FROM sale_return_item r
-                 WHERE r.sale_item_id = i.id)
+                 WHERE r.sale_item_id = i.id),
+                i.subtotal, i.tax
          FROM sale_item i WHERE i.sale_id = ?1 ORDER BY i.line_no",
     )?;
     let rows = stmt.query_map([sale_id], |r| {
@@ -108,6 +119,8 @@ pub fn lines(conn: &Connection, sale_id: &str) -> Result<Vec<Returnable>, DataEr
             unit_price: Money(r.get(3)?),
             sold: Qty(r.get(4)?),
             returned: Qty(r.get(5)?),
+            paid: Money(r.get(6)?),
+            tax: Money(r.get(7)?),
         })
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
@@ -118,7 +131,7 @@ pub fn of_sale(conn: &Connection, sale_id: &str) -> Result<Vec<ReturnHead>, Data
     let mut stmt = conn.prepare(
         "SELECT number, kind = 'void', created_at, reason, total,
                 (SELECT coalesce(sum(p.amount), 0) FROM return_payment p
-                 WHERE p.return_id = sale_return.id AND p.unpaid = 0 AND p.method <> 'credit')
+                 WHERE p.return_id = sale_return.id AND p.unpaid = 0 AND p.method NOT IN ('credit', 'exchange'))
          FROM sale_return WHERE sale_id = ?1 ORDER BY rowid",
     )?;
     let mut rows = stmt.query([sale_id])?;
@@ -138,6 +151,35 @@ pub fn of_sale(conn: &Connection, sale_id: &str) -> Result<Vec<ReturnHead>, Data
         });
     }
     Ok(found)
+}
+
+/// What `chosen` is worth: the goods themselves, and the rounding that goes
+/// with them. Everything that ever comes back of a sale adds up to no more than
+/// was paid for it, and to exactly that once nothing is left.
+pub fn worth(
+    conn: &Connection,
+    sale_id: &str,
+    chosen: &[(&Returnable, Qty)],
+) -> Result<(Money, Money), DataError> {
+    let goods: i64 = chosen.iter().map(|(l, qty)| l.value(*qty).0).sum();
+    let (paid, given, goods_before): (i64, i64, i64) = conn.query_row(
+        "SELECT s.total,
+                (SELECT coalesce(sum(b.total), 0) FROM sale_return b WHERE b.sale_id = s.id),
+                (SELECT coalesce(sum(r.amount), 0) FROM sale_return b
+                 JOIN sale_return_item r ON r.return_id = b.id WHERE b.sale_id = s.id)
+         FROM sale s WHERE s.id = ?1",
+        [sale_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    let last = lines(conn, sale_id)?.iter().all(|l| {
+        let now = chosen.iter().find(|(c, _)| c.item_id == l.item_id);
+        l.left().0 == now.map_or(0, |(_, qty)| qty.0)
+    });
+    let due = match last {
+        true => paid,
+        false => paid.min(goods_before + goods),
+    };
+    Ok((Money(goods), Money(due - given - goods)))
 }
 
 /// How a refund is divided.
@@ -197,6 +239,8 @@ struct Head<'a> {
     word: &'a str,
     reason: &'a str,
     total: Money,
+    /// Held in `total`.
+    rounding: Money,
 }
 
 /// Returns the id and number of the new return.
@@ -210,8 +254,8 @@ fn insert_head(conn: &Connection, new: &Head) -> Result<(String, String), DataEr
     )?;
     conn.execute(
         "INSERT INTO sale_return (id, number, sale_id, kind, business_date, created_at, user_id,
-                                  approved_by, reason, total, shift_id)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                                  approved_by, reason, total, shift_id, rounding)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         (
             &id,
             &number,
@@ -224,6 +268,7 @@ fn insert_head(conn: &Connection, new: &Head) -> Result<(String, String), DataEr
             new.reason,
             new.total.0,
             shifts::open_id(conn)?,
+            new.rounding.0,
         ),
     )?;
     Ok((id, number))
@@ -257,6 +302,8 @@ struct Item<'a> {
     sale_item: Option<&'a str>,
     unit: &'a SellableUnit,
     qty: Qty,
+    amount: Money,
+    tax: Money,
     cost: Option<Money>,
     restocked: bool,
 }
@@ -265,8 +312,8 @@ fn insert_item(conn: &Connection, item: &Item) -> Result<(), DataError> {
     conn.execute(
         "INSERT INTO sale_return_item (id, return_id, sale_item_id, product_unit_id, name,
                                        unit_name, factor_milli, unit_price, qty_milli, amount,
-                                       cost, restocked)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                                       cost, restocked, tax)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
         (
             Uuid::now_v7().to_string(),
             item.return_id,
@@ -277,9 +324,10 @@ fn insert_item(conn: &Connection, item: &Item) -> Result<(), DataError> {
             item.unit.factor_milli,
             item.unit.price.0,
             item.qty.0,
-            line_subtotal(item.unit.price, item.qty)?.0,
+            item.amount.0,
             item.cost.map(|c| c.0),
             item.restocked,
+            item.tax.0,
         ),
     )?;
     Ok(())
@@ -290,11 +338,7 @@ pub fn save_blind(conn: &Connection, new: &BlindReturn) -> Result<ReturnRecord, 
     if new.lines.is_empty() {
         return Err(DataError::EmptySale);
     }
-    let mut total = Money(0);
-    for line in new.lines {
-        let amount = line_subtotal(line.unit.price, line.qty)?;
-        total = Money(total.0.checked_add(amount.0).ok_or(DomainError::Overflow)?);
-    }
+    let total = new.priced.total;
     let head = Head {
         terminal: new.terminal,
         business_date: new.business_date,
@@ -304,10 +348,11 @@ pub fn save_blind(conn: &Connection, new: &BlindReturn) -> Result<ReturnRecord, 
         word: "return",
         reason: new.reason,
         total,
+        rounding: Money(0),
     };
     let (id, number) = insert_head(conn, &head)?;
     insert_payment(conn, &id, Method::Cash, total, false)?;
-    for line in new.lines {
+    for (line, sums) in new.lines.iter().zip(&new.priced.lines) {
         let base = base_qty(line.qty, line.unit.factor_milli)?;
         let (_, level) = stock::on_hand(conn, &line.unit.unit_id)?.ok_or(DataError::NotFound)?;
         let item = Item {
@@ -315,6 +360,8 @@ pub fn save_blind(conn: &Connection, new: &BlindReturn) -> Result<ReturnRecord, 
             sale_item: None,
             unit: &line.unit,
             qty: line.qty,
+            amount: sums.total,
+            tax: sums.tax,
             cost: level.average.map(|c| line_cost(c, base)).transpose()?,
             restocked: new.restocked,
         };
@@ -341,7 +388,7 @@ pub fn load(conn: &Connection, id: &str) -> Result<ReturnRecord, DataError> {
         .query_row(
             "SELECT b.number, b.kind = 'void', b.created_at, b.reason, b.total,
                     (SELECT coalesce(sum(p.amount), 0) FROM return_payment p
-                     WHERE p.return_id = b.id AND p.unpaid = 0 AND p.method <> 'credit'),
+                     WHERE p.return_id = b.id AND p.unpaid = 0 AND p.method NOT IN ('credit', 'exchange')),
                     u.name, a.name
              FROM sale_return b JOIN user u ON u.id = b.user_id
              LEFT JOIN user a ON a.id = b.approved_by WHERE b.id = ?1",
@@ -377,6 +424,7 @@ pub fn load(conn: &Connection, id: &str) -> Result<ReturnRecord, DataError> {
                 qty: Qty(r.get(2)?),
                 unit_price: Money(r.get(3)?),
                 subtotal: Money(r.get(4)?),
+                ..SaleItem::default()
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -420,13 +468,12 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
     if chosen.is_empty() {
         return Err(DataError::EmptySale);
     }
-    let mut total = Money(0);
-    for (line, qty) in &chosen {
-        let amount = line_subtotal(line.unit_price, *qty)?;
-        total = Money(total.0.checked_add(amount.0).ok_or(DomainError::Overflow)?);
-    }
-
+    let (goods, rounding) = worth(conn, new.sale_id, &chosen)?;
+    let total = Money(goods.0 + rounding.0);
     let refund = split_refund(conn, new.sale_id, total)?;
+    if new.exchange > refund.money {
+        return Err(DataError::Stale);
+    }
     let (word, action) = match kind {
         ReturnKind::Void => ("void", "sale.voided"),
         ReturnKind::Return => ("return", "sale.returned"),
@@ -440,12 +487,14 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
         word,
         reason: new.reason,
         total,
+        rounding,
     };
     let (id, number) = insert_head(conn, &head)?;
     for (method, amount, unpaid) in [
         (Method::Credit, refund.credit, false),
         (Method::Transfer, refund.unpaid, true),
-        (new.method, refund.money, false),
+        (Method::Exchange, new.exchange, false),
+        (new.method, Money(refund.money.0 - new.exchange.0), false),
     ] {
         insert_payment(conn, &id, method, amount, unpaid)?;
     }
@@ -479,12 +528,15 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
             unit_name: line.unit_name.clone(),
             factor_milli,
             price: line.unit_price,
+            ..SellableUnit::default()
         };
         let back = Item {
             return_id: &id,
             sale_item: Some(&line.item_id),
             unit: &unit,
             qty: *qty,
+            amount: line.value(*qty),
+            tax: share(line.tax, line.returned, *qty, line.sold),
             cost: cost.map(|c| share(Money(c), line.returned, *qty, line.sold)),
             restocked,
         };
@@ -522,6 +574,6 @@ pub fn save(conn: &Connection, new: &NewReturn) -> Result<ReturnHead, DataError>
         created_at: new.by.now,
         reason: new.reason.into(),
         total,
-        paid_back: refund.money,
+        paid_back: Money(refund.money.0 - new.exchange.0),
     })
 }

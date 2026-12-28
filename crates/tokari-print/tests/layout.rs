@@ -7,7 +7,8 @@ fn item(name: &str, qty: u32, price: i64) -> ReceiptItem {
         qty: Qty::units(qty),
         unit_name: "pcs".into(),
         unit_price: Money(price),
-        subtotal: Money(price * i64::from(qty)),
+        amount: Money(price * i64::from(qty)),
+        ..Default::default()
     }
 }
 
@@ -35,6 +36,7 @@ fn receipt() -> ReceiptData {
         copy: false,
         voided: false,
         returns: Vec::new(),
+        ..Default::default()
     }
 }
 
@@ -166,4 +168,46 @@ fn each_payment_has_its_line_and_the_debt_its_date() {
         assert!(lines.contains(part), "{lines}");
     }
     assert!(!lines.contains("Tunai"));
+}
+
+#[test]
+fn discounts_tax_and_rounding_lead_from_the_goods_to_the_total() {
+    let mut data = receipt();
+    data.items[0].discount = Money(1_750);
+    data.items[0].discount_label = "10%".into();
+    data.discount = Money(1_000);
+    data.tax = Some(ReceiptTax {
+        label: "PPN 12%".into(),
+        amount: Money(2_503),
+        base: Some(Money(20_854)),
+        inclusive: false,
+    });
+    data.rounding = Money(-53);
+    data.total = Money(25_200);
+    let lines = text(&data, Paper::Mm58);
+    let from = lines.iter().position(|l| l.contains("5 pcs")).unwrap();
+    assert_eq!(
+        lines[from..from + 12],
+        [
+            "  5 pcs x 3.500           17.500",
+            "  Diskon 10%              -1.750",
+            "Aqua 600ml",
+            "  2 pcs x 4.000            8.000",
+            "--------------------------------",
+            "Subtotal                  23.750",
+            "Diskon                    -1.000",
+            "DPP nilai lain            20.854",
+            "PPN 12%                    2.503",
+            "Pembulatan                   -53",
+            "TOTAL                     25.200",
+            "Tunai                     30.000",
+        ]
+    );
+
+    // Tax that was in the prices all along comes after the payment.
+    let tax = data.tax.as_mut().unwrap();
+    tax.inclusive = true;
+    let lines = text(&data, Paper::Mm80);
+    let at = |what: &str| lines.iter().position(|l| l.starts_with(what)).unwrap();
+    assert!(at("PPN") > at("Kembali"));
 }

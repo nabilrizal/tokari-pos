@@ -5,6 +5,7 @@ pub mod backup;
 pub mod customers;
 mod db;
 pub mod drafts;
+pub mod prices;
 pub mod products;
 pub mod reports;
 pub mod returns;

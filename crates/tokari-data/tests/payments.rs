@@ -60,10 +60,12 @@ fn shop() -> Shop {
         unit_name: "pcs".into(),
         factor_milli: 1000,
         price: p.price,
+        ..Default::default()
     };
     let line = CartLine {
         unit,
         qty: Qty::units(1),
+        ..Default::default()
     };
     Shop { db, line, siti }
 }
@@ -101,6 +103,7 @@ impl Shop {
             tenders,
             customer: Some((&self.siti, date + Days::new(30))),
             queue_print: false,
+            terms: Default::default(),
         };
         sales::save(&mut self.db, &sale)
     }
@@ -137,6 +140,7 @@ impl Shop {
                 restocked: true,
             },
             method,
+            exchange: Money(0),
         };
         self.db
             .write(|c| returns::save(c, &new))
@@ -187,6 +191,7 @@ fn credit_without_a_customer_saves_nothing() {
         tenders: &[part(Method::Credit, 1000)],
         customer: None,
         queue_print: false,
+        terms: Default::default(),
     };
     assert!(sales::save(&mut shop.db, &sale).is_err());
     assert_eq!(sales::count(shop.db.read()).unwrap(), 0);

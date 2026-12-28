@@ -1,10 +1,10 @@
 //! One line layout shared by the preview, ESC/POS, and PDF.
 
-use tokari_domain::{Money, Qty, format_rupiah};
+use tokari_domain::{Money, Qty, format_qty, format_rupiah};
 
 use crate::Paper;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ReceiptData {
     /// Empty without one.
     pub customer: String,
@@ -17,6 +17,12 @@ pub struct ReceiptData {
     pub time: String,
     pub cashier: String,
     pub items: Vec<ReceiptItem>,
+    /// Off the whole note.
+    pub discount: Money,
+    pub discount_label: String,
+    /// `None` for a store that charges none.
+    pub tax: Option<ReceiptTax>,
+    pub rounding: Money,
     pub total: Money,
     pub payments: Vec<ReceiptPayment>,
     pub change: Money,
@@ -44,13 +50,27 @@ pub struct ReceiptPayment {
     pub reference: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ReceiptItem {
     pub name: String,
     pub qty: Qty,
     pub unit_name: String,
     pub unit_price: Money,
-    pub subtotal: Money,
+    /// Price times quantity.
+    pub amount: Money,
+    pub discount: Money,
+    /// Such as `10%`, or empty.
+    pub discount_label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReceiptTax {
+    pub label: String,
+    pub amount: Money,
+    /// The part of the price that was taxed, if not all of it.
+    pub base: Option<Money>,
+    /// Already in the prices.
+    pub inclusive: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +122,20 @@ impl Sheet {
     }
 }
 
+impl Sheet {
+    fn minus(&mut self, what: &str, label: &str, amount: Money) {
+        let text = format!("{what} {label}");
+        self.pair(text.trim_end(), &format_rupiah(Money(-amount.0)), false);
+    }
+
+    fn tax(&mut self, tax: &ReceiptTax) {
+        if let Some(base) = tax.base {
+            self.pair("DPP nilai lain", &format_rupiah(base), false);
+        }
+        self.pair(&tax.label, &format_rupiah(tax.amount), false);
+    }
+}
+
 /// Printable ASCII only, so every character is one column on any printer.
 fn clean(text: &str) -> String {
     text.chars()
@@ -138,14 +172,6 @@ fn wrap(text: &str, cols: usize) -> Vec<String> {
         lines.push(current);
     }
     lines
-}
-
-fn quantity(qty: Qty) -> String {
-    if qty.0 % 1000 == 0 {
-        (qty.0 / 1000).to_string()
-    } else {
-        format!("{},{:03}", qty.0 / 1000, qty.0 % 1000)
-    }
 }
 
 pub fn slip(rows: &[Row], paper: Paper) -> Vec<Line> {
@@ -190,15 +216,32 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
         sheet.pair(
             &format!(
                 "  {} {} x {}",
-                quantity(item.qty),
+                format_qty(item.qty),
                 item.unit_name,
                 format_rupiah(item.unit_price)
             ),
-            &format_rupiah(item.subtotal),
+            &format_rupiah(item.amount),
             false,
         );
+        if item.discount.0 > 0 {
+            sheet.minus("  Diskon", &item.discount_label, item.discount);
+        }
     }
     sheet.rule();
+    let added = data.tax.as_ref().filter(|t| !t.inclusive);
+    if data.discount.0 > 0 || data.rounding.0 != 0 || added.is_some() {
+        let goods: i64 = data.items.iter().map(|i| i.amount.0 - i.discount.0).sum();
+        sheet.pair("Subtotal", &format_rupiah(Money(goods)), false);
+    }
+    if data.discount.0 > 0 {
+        sheet.minus("Diskon", &data.discount_label, data.discount);
+    }
+    if let Some(tax) = added {
+        sheet.tax(tax);
+    }
+    if data.rounding.0 != 0 {
+        sheet.pair("Pembulatan", &format_rupiah(data.rounding), false);
+    }
     sheet.pair("TOTAL", &format_rupiah(data.total), true);
     for p in &data.payments {
         sheet.pair(&p.label, &format_rupiah(p.amount), false);
@@ -207,6 +250,9 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
         }
     }
     sheet.pair("Kembali", &format_rupiah(data.change), false);
+    if let Some(tax) = data.tax.as_ref().filter(|t| t.inclusive) {
+        sheet.tax(tax);
+    }
     if !data.due.is_empty() {
         sheet.left(&format!("Jatuh tempo: {}", data.due));
     }

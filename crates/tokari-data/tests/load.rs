@@ -64,17 +64,21 @@ fn day_report_under_1s_with_100k_sales() {
                SELECT 's' || i, 'K01-' || i, date('2026-01-01', '+' || (i / 300) || ' days'),
                '2026-01-01T03:00:00.000Z', 'u', 'IDR', 9000 FROM n;
              WITH RECURSIVE k(j) AS (SELECT 1 UNION ALL SELECT j + 1 FROM k WHERE j < 3)
-             INSERT INTO sale_item SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000, 2000
+             INSERT INTO sale_item (id, sale_id, line_no, product_unit_id, name, unit_name, factor_milli,
+                                    qty_milli, unit_price, subtotal, cost)
+               SELECT s.id || '-' || j, s.id, j, 'pu', 'Teh', 'pcs', 1000, 1000, 3000, 3000, 2000
                FROM sale s, k;
              INSERT INTO payment (id, sale_id, method, amount, tendered, change)
                SELECT id || m, id, m, 4500, 4500, 0 FROM sale, (SELECT 'cash' m UNION SELECT 'qris');
-             INSERT INTO sale_return
-               SELECT 'r' || id, 'R-' || number, id, 'return', business_date, created_at, user_id, 'x', 3000, NULL
+             INSERT INTO sale_return (id, number, sale_id, kind, business_date, created_at, user_id,
+                                      reason, total)
+               SELECT 'r' || id, 'R-' || number, id, 'return', business_date, created_at, user_id, 'x', 3000
                FROM sale;
              INSERT INTO return_payment (id, return_id, method, amount)
                SELECT id, id, 'cash', total FROM sale_return;
-             INSERT INTO sale_return_item
-               SELECT 'r' || id, 'r' || sale_id, id, 1000, 3000, 2000, 1 FROM sale_item WHERE line_no = 1;",
+             INSERT INTO sale_return_item (id, return_id, sale_item_id, product_unit_id, name, unit_name,
+                                           factor_milli, unit_price, qty_milli, amount, cost, restocked)
+               SELECT 'r' || id, 'r' || sale_id, id, 'pu', 'Teh', 'pcs', 1000, 3000, 1000, 3000, 2000, 1 FROM sale_item WHERE line_no = 1;",
         )?;
         Ok(())
     })

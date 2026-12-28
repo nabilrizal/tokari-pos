@@ -47,6 +47,7 @@ impl Shop {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: row.price,
+            ..Default::default()
         }
     }
 
@@ -56,6 +57,7 @@ impl Shop {
             .map(|(unit, qty)| CartLine {
                 unit: (*unit).clone(),
                 qty: Qty::units(*qty),
+                ..Default::default()
             })
             .collect();
         let total: i64 = items.iter().map(|(u, q)| u.price.0 * i64::from(*q)).sum();
@@ -71,6 +73,7 @@ impl Shop {
                 tenders: &[Tender::cash(Money(total))],
                 customer: None,
                 queue_print: false,
+                terms: Default::default(),
             },
         )
         .unwrap()

@@ -30,8 +30,10 @@ fn child(path: &Path) -> ! {
             unit_name: "pcs".into(),
             factor_milli: 1000,
             price: row.price,
+            ..Default::default()
         },
         qty: Qty::units(2),
+        ..Default::default()
     }];
     let user = users::list_active(db.read()).unwrap().remove(0).id;
     let out = std::io::stdout();
@@ -48,6 +50,7 @@ fn child(path: &Path) -> ! {
                 tenders: &[Tender::cash(Money(10_000))],
                 customer: None,
                 queue_print: true,
+                terms: Default::default(),
             },
         )
         .unwrap();
