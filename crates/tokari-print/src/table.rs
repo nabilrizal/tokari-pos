@@ -27,7 +27,7 @@ fn fits(width_mm: f32) -> usize {
     (points / (FONT * ADVANCE)) as usize
 }
 
-fn cut(text: &str, width: usize) -> String {
+pub(crate) fn cut(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         return text.into();
     }
@@ -36,7 +36,7 @@ fn cut(text: &str, width: usize) -> String {
 }
 
 /// Breaks at spaces so that no line is longer than `width`.
-fn wrapped(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrapped(text: &str, width: usize) -> Vec<String> {
     let mut lines: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         match lines.last_mut() {

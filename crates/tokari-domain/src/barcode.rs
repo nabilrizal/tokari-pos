@@ -23,21 +23,78 @@ fn is_upc_a(code: &str) -> bool {
     code.len() == 12 && code.bytes().all(|b| b.is_ascii_digit()) && check_digit_ok(code)
 }
 
+/// Whether it is a whole EAN-8, UPC-A, EAN-13, or GTIN-14 number.
+pub fn is_gtin(code: &str) -> bool {
+    [8, 12, 13, 14].contains(&code.len())
+        && code.bytes().all(|b| b.is_ascii_digit())
+        && check_digit_ok(code)
+}
+
+/// Whether a shop made the number up for itself. Those start with a 2 and mean
+/// something else in every shop.
+pub fn is_shop_barcode(code: &str) -> bool {
+    is_gtin(code) && code.len() == 13 && code.starts_with('2')
+}
+
+/// The `n`th number for goods that came without one. It starts with 29: 20 to
+/// 28 are left for the labels of weighing scales.
+pub fn shop_barcode(n: u32) -> String {
+    let digits = format!("29{n:010}");
+    let check = check_digit(&digits);
+    format!("{digits}{check}")
+}
+
 /// `code` must be ASCII digits.
 fn check_digit_ok(code: &str) -> bool {
-    let sum: u32 = code
+    let (digits, last) = code.split_at(code.len() - 1);
+    last == check_digit(digits).to_string()
+}
+
+/// What follows `digits` in an EAN, UPC, or GTIN number.
+fn check_digit(digits: &str) -> u32 {
+    let sum: u32 = digits
         .bytes()
         .rev()
-        .skip(1)
         .enumerate()
         .map(|(i, b)| u32::from(b - b'0') * if i % 2 == 0 { 3 } else { 1 })
         .sum();
-    (10 - sum % 10) % 10 == u32::from(code.as_bytes()[code.len() - 1] - b'0')
+    (10 - sum % 10) % 10
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{looks_like_barcode, normalize_barcode};
+    use crate::{is_gtin, is_shop_barcode, looks_like_barcode, normalize_barcode, shop_barcode};
+
+    #[test]
+    fn a_shop_number_is_a_valid_ean_13_of_its_own() {
+        let codes: Vec<String> = [1, 2, 999, u32::MAX].map(shop_barcode).into();
+        for code in &codes {
+            assert!(
+                code.starts_with("29") && is_gtin(code) && is_shop_barcode(code),
+                "{code}"
+            );
+            // Read back as it was printed.
+            assert_eq!(normalize_barcode(code).as_ref(), Some(code));
+        }
+        assert_eq!(codes[0], "2900000000018");
+        assert!(codes[0] != codes[1]);
+    }
+
+    #[test]
+    fn only_whole_numbers_with_the_right_check_digit_are_gtins() {
+        for code in [
+            "96385074",
+            "089686386219",
+            "8886008101053",
+            "18886008101050",
+        ] {
+            assert!(is_gtin(code), "{code}");
+            assert!(!is_shop_barcode(code), "{code}");
+        }
+        for code in ["", "8886008101054", "888600810105", "TK-01", "123456789"] {
+            assert!(!is_gtin(code), "{code}");
+        }
+    }
 
     #[test]
     fn scanned_codes_are_told_apart_from_typed_amounts() {
