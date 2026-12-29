@@ -1,6 +1,6 @@
 //! Turns what a screen reports into an [`Intent`].
 
-use tokari_core::PrinterConfig;
+use tokari_core::{Display, PrinterConfig, ZOOMS};
 use tokari_data::shifts::CashKind;
 use tokari_domain::{Method, Qty};
 use tokari_print::Paper;
@@ -238,6 +238,14 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         "office-key" => Intent::OfficeKey(arg(0)?),
         "submit-form" => Intent::SubmitForm(args.to_vec()),
         "accept" => Intent::Accept,
+        "setup-back" => Intent::SetupBack,
+        "start-practice" => Intent::StartPractice,
+        "end-practice" => Intent::EndPractice,
+        "zoom" => Intent::Zoom(arg(0)?.parse().ok()?),
+        "display" => Intent::SetDisplay(Display {
+            zoom: *ZOOMS.get(index(0)?)?,
+            contrast: arg(1)? == "true",
+        }),
         "dismiss-print" => Intent::DismissPrintWarning,
         _ => return None,
     })
@@ -289,6 +297,14 @@ mod tests {
             parse("save-product", &args(&["", "Teh", "3000", ""])),
             Some(Intent::SaveProduct { id: None, .. })
         ));
+        assert!(matches!(
+            parse("display", &args(&["2", "true"])),
+            Some(Intent::SetDisplay(Display {
+                zoom: 125,
+                contrast: true
+            }))
+        ));
+        assert!(parse("display", &args(&["9", "true"])).is_none());
         assert!(parse("scan", &[]).is_none());
         assert!(parse("nope", &[]).is_none());
     }

@@ -2,6 +2,7 @@
 
 use chrono::{Days, NaiveDate};
 use tokari_core::{BuyItem, CoreError, EXPENSES, Format, Period, Reason, Right, Session};
+use tokari_data::openings::Party;
 use tokari_data::products::{Details, ProductRow, WhenShort};
 use tokari_data::purchases::{Item, Supplier};
 use tokari_data::reports::Range;
@@ -51,6 +52,10 @@ pub(super) enum FormKind {
     LabelCount(String),
     LabelSheet,
     Bulk,
+    /// What someone owed, or was owed, before.
+    Opening(Party),
+    /// The stock of a product from before.
+    OpenStock(String),
     /// Which column of the file holds what.
     Columns {
         file: String,
@@ -141,7 +146,7 @@ fn count(value: Qty) -> String {
     }
 }
 
-fn typed_date(text: &str) -> Result<NaiveDate, CoreError> {
+pub(super) fn typed_date(text: &str) -> Result<NaiveDate, CoreError> {
     let text = text.trim();
     NaiveDate::parse_from_str(text, "%d/%m/%Y")
         .or_else(|_| NaiveDate::parse_from_str(text, "%Y-%m-%d"))
@@ -677,6 +682,8 @@ impl App {
                 self.notice = format!("Disimpan: {}", path.display());
             }
             FormKind::Columns { file, sheet } => self.submit_columns(file, sheet, v)?,
+            FormKind::Opening(party) => return self.submit_opening(s, party, v),
+            FormKind::OpenStock(id) => return self.submit_open_stock(s, &id, v),
             kind => return self.submit_goods(s, kind, v),
         }
         Ok(())

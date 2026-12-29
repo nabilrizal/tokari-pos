@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! Tokari POS for Windows.
 
+use std::path::Path;
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -11,7 +12,7 @@ use tokari_desktop::app::App;
 use tokari_desktop::ui::MainWindow;
 use tokari_desktop::wire::{connect, pick_backup_file};
 use tokari_desktop::worker::{self, Msg};
-use tokari_desktop::{platform, recovery};
+use tokari_desktop::{fatal, platform, recovery, renew, zoom};
 
 /// Why the program could not start, and whether a restore could get it going.
 struct Failure {
@@ -66,6 +67,9 @@ fn open_app() -> Result<App, Failure> {
     let mut app =
         App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}"), true))?;
     app.set_backup_dir(dir.join("backup"));
+    if let Some(place) = renew::place(&dir) {
+        app.set_place(place);
+    }
     Ok(app)
 }
 
@@ -76,13 +80,39 @@ fn show_failure(ui: &MainWindow, text: &str) -> Result<(), slint::PlatformError>
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next().unwrap_or_default();
+    if first == renew::REPLACE {
+        return renew::run(Path::new(&args.next().unwrap_or_default()));
+    }
+    // Opened by the copy that put this version in place. If it does not work,
+    // that copy brings the old one back, so nobody is asked anything.
+    let tried = first == renew::TRIED;
+    let data = platform::data_dir();
+
     let ui = MainWindow::new()?;
     ui.set_version(env!("CARGO_PKG_VERSION").into());
-    let Some(_instance) = platform::single_instance("TokariPOS") else {
+    fatal::wire(&ui, &data);
+    if !tried && renew::in_progress() {
+        return show_failure(
+            &ui,
+            "Tokari sedang diperbarui. Tunggu sebentar, nanti terbuka sendiri.",
+        );
+    }
+    let Some(_instance) = platform::single_instance(renew::PROGRAM) else {
+        if tried {
+            renew::report_failure(&data, "Tokari yang lama masih terbuka");
+            return Ok(());
+        }
         return show_failure(&ui, "Tokari sudah berjalan. Buka jendela yang sudah ada.");
     };
-    let app = match open_app() {
+    let mut app = match open_app() {
         Ok(app) => app,
+        Err(failure) if tried => {
+            let why = failure.text.split("\n\n").nth(1).unwrap_or(&failure.text);
+            renew::report_failure(&data, &format!("data toko tidak bisa dibuka ({why})"));
+            return Ok(());
+        }
         Err(failure) => {
             if failure.restorable {
                 offer_restore(&ui, &failure.text);
@@ -91,14 +121,28 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
 
+    if tried {
+        app.renewed();
+    }
+
     let (tx, rx) = channel();
     connect(&ui, &tx);
     let printers = worker::printers();
-    worker::apply(&ui, worker::frame(&app, &printers));
+    let view = worker::frame(&app, &printers);
+    let display = view.view.display;
+    worker::apply(&ui, view);
+    // Shown first: only then is the scale of the monitor known.
+    ui.show()?;
+    zoom::apply(&ui, display, platform::screen_size());
+    if tried {
+        renew::report_success(&data);
+    }
     worker::wire_close(&ui, tx.clone(), Duration::from_secs(15));
     let options = worker::Options {
         check_every: Duration::from_secs(600),
         catalog_home: tokari_catalog::HOME.into(),
+        releases: renew::sources(),
+        downloads: data.join("pembaruan"),
         on_closed: Box::new(|warning| {
             if let Some(warning) = warning {
                 platform::message_box(&warning);

@@ -29,6 +29,8 @@ export component Notice inherits Rectangle {
     in property <string> text;
     background: Theme.warning-ground;
     border-radius: 6px;
+    border-width: Theme.strong ? 2px : 0px;
+    border-color: Theme.ink;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
     VerticalLayout {
@@ -59,4 +61,12 @@ export component Modal inherits Rectangle {
             @children
         }
     }
+}
+
+/// A row of a list, marked when it is the chosen one.
+export component Row inherits Rectangle {
+    in property <bool> chosen;
+    background: self.chosen ? Theme.selected : transparent;
+    border-width: self.chosen && Theme.strong ? 2px : 0px;
+    border-color: Theme.ink;
 }

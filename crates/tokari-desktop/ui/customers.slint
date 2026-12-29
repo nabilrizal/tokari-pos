@@ -1,7 +1,7 @@
 import { LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, CustomerItem, DebtItem } from "theme.slint";
-import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel, Row } from "widgets.slint";
 
 component CustomerList inherits Rectangle {
     in property <[CustomerItem]> rows;
@@ -18,9 +18,9 @@ component CustomerList inherits Rectangle {
                 self.content-y = self.visible-height - (self.follow + 1) * 44px;
             }
         }
-        for item[index] in root.rows: Rectangle {
+        for item[index] in root.rows: Row {
             height: 44px;
-            background: index == root.selected ? Theme.selected : transparent;
+            chosen: index == root.selected;
             TouchArea {
                 clicked => { root.pick(index); }
                 double-clicked => { root.open(index); }

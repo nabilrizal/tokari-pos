@@ -72,6 +72,11 @@ fn everything_ends_up_in_one_workbook_without_secrets() {
     let (mut core, _, s) = shop();
     sell(&mut core, &s);
     let dir = tempfile::tempdir().unwrap();
+    let held = core.everything(&s).unwrap();
+    assert!(
+        held.contains(&("Nota", 1)) && held.contains(&("Barang", 1)),
+        "{held:?}"
+    );
     let path = core.export_everything(&s, dir.path()).unwrap();
     let again = core.export_everything(&s, dir.path()).unwrap();
     assert_ne!(path, again);

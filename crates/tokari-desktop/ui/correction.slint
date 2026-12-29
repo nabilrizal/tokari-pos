@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, ReturnItem } from "theme.slint";
-import { Modal, Cell, Label, ErrorText } from "widgets.slint";
+import { Modal, Cell, Label, ErrorText, Row } from "widgets.slint";
 import { PinField } from "approval.slint";
 
 export component FindNoteDialog inherits Modal {
@@ -69,9 +69,9 @@ export component ReturnItemsDialog inherits Modal {
                     self.content-y = self.visible-height - (self.follow + 1) * 52px;
                 }
             }
-            for item[index] in root.rows: Rectangle {
+            for item[index] in root.rows: Row {
                 height: 52px;
-                background: index == root.selected ? Theme.selected : transparent;
+                chosen: index == root.selected;
                 HorizontalLayout {
                     padding: 4px;
                     padding-left: 12px;

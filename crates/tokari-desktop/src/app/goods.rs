@@ -832,7 +832,7 @@ impl App {
 
     /// Installs what was found by itself. `false` while a note is open.
     pub(super) fn install_found(&mut self) -> bool {
-        if self.updates.found.is_none() {
+        if self.updates.found.is_none() || self.aside.is_some() {
             return true;
         }
         if !self.cart.lines().is_empty() {

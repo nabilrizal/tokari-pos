@@ -1,0 +1,38 @@
+# Checked by CI: `cargo deny check`. Tokari is AGPL-3.0-only, so everything in
+# it has to allow that.
+[graph]
+targets = ["x86_64-pc-windows-msvc"]
+
+[licenses]
+allow = [
+    "0BSD",
+    "AGPL-3.0-only",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    # Slint is used under this one.
+    "GPL-3.0-only",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[advisories]
+version = 2
+ignore = [
+    { id = "RUSTSEC-2026-0187", reason = "lopdf only reads our own PDF files in tests; it is not in the program" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono has no known fault, and Slint needs it too; to be replaced once Slint does" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

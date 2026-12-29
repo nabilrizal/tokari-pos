@@ -2,22 +2,24 @@
 //! window never waits for the database or a slow device.
 
 use std::cell::Cell;
-use std::path::Path;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::app::{
     App, CashView, CorrectionView, CustomerRow, CustomersView, Dialog, Effect, FormView,
-    ImportView, Intent, OfficeView, PayView, ProductView, ReportView, Screen, TermsView, UsersView,
-    ViewState,
+    ImportView, Intent, OfficeView, PayView, ProductView, ReportView, Screen, SetupView, TermsView,
+    UsersView, VERSION, ViewState,
 };
-use crate::platform;
+use crate::{platform, renew, zoom};
 use slint::{CloseRequestResponse, ComponentHandle, ModelRc, SharedString, VecModel, Weak};
 use tokari_core::PrintJob;
 use tokari_data::shifts::CashKind;
 use tokari_domain::{Method, format_decimal, format_rupiah};
 use tokari_print::Line;
+use tokari_update::{Release, Sources};
 
 use crate::ui::{
     ActionItem, BalanceItem, BestItem, CashMoveItem, ColumnItem, CustomerItem, DebtItem,
@@ -29,10 +31,14 @@ pub enum Msg {
     Intent(Intent),
     Printed {
         job: PrintJob,
-        result: Result<(), String>,
+        result: Result<Option<String>, String>,
     },
     /// What came of looking for a newer catalog.
     Fetched(Result<Option<Vec<u8>>, String>),
+    /// What came of looking for a newer Tokari.
+    Released(Result<Option<(Release, Vec<u8>)>, String>),
+    /// What came of fetching its installer.
+    Downloaded(Result<PathBuf, String>),
     Quit,
 }
 
@@ -62,10 +68,12 @@ fn show(app: &App, printers: &[String], ui: &Weak<MainWindow>, done: bool) {
         ..frame(app, printers)
     };
     let ui = ui.clone();
+    let display = next.view.display;
     // Fails once the window has closed; the queue is still worked off.
     let _ = slint::invoke_from_event_loop(move || {
         if let Some(ui) = ui.upgrade() {
             apply(&ui, next);
+            zoom::apply(&ui, display, platform::screen_size());
         }
     });
 }
@@ -112,6 +120,10 @@ pub struct Options {
     pub check_every: Duration,
     /// Where newer catalogs are published.
     pub catalog_home: String,
+    /// Where newer versions of Tokari are published.
+    pub releases: Sources,
+    /// Where their installers go.
+    pub downloads: PathBuf,
     /// Called once the program has finished its closing work, with anything the
     /// cashier still needs to be told.
     pub on_closed: Box<dyn FnOnce(Option<String>) + Send>,
@@ -143,6 +155,68 @@ pub fn wire_close(ui: &MainWindow, tx: Sender<Msg>, patience: Duration) {
     });
 }
 
+/// What the application thread reaches outside of itself.
+struct Outside {
+    printing: Sender<PrintJob>,
+    answers: Sender<Msg>,
+    ui: Weak<MainWindow>,
+    catalog_home: String,
+    releases: Sources,
+    downloads: PathBuf,
+}
+
+impl Outside {
+    /// Does it on a thread of its own: a slow line must not hold up a sale.
+    fn ask(&self, work: impl FnOnce() -> Msg + Send + 'static) {
+        let answers = self.answers.clone();
+        thread::spawn(move || {
+            // Fails only while the program is closing.
+            let _ = answers.send(work());
+        });
+    }
+
+    fn run(&self, effect: Effect) {
+        match effect {
+            Effect::Print(job) => {
+                // Fails only if the print thread is gone; the job then stays
+                // pending and is marked at start.
+                let _ = self.printing.send(job);
+            }
+            Effect::Beep(kind) => platform::beep(kind),
+            Effect::PickCatalogFile => {
+                // Fails once the window has closed.
+                let _ = self
+                    .ui
+                    .upgrade_in_event_loop(|ui| ui.invoke_pick_catalog_file());
+            }
+            Effect::FetchCatalog { current, skip } => {
+                let home = self.catalog_home.clone();
+                self.ask(move || {
+                    let found = tokari_catalog::newer(&home, &current, skip.as_deref());
+                    Msg::Fetched(found.map_err(|e| e.to_string()))
+                });
+            }
+            Effect::FetchRelease => {
+                let from = self.releases.clone();
+                self.ask(move || {
+                    let found = tokari_update::trusted_key()
+                        .and_then(|key| tokari_update::newer(&from, VERSION, &key));
+                    Msg::Released(found.map_err(|e| e.to_string()))
+                });
+            }
+            Effect::FetchInstaller(release) => {
+                let (from, dir) = (self.releases.clone(), self.downloads.clone());
+                self.ask(move || {
+                    let got = tokari_update::download(&from, &release, &dir);
+                    Msg::Downloaded(got.map_err(|e| e.to_string()))
+                });
+            }
+            // Those need the application itself.
+            Effect::Work | Effect::Replace { .. } => {}
+        }
+    }
+}
+
 pub fn spawn(
     mut app: App,
     mut printer_list: Vec<String>,
@@ -165,20 +239,21 @@ pub fn spawn(
 
     thread::spawn(move || {
         let _guard = ReportPanic(ui.clone());
-        let fetch = |current: String, skip: Option<String>| {
-            let (home, tx) = (options.catalog_home.clone(), answers.clone());
-            // On its own: a slow line must not hold up a sale.
-            thread::spawn(move || {
-                let found = tokari_catalog::newer(&home, &current, skip.as_deref());
-                // Fails only while the program is closing.
-                let _ = tx.send(Msg::Fetched(found.map_err(|e| e.to_string())));
-            });
+        let outside = Outside {
+            printing: print_tx,
+            answers,
+            ui: ui.clone(),
+            catalog_home: options.catalog_home,
+            releases: options.releases,
+            downloads: options.downloads,
         };
         let look = |app: &mut App| {
-            if let Some(Effect::FetchCatalog { current, skip }) = app.catalog_due() {
-                fetch(current, skip);
+            for effect in [app.catalog_due(), app.release_due()].into_iter().flatten() {
+                outside.run(effect);
             }
         };
+        // Another copy waits for this one to close.
+        let mut replaced = false;
         // A long day without closing still gets backups, and a busy one does
         // not put them off: the check is by time, not by idleness.
         app.tick();
@@ -186,7 +261,7 @@ pub fn spawn(
         let mut next_check = Instant::now() + options.check_every;
         // A timed backup is due but a note is open.
         let mut waiting = false;
-        loop {
+        'open: loop {
             let msg = match rx.recv_timeout(next_check.saturating_duration_since(Instant::now())) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
@@ -201,37 +276,49 @@ pub fn spawn(
                 continue;
             };
             // Other news, such as a printed receipt, leaves the window waiting.
-            let done = matches!(
+            let mut done = matches!(
                 msg,
                 Msg::Intent(Intent::ImportFile(_) | Intent::ConfirmImport)
             );
-            match msg {
+            let effects = match msg {
                 Msg::Quit => break,
                 Msg::Fetched(found) => {
                     app.catalog_fetched(found);
                     waiting = true;
+                    Vec::new()
                 }
-                Msg::Printed { job, result } => app.print_finished(&job, result),
+                Msg::Released(found) => {
+                    app.release_fetched(found);
+                    Vec::new()
+                }
+                Msg::Downloaded(installer) => app.installer_fetched(installer),
+                Msg::Printed { job, result } => {
+                    app.print_finished(&job, result);
+                    Vec::new()
+                }
                 Msg::Intent(intent) => {
-                    if matches!(intent, Intent::OpenSettings) {
+                    if matches!(intent, Intent::OpenSettings | Intent::SetupNext { .. }) {
                         printer_list = printers();
                     }
-                    for effect in app.handle(intent) {
-                        match effect {
-                            Effect::Print(job) => {
-                                // Fails only if the print thread is gone; the
-                                // job then stays pending and is marked at start.
-                                let _ = print_tx.send(job);
-                            }
-                            Effect::Beep(kind) => platform::beep(kind),
-                            Effect::PickCatalogFile => {
-                                // Fails once the window has closed.
-                                let _ =
-                                    ui.upgrade_in_event_loop(|ui| ui.invoke_pick_catalog_file());
-                            }
-                            Effect::FetchCatalog { current, skip } => fetch(current, skip),
-                        }
+                    app.handle(intent)
+                }
+            };
+            let mut todo = VecDeque::from(effects);
+            while let Some(effect) = todo.pop_front() {
+                match effect {
+                    Effect::Work => {
+                        show(&app, &printer_list, &ui, false);
+                        todo.extend(app.work());
+                        done = true;
                     }
+                    Effect::Replace { helper, job } => match renew::start(&helper, &job) {
+                        Ok(()) => {
+                            replaced = true;
+                            break 'open;
+                        }
+                        Err(e) => app.not_replaced(&e.to_string()),
+                    },
+                    other => outside.run(other),
                 }
             }
             // Shown before backing up, so the change after a payment is not
@@ -245,14 +332,20 @@ pub fn spawn(
             }
         }
         // Closing: let receipts already queued finish, and record how they went.
-        drop(print_tx);
+        drop(outside);
         let _ = printing.join();
         for msg in rx.try_iter() {
             if let Msg::Printed { job, result } = msg {
                 app.print_finished(&job, result);
             }
         }
-        let warning = app.backup_on_close();
+        // A copy was made just before, and nobody is asked to press anything
+        // while the other one waits.
+        let warning = match replaced {
+            true => None,
+            false => app.backup_on_close(),
+        };
+        drop(app);
         (options.on_closed)(warning);
     })
 }
@@ -316,6 +409,20 @@ fn fill_settings(ui: &MainWindow, view: &ViewState) {
             ui.set_printer_port(port.to_string().into());
             ui.set_printer_paper(paper_index(paper));
         }
+    }
+}
+
+fn fill_setup(ui: &MainWindow, view: &SetupView) {
+    ui.set_setup_step(view.step as i32);
+    // Only what the kind of shop chooses, and only when it was chosen.
+    if view.loads as i32 != ui.get_setup_loads() {
+        let rounding = tokari_core::ROUND_TO
+            .iter()
+            .position(|n| *n == view.store.round_to);
+        ui.set_rounding(rounding.unwrap_or(0) as i32);
+        ui.set_require_shift(view.store.require_shift);
+        ui.set_credit_days(view.store.credit_days.to_string().into());
+        ui.set_setup_loads(view.loads as i32);
     }
 }
 
@@ -821,8 +928,16 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         fill_form(ui, form, view.form_loads);
     }
     fill_team(ui, &view);
-    if frame.done {
+    fill_setup(ui, &view.setup);
+    ui.set_practice(view.practice.as_str().into());
+    ui.set_can_practise(view.can_practise);
+    ui.set_welcome(view.welcome);
+    if !view.busy.is_empty() {
+        ui.set_busy_text(view.busy.as_str().into());
+        ui.set_busy(true);
+    } else if frame.done {
         ui.set_busy(false);
+        ui.set_busy_text("".into());
     }
     // Screen and dialog last, so what they show is already in place.
     ui.set_screen(screen.into());

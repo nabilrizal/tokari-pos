@@ -1,7 +1,7 @@
 import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, TermItem } from "theme.slint";
-import { Modal, Cell, Label, ErrorText, Notice } from "widgets.slint";
+import { Modal, Cell, Label, ErrorText, Notice, Row } from "widgets.slint";
 
 export component DiscountDialog inherits Modal {
     in property <string> item;
@@ -82,9 +82,9 @@ component TermList inherits Rectangle {
                 self.content-y = self.visible-height - (self.follow + 1) * 40px;
             }
         }
-        for item[index] in root.rows: Rectangle {
+        for item[index] in root.rows: Row {
             height: 40px;
-            background: index == root.selected ? Theme.selected : transparent;
+            chosen: index == root.selected;
             TouchArea { clicked => { root.pick(index); } }
             HorizontalLayout {
                 padding-left: 12px;

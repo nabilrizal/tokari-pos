@@ -7,6 +7,7 @@ use tokari_core::{
     day_name, period_name,
 };
 use tokari_data::customers::DebtKind;
+use tokari_data::openings::Party;
 use tokari_data::products::WhenShort;
 use tokari_data::purchases::MoveKind as SupplierMoveKind;
 use tokari_data::reports::{Filter, Range};
@@ -50,6 +51,14 @@ pub(super) enum Page {
     Plan,
     /// Entries of the catalog that hold this.
     Catalog(String),
+    /// What is left to do in a new shop.
+    Start,
+    /// Debts from before Tokari.
+    Openings,
+    /// Versions of the program and its data.
+    Renewal,
+    /// Everything the shop has recorded.
+    Data,
 }
 
 /// A question answered with Enter or Escape.
@@ -65,6 +74,9 @@ pub(super) enum Doubt {
     /// The package.
     InstallCatalog(Vec<u8>),
     CatalogBack,
+    UndoOpening(Party, String),
+    InstallUpdate,
+    PreviousVersion,
 }
 
 pub(super) struct Open {
@@ -186,8 +198,17 @@ fn some_qty(value: Qty) -> Cell {
 
 impl App {
     /// What the back office offers `s`, in the order shown.
-    fn menu(&self, s: &Session) -> Vec<(&'static str, &'static str, Page)> {
-        let mut menu = Vec::new();
+    fn menu(&self, s: &Session) -> Vec<(&'static str, String, Page)> {
+        let mut menu: Vec<(&'static str, &str, Page)> = Vec::new();
+        let manage = self.core.may(s, Right::Manage);
+        let start = (
+            "Langkah awal",
+            "Yang perlu disiapkan di toko baru, dan latihan jualan",
+            Page::Start,
+        );
+        if manage && self.fresh {
+            menu.push(start.clone());
+        }
         if self.core.may(s, Right::Purchase) {
             menu.push((
                 "Pembelian",
@@ -227,7 +248,7 @@ impl App {
                 Page::Bulk,
             ));
         }
-        if self.core.may(s, Right::Manage) {
+        if manage {
             menu.push((
                 "Katalog barcode",
                 "Nama barang untuk barcode yang baru discan, dan pembaruannya",
@@ -239,14 +260,44 @@ impl App {
                 menu.push((kind.label(), "Laporan", Page::Report(kind)));
             }
         }
-        menu
+        let newer = self.newer_version().map(|v| format!("Versi {v} tersedia"));
+        if manage {
+            menu.push((
+                "Saldo awal",
+                "Utang piutang dan stok dari sebelum memakai Tokari",
+                Page::Openings,
+            ));
+            menu.push((
+                "Data toko",
+                "Simpan semua data ke Excel, atau buat berkas diagnosa",
+                Page::Data,
+            ));
+            menu.push((
+                "Pembaruan",
+                newer
+                    .as_deref()
+                    .unwrap_or("Versi aplikasi, dan memasang yang lebih baru"),
+                Page::Renewal,
+            ));
+            if !self.fresh {
+                menu.push(start);
+            }
+        }
+        menu.into_iter()
+            .map(|(name, what, page)| (name, what.to_string(), page))
+            .collect()
     }
 
     /// Whether there is anything in the back office for the one signed in.
     pub(super) fn has_office(&self, s: &Session) -> bool {
-        [Right::Purchase, Right::Receive, Right::Reports]
-            .into_iter()
-            .any(|right| self.core.may(s, right))
+        [
+            Right::Purchase,
+            Right::Receive,
+            Right::Reports,
+            Right::Manage,
+        ]
+        .into_iter()
+        .any(|right| self.core.may(s, right))
     }
 
     pub(super) fn open_office(&mut self, s: &Session, page: Page) -> Result<(), CoreError> {
@@ -390,6 +441,7 @@ impl App {
                     let row = vec![
                         Cell::text(self.core.local_time(m.at)),
                         Cell::text(match m.kind {
+                            DebtKind::Opening => "Saldo awal",
                             DebtKind::Sale => "Belanja",
                             DebtKind::Payment => "Bayar",
                             DebtKind::Return => "Retur",
@@ -409,6 +461,10 @@ impl App {
             Page::Bulk => self.bulk_page(),
             Page::Plan => Ok(self.plan_page()),
             Page::Catalog(text) => self.catalog_page(text),
+            Page::Start => self.start_page(),
+            Page::Openings => self.openings_page(s),
+            Page::Renewal => self.renewal_page(),
+            Page::Data => self.data_page(s),
         }
     }
 
@@ -533,6 +589,7 @@ impl App {
             let row = vec![
                 Cell::text(self.core.local_time(m.at)),
                 Cell::text(match m.kind {
+                    SupplierMoveKind::Opening => "Saldo awal",
                     SupplierMoveKind::Purchase => "Pembelian",
                     SupplierMoveKind::Payment if m.amount.0 > 0 => "Uang kembali",
                     SupplierMoveKind::Payment => "Bayar",
@@ -704,7 +761,21 @@ impl App {
         let mut found: Vec<(&str, String)> = Vec::new();
         let mut add = |key, label: &str| found.push((key, label.to_string()));
         match page {
-            Page::Menu => {}
+            Page::Menu | Page::Start => {}
+            Page::Openings => {
+                add("k", "Kasbon pelanggan");
+                if may(Right::Purchase) {
+                    add("t", "Utang supplier");
+                }
+                add("b", "Batalkan");
+            }
+            Page::Renewal => found = self.renewal_actions(),
+            Page::Data => {
+                if may(Right::Reports) && may(Right::SeeCost) {
+                    add("s", "Ekspor semua");
+                }
+                add("g", "Berkas diagnosa");
+            }
             Page::Report(kind) => {
                 match kind {
                     ReportKind::Purchases if self.office.buying.is_some() => {
@@ -765,7 +836,14 @@ impl App {
         }
         let kept = matches!(
             page,
-            Page::Menu | Page::Buying | Page::Labels | Page::Plan | Page::Catalog(_)
+            Page::Menu
+                | Page::Buying
+                | Page::Labels
+                | Page::Plan
+                | Page::Catalog(_)
+                | Page::Start
+                | Page::Renewal
+                | Page::Data
         );
         if may(Right::Reports) && !kept {
             found.push(("e", "Ekspor".into()));
@@ -844,6 +922,7 @@ impl App {
                 }
                 Page::Labels => "Scan atau cari barang yang mau diberi label".into(),
                 Page::Catalog(_) => "Cari nama atau barcode di katalog".into(),
+                Page::Openings => "Scan atau cari barang untuk mengisi stok awalnya".into(),
                 _ => String::new(),
             },
             opened: self.office_opens,
@@ -889,7 +968,7 @@ impl App {
             match intent {
                 Intent::Accept => {
                     self.dialog = Dialog::None;
-                    self.settle_doubt(s)?;
+                    return self.settle_doubt(s);
                 }
                 Intent::Escape => {
                     self.dialog = Dialog::None;
@@ -945,7 +1024,8 @@ impl App {
                 }
             }
             Page::Labels if text.is_empty() => self.ask_label_count(index),
-            Page::Buying | Page::Stocktake | Page::Labels if !text.is_empty() => {
+            Page::Start => return self.start_step(s, index),
+            Page::Buying | Page::Stocktake | Page::Labels | Page::Openings if !text.is_empty() => {
                 return self.look_up(s, text);
             }
             Page::Menu => {
@@ -1040,6 +1120,11 @@ impl App {
             }
             Some(Page::Stocktake) => self.ask_count(hit.product_id()),
             Some(Page::Labels) => self.add_label(s, &hit.unit.unit_id),
+            Some(Page::Openings) => {
+                let row = self.core.product(hit.product_id())?;
+                self.ask_open_stock(&row);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }
@@ -1052,7 +1137,7 @@ impl App {
         };
     }
 
-    fn settle_doubt(&mut self, s: &Session) -> Result<(), CoreError> {
+    fn settle_doubt(&mut self, s: &Session) -> Result<Vec<Effect>, CoreError> {
         match self.office.doubt.take() {
             Some(Doubt::DropPurchase) => {
                 self.office.buying = None;
@@ -1072,10 +1157,14 @@ impl App {
                 self.rebuild(s)?;
                 self.notice = "Opname dibatalkan. Stok tidak berubah.".into();
             }
+            Some(Doubt::UndoOpening(party, id)) => self.settle_opening(s, party, &id)?,
+            Some(doubt @ (Doubt::InstallUpdate | Doubt::PreviousVersion)) => {
+                return self.settle_renewal(s, &doubt);
+            }
             Some(other) => self.settle_goods(s, other)?,
             None => {}
         }
-        Ok(())
+        Ok(Vec::new())
     }
 
     fn office_key(&mut self, s: &Session, key: &str) -> Result<Vec<Effect>, CoreError> {
@@ -1191,6 +1280,9 @@ impl App {
                 self.ask_form(Form::cost(&row));
             }
             (Page::Product(id), _) => self.go(s, Page::Prices(id))?,
+            (Page::Openings, key) => self.openings_key(s, key)?,
+            (Page::Renewal, key) => return self.renewal_key(s, key),
+            (Page::Data, key) => return self.data_key(key),
             (page, key) => return self.goods_key(s, &page, key),
         }
         Ok(Vec::new())

@@ -40,6 +40,10 @@ export component SettingsScreen inherits Rectangle {
     in-out property <string> printer-host;
     in-out property <string> printer-port;
     in-out property <int> printer-paper;
+    in property <int> zoom-index;
+    in property <bool> strong;
+    callback display(int, bool);
+    callback full-screen();
     callback save();
     callback test-print();
     callback back();
@@ -49,7 +53,7 @@ export component SettingsScreen inherits Rectangle {
     ScrollView {
         content-height: max(self.visible-height, card.preferred-height + 32px);
         card := Panel {
-            width: 600px;
+            width: 640px;
             x: (parent.width - self.width) / 2;
             y: 16px;
             height: form.preferred-height;
@@ -110,6 +114,23 @@ export component SettingsScreen inherits Rectangle {
                     spacing: 8px;
                     Btn { text: @tr("Simpan"); primary: true; clicked => { root.save(); } }
                     Btn { text: @tr("Cetak uji"); clicked => { root.test-print(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+                Rectangle { height: 1px; background: Theme.line; }
+                Text { text: @tr("Tampilan"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
+                Label { text: @tr("Ukuran semua tulisan dan tombol. Bisa juga dengan Ctrl dan tombol + atau -. Langsung berlaku."); }
+                HorizontalLayout {
+                    spacing: 8px;
+                    for name[index] in ["100%", "110%", "125%", "150%", "175%", "200%"]: Btn {
+                        text: name;
+                        primary: index == root.zoom-index;
+                        clicked => { root.display(index, root.strong); }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Btn { text: root.strong ? @tr("Matikan kontras tinggi") : @tr("Kontras tinggi"); clicked => { root.display(root.zoom-index, !root.strong); } }
+                    Btn { text: @tr("F11 Layar penuh"); clicked => { root.full-screen(); } }
                     Rectangle { horizontal-stretch: 1; }
                 }
                 Rectangle { height: 1px; background: Theme.line; }

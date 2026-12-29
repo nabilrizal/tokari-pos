@@ -88,6 +88,16 @@ impl Core {
         }
     }
 
+    /// Counts wrong PINs given while practising with `copy`, so that starting
+    /// over does not give anyone more guesses.
+    pub fn share_locks(&mut self, copy: &Core) -> Result<(), CoreError> {
+        let who = users::list_active(copy.db.read())?;
+        Ok(self.db.write(|c| {
+            who.iter()
+                .try_for_each(|u| users::set_failures(c, &u.id, u.failed_count, u.locked_until))
+        })?)
+    }
+
     /// Remembers that a sale was practised.
     pub fn note_practice(&mut self) -> Result<(), CoreError> {
         Ok(self.db.write(|c| settings::set(c, PRACTISED, "1"))?)

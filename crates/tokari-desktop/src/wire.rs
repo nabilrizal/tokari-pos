@@ -9,9 +9,9 @@ use tokari_domain::parse_decimal;
 use tokari_domain::{Money, format_rupiah, parse_amount};
 
 use crate::app::{Intent, drawer_count};
-use crate::ui::MainWindow;
-use crate::ui_intent;
+use crate::ui::{HelpBlock, MainWindow};
 use crate::worker::Msg;
+use crate::{guide, ui_intent};
 
 /// Change shown while the cashier types the amount.
 fn change_for(total: &str, amount: &str) -> String {
@@ -99,7 +99,7 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
     });
 
     let (sender, weak) = (tx.clone(), ui.as_weak());
-    ui.on_submit_setup(move || {
+    ui.on_submit_setup(move |last| {
         let Some(ui) = weak.upgrade() else { return };
         let input = SetupInput {
             store: store_of(&ui),
@@ -107,7 +107,45 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
             pin: ui.get_pin().into(),
             printer: printer_of(&ui),
         };
-        send(&sender, Intent::Setup(input));
+        let trade = usize::try_from(ui.get_trade()).unwrap_or(0);
+        let intent = match last {
+            true => Intent::Setup(input),
+            false => Intent::SetupNext { trade, input },
+        };
+        send(&sender, intent);
+    });
+
+    use slint::{ModelRc, SharedString, VecModel};
+    let names = |all: Vec<String>| {
+        let all: Vec<SharedString> = all.into_iter().map(SharedString::from).collect();
+        ModelRc::new(VecModel::from(all))
+    };
+    let trades = tokari_core::Trade::ALL.iter().map(|t| t.label().into());
+    ui.set_trades(names(trades.collect()));
+    ui.set_help_titles(names(guide::titles()));
+    ui.on_help_about(|screen, dialog, page| {
+        let topic = match (screen.as_str(), dialog.as_str()) {
+            ("office", "") => guide::about_page(&page),
+            _ => guide::about(&screen, &dialog),
+        };
+        topic as i32
+    });
+    ui.on_help_text(|index| {
+        let blocks = guide::topic(usize::try_from(index).unwrap_or(0));
+        let blocks: Vec<HelpBlock> = blocks
+            .into_iter()
+            .map(|b| HelpBlock {
+                heading: b.kind == guide::Kind::Heading,
+                item: b.kind == guide::Kind::Item,
+                text: b.text.into(),
+            })
+            .collect();
+        ModelRc::new(VecModel::from(blocks))
+    });
+    let weak = ui.as_weak();
+    ui.on_toggle_full_screen(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.window().set_fullscreen(!ui.window().is_fullscreen());
     });
 
     let (sender, weak) = (tx.clone(), ui.as_weak());

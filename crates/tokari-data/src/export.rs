@@ -284,6 +284,12 @@ pub fn read<E: From<DataError>>(
     Ok(())
 }
 
+/// How many rows a sheet has.
+pub fn size(conn: &Connection, sheet: &Sheet) -> Result<i64, DataError> {
+    let count = format!("SELECT count(*) FROM ({})", sheet.sql);
+    Ok(conn.query_row(&count, [], |r| r.get(0))?)
+}
+
 /// How many rows each table of the database has.
 pub fn counts(conn: &Connection) -> Result<Vec<(String, i64)>, DataError> {
     let mut stmt = conn.prepare(

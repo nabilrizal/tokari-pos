@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tokari_signed::{VerifyingKey, version_parts};
+use tokari_signed::{VerifyingKey, is_newer, version_parts};
 
 use crate::{Release, UpdateError};
 
@@ -14,8 +14,10 @@ const WAY_BACK: &str = "kembali.json";
 const OUTCOME: &str = "hasil.json";
 const STARTED: &str = "berhasil.txt";
 const FAILED: &str = "gagal.txt";
-/// The copy that does the work, and the version to go back to.
+/// The copy that does the work.
 const HELPER: &str = "pemasang.exe";
+/// The signed description of the version that was found.
+const RELEASE: &str = "tersedia.tokari";
 
 /// The version before this one, for as long as it can be brought back.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,7 +51,8 @@ pub struct Job {
     pub database: PathBuf,
 }
 
-/// How it went, told when the program next opens.
+/// How it went. Told when the program next opens, except for an update that
+/// worked: the new version is open by then and says so itself.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Outcome {
     pub version: String,
@@ -99,7 +102,8 @@ impl Workshop {
         }
         let helper = self.at(HELPER);
         fs::copy(running, &helper)?;
-        if let Task::Update { .. } = job.task {
+        if let Task::Update { installer, .. } = &job.task {
+            self.tidy(&[installer, &job.way.old_app, &job.way.backup]);
             fs::copy(running, &job.way.old_app)?;
             save(&self.at(WAY_BACK), &job.way)?;
         }
@@ -108,13 +112,43 @@ impl Workshop {
         Ok((helper, path))
     }
 
+    /// Removes what earlier updates left, except `needed`.
+    fn tidy(&self, needed: &[&PathBuf]) {
+        let Ok(found) = fs::read_dir(&self.0) else {
+            return;
+        };
+        for path in found.flatten().map(|entry| entry.path()) {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            let ours = (name.starts_with("tokari-") && name.ends_with(".exe"))
+                || (name.starts_with("sebelum-") && name.ends_with(".db"));
+            if ours && !needed.contains(&&path) {
+                let _ = fs::remove_file(path);
+            }
+        }
+    }
+
     /// Where the old program is kept.
     pub fn old_app(&self, version: &str) -> PathBuf {
         self.at(&format!("tokari-{version}.exe"))
     }
 
-    pub fn old_data(&self, version: &str) -> PathBuf {
-        self.at(&format!("data-{version}.db"))
+    /// Remembers the version that was found, by its signed description.
+    pub fn keep_release(&self, described: &[u8]) -> Result<PathBuf, UpdateError> {
+        fs::create_dir_all(&self.0)?;
+        fs::write(self.at(RELEASE), described)?;
+        Ok(self.at(RELEASE))
+    }
+
+    /// The version found before, with the file that describes it, as long as
+    /// `current` is older.
+    pub fn kept_release(
+        &self,
+        current: &str,
+        trusted: &VerifyingKey,
+    ) -> Option<(Release, PathBuf)> {
+        let path = self.at(RELEASE);
+        let release = Release::read(&fs::read(&path).ok()?, trusted).ok()?;
+        is_newer(&release.version, current).then_some((release, path))
     }
 
     /// The version `current` replaced, if it can still be brought back.
@@ -139,7 +173,7 @@ impl Workshop {
         self.at(STARTED).is_file().then_some(Ok(()))
     }
 
-    /// How the last update went; told once.
+    /// What the last change of versions came to, if it still has to be told.
     pub fn take_outcome(&self) -> Option<Outcome> {
         let path = self.at(OUTCOME);
         let outcome = load(&path);
@@ -184,7 +218,9 @@ impl Workshop {
                 },
             },
         };
-        let _ = save(&self.at(OUTCOME), &outcome);
+        if !outcome.failure.is_empty() || matches!(job.task, Task::GoBack { .. }) {
+            let _ = save(&self.at(OUTCOME), &outcome);
+        }
         outcome
     }
 

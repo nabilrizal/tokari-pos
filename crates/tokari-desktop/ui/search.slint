@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, ProductItem } from "theme.slint";
-import { Modal, Cell } from "widgets.slint";
+import { Modal, Cell, Row } from "widgets.slint";
 
 export component SearchDialog inherits Modal {
     in property <string> query;
@@ -29,9 +29,9 @@ export component SearchDialog inherits Modal {
     if root.results.length == 0: Cell { text: @tr("Barang tidak ditemukan."); color: Theme.muted; height: 44px; }
     if root.results.length > 0: ListView {
         height: 320px;
-        for item[index] in root.results: Rectangle {
+        for item[index] in root.results: Row {
             height: 40px;
-            background: index == root.highlight ? Theme.selected : transparent;
+            chosen: index == root.highlight;
             TouchArea { clicked => { root.pick(index); } }
             HorizontalLayout {
                 padding-left: 10px;

@@ -8,6 +8,13 @@ permissions:
   contents: read
 
 jobs:
+  libraries:
+    # Licences that do not fit, and known faults in what is used.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
   build:
     runs-on: windows-latest
     steps:
@@ -17,6 +24,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       - run: cargo build --release -p tokari-desktop
+      - run: python tools/lisensi.py installer/output/LICENSE-pustaka.txt
       - run: choco install innosetup --no-progress -y
       - run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installer\tokari.iss'
       - uses: actions/upload-artifact@v4
@@ -24,3 +32,25 @@ jobs:
           name: tokari-pos-setup
           path: installer/output/*.exe
           if-no-files-found: error
+
+  install:
+    # On a Windows that never had Tokari.
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: tokari-pos-setup
+          path: baru
+      - name: Install the last release, update it, and remove it
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $new = (Get-ChildItem baru\*.exe).FullName
+          $version = [regex]::Match($new, 'tokari-pos-(.+)-setup').Groups[1].Value
+          $tags = gh release list --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName'
+          $last = $tags | Where-Object { $_ -ne "v$version" } | Select-Object -First 1
+          gh release download $last -p '*-setup.exe' -D lama
+          tools\uji-installer.ps1 -Old (Get-ChildItem lama\*.exe).FullName -New $new -Data "$env:RUNNER_TEMP\tokari"

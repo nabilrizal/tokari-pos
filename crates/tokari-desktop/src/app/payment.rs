@@ -257,6 +257,8 @@ impl App {
             }
         };
         self.empty_note();
+        // A practised sale leaves the shop as new as it was.
+        self.fresh &= self.aside.is_some();
         let sale = checkout.sale;
         // The sale is saved, so the screen says so even if what follows fails.
         self.dialog = Dialog::Done {

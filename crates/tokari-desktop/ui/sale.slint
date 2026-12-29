@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, LineRow, Rights } from "theme.slint";
-import { Cell, Notice } from "widgets.slint";
+import { Cell, Notice, Row } from "widgets.slint";
 
 export component SaleScreen inherits Rectangle {
     in property <[LineRow]> lines;
@@ -23,6 +23,8 @@ export component SaleScreen inherits Rectangle {
     in property <string> times;
     in property <[string]> quick;
     in property <int> held-count;
+    /// Nothing has been sold in this shop yet.
+    in property <bool> welcome;
     in-out property <string> scan-text;
     out property <bool> scan-focused: entry.has-focus;
     callback act(string, [string]);
@@ -49,7 +51,7 @@ export component SaleScreen inherits Rectangle {
             Btn { compact: true; text: @tr("Ctrl+P Produk"); clicked => { root.act("open-products", []); } }
             if root.rights.office: Btn { compact: true; text: @tr("Ctrl+O Toko"); clicked => { root.act("open-office", []); } }
             Btn { compact: true; text: @tr("Ctrl+B Pelanggan"); clicked => { root.act("open-customers", []); } }
-            if root.rights.manage: Btn { compact: true; text: @tr("Ctrl+, Pengaturan"); clicked => { root.act("open-settings", []); } }
+            if root.rights.manage: Btn { compact: true; text: @tr("Ctrl+, Atur"); clicked => { root.act("open-settings", []); } }
             Btn { compact: true; text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }
         }
 
@@ -65,7 +67,7 @@ export component SaleScreen inherits Rectangle {
             }
             entry := LineEdit {
                 text <=> root.scan-text;
-                placeholder-text: @tr("Scan barcode atau ketik nama, lalu Enter");
+                placeholder-text: @tr("Scan barcode atau ketik nama, lalu Enter. F1 panduan");
                 font-size: Theme.large;
                 accessible-label: @tr("Scan atau cari barang");
                 accepted(text) => {
@@ -109,7 +111,8 @@ export component SaleScreen inherits Rectangle {
                 Rectangle { height: 1px; background: Theme.line; }
 
                 if root.lines.length == 0: Text {
-                    text: @tr("Belum ada barang. Scan barang pertama.");
+                    text: root.welcome ? @tr("Toko baru? Tekan Ctrl+O lalu pilih Langkah awal.\nDi sana ada latihan jualan yang tidak masuk laporan. F1 untuk panduan.")
+                        : @tr("Belum ada barang. Scan barang pertama.");
                     color: Theme.muted;
                     font-size: Theme.body;
                     horizontal-alignment: center;
@@ -133,9 +136,9 @@ export component SaleScreen inherits Rectangle {
                     changed follow => { self.show-selected(); }
                     changed extent => { self.show-selected(); }
                     changed room => { self.show-selected(); }
-                    for row[index] in root.lines: Rectangle {
+                    for row[index] in root.lines: Row {
                         height: 44px;
-                        background: index == root.selected ? Theme.selected : transparent;
+                        chosen: index == root.selected;
                         TouchArea { clicked => { root.act("select", ["" + index]); entry.focus(); } }
                         HorizontalLayout {
                             padding-left: 14px;

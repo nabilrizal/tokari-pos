@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, HeldItem } from "theme.slint";
-import { Modal, Cell, Label, ErrorText } from "widgets.slint";
+import { Modal, Cell, Label, ErrorText, Row } from "widgets.slint";
 
 export component HoldDialog inherits Modal {
     in property <string> error;
@@ -47,9 +47,9 @@ export component HeldDialog inherits Modal {
                     self.content-y = self.visible-height - (self.follow + 1) * 50px;
                 }
             }
-            for item[index] in root.rows: Rectangle {
+            for item[index] in root.rows: Row {
                 height: 50px;
-                background: index == root.selected ? Theme.selected : transparent;
+                chosen: index == root.selected;
                 TouchArea {
                     clicked => { root.act("select-held", ["" + index]); }
                     double-clicked => { root.act("recall", []); }

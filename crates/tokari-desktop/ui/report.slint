@@ -1,7 +1,7 @@
 import { ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, BestItem, NoteItem } from "theme.slint";
-import { Cell, Heading, Notice, Panel } from "widgets.slint";
+import { Cell, Heading, Notice, Panel, Row } from "widgets.slint";
 
 component Figure inherits Panel {
     in property <string> title;
@@ -50,7 +50,7 @@ export component ReportScreen inherits Rectangle {
                 color: Theme.ink;
                 font-size: Theme.body;
                 font-weight: 700;
-                min-width: 240px;
+                min-width: root.today ? 236px : 170px;
                 horizontal-alignment: center;
                 vertical-alignment: center;
             }
@@ -143,9 +143,9 @@ export component ReportScreen inherits Rectangle {
                         changed follow => { self.show-selected(); }
                         changed extent => { self.show-selected(); }
                         changed room => { self.show-selected(); }
-                        for note[index] in root.notes: Rectangle {
+                        for note[index] in root.notes: Row {
                             height: 40px;
-                            background: index == root.selected ? Theme.selected : transparent;
+                            chosen: index == root.selected;
                             TouchArea {
                                 clicked => { root.act("select-sale", ["" + index]); }
                                 double-clicked => { root.act("open-sale", []); }

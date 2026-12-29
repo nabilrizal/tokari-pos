@@ -6,18 +6,24 @@ use std::path::{Component, Path, PathBuf, Prefix};
 use std::sync::OnceLock;
 
 use crate::app::BeepKind;
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER};
+use windows_sys::Win32::System::SystemInformation::{
+    GlobalMemoryStatusEx, MEMORYSTATUSEX, OSVERSIONINFOW,
+};
 use windows_sys::Win32::System::Threading::CreateMutexW;
+use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW,
+    GetSystemMetrics, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW, SM_CXSCREEN,
+    SM_CYSCREEN,
 };
 
 fn data_dir_from(override_dir: Option<OsString>) -> PathBuf {
@@ -107,6 +113,61 @@ pub fn message_box(text: &str) {
             MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST,
         )
     };
+}
+
+/// Pixels of the main monitor.
+pub fn screen_size() -> Option<(u32, u32)> {
+    // SAFETY: takes no pointers.
+    let (w, h) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    match (u32::try_from(w), u32::try_from(h)) {
+        (Ok(w), Ok(h)) if w > 0 && h > 0 => Some((w, h)),
+        _ => None,
+    }
+}
+
+/// What this PC is, as far as it matters to a fault.
+pub fn facts() -> Vec<String> {
+    let mut version = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the struct says how large it is.
+    unsafe { RtlGetVersion(&mut version) };
+    let mut memory = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: the struct says how large it is.
+    unsafe { GlobalMemoryStatusEx(&mut memory) };
+    let folder = wide(&data_dir().display().to_string());
+    let mut free = 0u64;
+    // SAFETY: `folder` is NUL-terminated, and unused results may be null.
+    unsafe {
+        GetDiskFreeSpaceExW(
+            folder.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let gb = |bytes: u64| format!("{:.1} GB", bytes as f64 / GB);
+    let (width, height) = screen_size().unwrap_or_default();
+    // SAFETY: takes no pointers.
+    let scale = unsafe { GetDpiForSystem() } * 100 / 96;
+    vec![
+        format!(
+            "Windows: {}.{}.{}",
+            version.dwMajorVersion, version.dwMinorVersion, version.dwBuildNumber
+        ),
+        format!(
+            "Memori: {}, tersisa {}",
+            gb(memory.ullTotalPhys),
+            gb(memory.ullAvailPhys)
+        ),
+        format!("Ruang kosong di disk data: {}", gb(free)),
+        format!("Layar: {width} x {height}, skala {scale}%"),
+    ]
 }
 
 fn drive_letter(path: &Path) -> Option<char> {

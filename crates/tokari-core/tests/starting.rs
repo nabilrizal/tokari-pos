@@ -154,6 +154,25 @@ fn practice_never_reaches_the_shop() {
 }
 
 #[test]
+fn practising_again_gives_no_more_guesses_at_a_pin() {
+    let (mut core, _, s) = shop();
+    for _ in 0..4 {
+        let mut copy = core.practice().unwrap();
+        assert!(matches!(
+            copy.login(&s.user_id, "999999"),
+            Err(CoreError::WrongPin)
+        ));
+        core.share_locks(&copy).unwrap();
+    }
+    let mut copy = core.practice().unwrap();
+    let last = copy.login(&s.user_id, "999999");
+    assert!(matches!(last, Err(CoreError::Locked { .. })));
+    core.share_locks(&copy).unwrap();
+    let locked = core.login(&s.user_id, "123456");
+    assert!(matches!(locked, Err(CoreError::Locked { .. })));
+}
+
+#[test]
 fn practice_cannot_change_the_shop_or_its_files() {
     let (mut core, _, s) = shop();
     core.add_product(&s, "Teh", Money(5_000), "").unwrap();

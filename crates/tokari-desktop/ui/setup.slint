@@ -1,16 +1,61 @@
-import { LineEdit, ScrollView } from "std-widgets.slint";
+import { CheckBox, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme } from "theme.slint";
-import { Heading, Label, ErrorText, Panel } from "widgets.slint";
+import { Cell, Heading, Label, ErrorText, Notice, Panel, Row } from "widgets.slint";
 import { PrinterForm } from "printer_form.slint";
 
+/// One of several, chosen with the arrows.
+component Choices inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> chosen;
+    callback accepted();
+
+    height: root.options.length * 38px + 2px;
+    border-width: keys.has-focus ? 2px : 1px;
+    border-color: keys.has-focus ? Theme.accent : Theme.line;
+    border-radius: 6px;
+    accessible-role: combobox;
+    accessible-label: @tr("Jenis usaha");
+    accessible-value: root.options[root.chosen];
+    keys := FocusScope {
+        init => { self.focus(); }
+        key-pressed(event) => {
+            if (event.text == Key.UpArrow) { root.chosen = max(0, root.chosen - 1); return accept; }
+            if (event.text == Key.DownArrow) { root.chosen = min(root.options.length - 1, root.chosen + 1); return accept; }
+            if (event.text == Key.Return) { root.accepted(); return accept; }
+            return reject;
+        }
+    }
+    VerticalLayout {
+        padding: 1px;
+        for option[index] in root.options: Row {
+            height: 38px;
+            chosen: index == root.chosen;
+            TouchArea {
+                clicked => { root.chosen = index; keys.focus(); }
+                double-clicked => { root.accepted(); }
+            }
+            Cell { x: 14px; width: parent.width - 28px; height: 100%; text: option; }
+        }
+    }
+}
+
 export component SetupScreen inherits Rectangle {
+    in property <int> step;
+    in property <[string]> trades;
+    in-out property <int> trade;
     in property <[string]> printers;
     in property <bool> printer-missing;
     in property <string> error;
+    in property <string> notice;
     in-out property <string> store-name;
     in-out property <string> address;
     in-out property <string> terminal;
+    in-out property <int> rounding;
+    in-out property <bool> require-shift;
+    in-out property <string> credit-days;
+    in-out property <bool> pkp;
+    in-out property <bool> tax-inclusive;
     in-out property <string> admin-name;
     in-out property <string> pin;
     in-out property <string> pin-again;
@@ -19,59 +64,136 @@ export component SetupScreen inherits Rectangle {
     in-out property <string> printer-host;
     in-out property <string> printer-port;
     in-out property <int> printer-paper;
-    callback submit();
+    callback next();
+    callback back();
+    callback test-print();
     callback restore();
+
+    // These pages can be left as they are, so Enter goes on at once.
+    changed step => { if (self.step == 2 || self.step == 3) { forward.focus(); } }
 
     background: Theme.ground;
 
     ScrollView {
         content-height: max(self.visible-height, card.preferred-height + 32px);
         card := Panel {
-            width: 940px;
+            width: 620px;
             x: (parent.width - self.width) / 2;
             y: 16px;
             height: form.preferred-height;
             form := VerticalLayout {
                 padding: 24px;
-                spacing: 12px;
-                Heading { text: @tr("Pengaturan awal"); }
+                spacing: 8px;
                 HorizontalLayout {
-                    spacing: 24px;
-                    VerticalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        width: 434px;
-                        Label { text: @tr("Nama toko"); }
-                        LineEdit { text <=> root.store-name; accessible-label: @tr("Nama toko"); init => { self.focus(); } }
-                        Label { text: @tr("Alamat toko"); }
-                        LineEdit { text <=> root.address; accessible-label: @tr("Alamat toko"); }
-                        Label { text: @tr("Kode kasir, awalan nomor struk"); }
-                        LineEdit { text <=> root.terminal; accessible-label: @tr("Kode kasir"); }
-                        PrinterForm {
-                            printers: root.printers;
-                    missing: root.printer-missing;
-                            kind <=> root.printer-kind;
-                            printer-name <=> root.printer-name;
-                            host <=> root.printer-host;
-                            port <=> root.printer-port;
-                            paper <=> root.printer-paper;
-                        }
+                    Heading {
+                        text: root.step == 0 ? @tr("Selamat datang di Tokari") : root.step == 1 ? @tr("Toko Anda")
+                            : root.step == 2 ? @tr("Uang dan pajak") : root.step == 3 ? @tr("Printer") : @tr("Pemilik toko");
+                        horizontal-stretch: 1;
                     }
-                    VerticalLayout {
-                        spacing: 8px;
-                        alignment: start;
-                        width: 434px;
-                        Label { text: @tr("Nama Anda"); }
-                        LineEdit { text <=> root.admin-name; accessible-label: @tr("Nama Anda"); }
-                        Label { text: @tr("PIN 6 angka"); }
-                        LineEdit { text <=> root.pin; input-type: password; accessible-label: @tr("PIN"); }
-                        Label { text: @tr("Ulangi PIN"); }
-                        LineEdit { text <=> root.pin-again; input-type: password; accessible-label: @tr("Ulangi PIN"); accepted => { root.submit(); } }
+                    Label { text: @tr("Langkah {} dari 5. F1 panduan", root.step + 1); vertical-alignment: center; }
+                }
+                if root.step == 0: VerticalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Jenis usahanya apa? Ini hanya mengisi pilihan awal, dan semuanya bisa diubah nanti."); }
+                    Choices {
+                        options: root.trades;
+                        chosen <=> root.trade;
+                        accepted => { root.next(); }
                     }
                 }
+                if root.step == 1: VerticalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Nama toko"); }
+                    LineEdit {
+                        text <=> root.store-name;
+                        accessible-label: @tr("Nama toko");
+                        init => { self.focus(); }
+                        accepted => { address.focus(); }
+                    }
+                    Label { text: @tr("Alamat toko, tampil di struk. Boleh kosong"); }
+                    address := LineEdit {
+                        text <=> root.address;
+                        accessible-label: @tr("Alamat toko");
+                        accepted => { terminal.focus(); }
+                    }
+                    Label { text: @tr("Kode kasir, awalan nomor struk"); }
+                    terminal := LineEdit {
+                        text <=> root.terminal;
+                        accessible-label: @tr("Kode kasir");
+                        accepted => { root.next(); }
+                    }
+                }
+                if root.step == 2: VerticalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Pembulatan uang tunai"); }
+                    ComboBox {
+                        model: [@tr("Tidak dibulatkan"), @tr("Ke 100 terdekat"), @tr("Ke 500 terdekat"), @tr("Ke 1.000 terdekat")];
+                        current-index <=> root.rounding;
+                    }
+                    CheckBox { text: @tr("Wajib buka kas sebelum berjualan"); checked <=> root.require-shift; }
+                    Label { text: @tr("Uang di laci dihitung saat mulai dan saat tutup, jadi selisihnya ketahuan."); }
+                    Label { text: @tr("Kasbon jatuh tempo setelah berapa hari"); }
+                    LineEdit {
+                        text <=> root.credit-days;
+                        accessible-label: @tr("Jatuh tempo kasbon, hari");
+                        accepted => { root.next(); }
+                    }
+                    CheckBox { text: @tr("Toko sudah PKP, PPN dihitung di nota"); checked <=> root.pkp; }
+                    if root.pkp: CheckBox { text: @tr("Harga jual sudah termasuk PPN"); checked <=> root.tax-inclusive; }
+                    if !root.pkp: Label { text: @tr("Kebanyakan toko kecil bukan PKP. Biarkan kosong bila ragu."); }
+                }
+                if root.step == 3: VerticalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Boleh tanpa printer. Struk bisa disimpan sebagai PDF, dan printer bisa dipasang nanti di Pengaturan."); }
+                    PrinterForm {
+                        printers: root.printers;
+                        missing: root.printer-missing;
+                        kind <=> root.printer-kind;
+                        printer-name <=> root.printer-name;
+                        host <=> root.printer-host;
+                        port <=> root.printer-port;
+                        paper <=> root.printer-paper;
+                    }
+                    if root.printer-kind != 0: HorizontalLayout {
+                        alignment: start;
+                        Btn { text: @tr("Cetak uji"); clicked => { root.test-print(); } }
+                    }
+                }
+                if root.step == 4: VerticalLayout {
+                    spacing: 8px;
+                    Label { text: @tr("Yang mengatur toko dan melihat laporan. Kasir lain ditambahkan nanti dengan PIN sendiri."); }
+                    Label { text: @tr("Nama Anda"); }
+                    LineEdit {
+                        text <=> root.admin-name;
+                        accessible-label: @tr("Nama Anda");
+                        init => { self.focus(); }
+                        accepted => { pin.focus(); }
+                    }
+                    Label { text: @tr("PIN 6 angka"); }
+                    pin := LineEdit {
+                        text <=> root.pin;
+                        input-type: password;
+                        accessible-label: @tr("PIN");
+                        accepted => { again.focus(); }
+                    }
+                    Label { text: @tr("Ulangi PIN"); }
+                    again := LineEdit {
+                        text <=> root.pin-again;
+                        input-type: password;
+                        accessible-label: @tr("Ulangi PIN");
+                        accepted => { root.next(); }
+                    }
+                }
+                if root.notice != "": Notice { text: root.notice; }
                 if root.error != "": ErrorText { text: root.error; }
-                Btn { text: @tr("Simpan dan lanjut"); primary: true; clicked => { root.submit(); } }
-                Btn { text: @tr("Pindah PC? Pulihkan dari backup"); clicked => { root.restore(); } }
+                Rectangle { height: 4px; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if root.step == 0: Btn { text: @tr("Pindah PC? Pulihkan dari backup"); clicked => { root.restore(); } }
+                    if root.step > 0: Btn { text: @tr("Esc Kembali"); clicked => { root.back(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    forward := Btn { text: root.step == 4 ? @tr("Selesai") : @tr("Lanjut"); primary: true; clicked => { root.next(); } }
+                }
             }
         }
     }

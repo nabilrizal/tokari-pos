@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, CashMoveItem, ShiftItem, BalanceItem, Rights } from "theme.slint";
-import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel, Row } from "widgets.slint";
 
 component OpenForm inherits Panel {
     in property <string> error;
@@ -138,9 +138,9 @@ export component CashScreen inherits Rectangle {
                                 self.content-y = self.visible-height - (self.follow + 1) * 40px;
                             }
                         }
-                        for item[index] in root.history: Rectangle {
+                        for item[index] in root.history: Row {
                             height: 40px;
-                            background: index == root.selected ? Theme.selected : transparent;
+                            chosen: index == root.selected;
                             TouchArea {
                                 clicked => { root.act("select-shift", ["" + index]); }
                                 double-clicked => { root.act("open-shift-report", []); }

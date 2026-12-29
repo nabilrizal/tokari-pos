@@ -5523,6 +5523,7 @@ dependencies = [
  "tokari-domain",
  "tokari-print",
  "tokari-sheet",
+ "tokari-update",
  "windows-sys 0.61.2",
  "winresource",
 ]

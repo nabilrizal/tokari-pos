@@ -8,6 +8,7 @@ use std::fmt;
 
 pub use install::*;
 pub use release::*;
+pub use tokari_signed::VerifyingKey;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateError {

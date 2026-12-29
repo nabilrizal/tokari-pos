@@ -33,7 +33,7 @@ fn shop() -> Shop {
         from: "1.0.0".into(),
         to: "1.1.0".into(),
         old_app: workshop.old_app("1.0.0"),
-        backup: workshop.old_data("1.0.0"),
+        backup: workshop.0.join("sebelum-1.1.0.db"),
         schema_changed: true,
     };
     fs::write(&way.backup, "data").unwrap();
@@ -102,13 +102,15 @@ fn a_version_that_starts_stays_and_can_be_taken_back() {
     );
     assert_eq!(shop.said(), "install try");
     assert_eq!(shop.holds(&shop.job.app), "baru");
-    assert_eq!(shop.workshop.take_outcome(), Some(outcome));
-    assert_eq!(shop.workshop.take_outcome(), None, "told once");
+    assert_eq!(shop.workshop.take_outcome(), None, "it said so itself");
     assert_eq!(shop.workshop.way_back("1.2.0"), None, "not of this version");
     assert_eq!(shop.workshop.way_back("1.1.0"), Some(shop.job.way.clone()));
 
     shop.job.task = Task::GoBack { data: false };
-    assert_eq!(shop.run(true, true).version, "1.0.0");
+    let outcome = shop.run(true, true);
+    assert_eq!(outcome.version, "1.0.0");
+    assert_eq!(shop.workshop.take_outcome(), Some(outcome));
+    assert_eq!(shop.workshop.take_outcome(), None, "told once");
     assert_eq!(shop.holds(&shop.job.app), "lama");
     assert_eq!(shop.holds(&shop.job.database), "diubah", "the data stays");
     assert_eq!(shop.workshop.way_back("1.1.0"), None, "only once");
@@ -172,6 +174,40 @@ fn a_program_that_stays_open_is_left_alone() {
     );
     assert_eq!(outcome.version, "1.0.0");
     assert!(outcome.failure.contains("tertutup"));
+}
+
+#[test]
+fn what_earlier_updates_left_is_removed() {
+    let shop = shop();
+    let at = |name: &str| shop.workshop.0.join(name);
+    let old = [
+        "tokari-0.9.0.exe",
+        "tokari-pos-0.9.5-setup.exe",
+        "sebelum-0.9.5.db",
+    ];
+    let others = ["catatan.txt", "tokari.db", "sebelum-0.9.5.txt"];
+    for name in old.iter().chain(&others) {
+        fs::write(at(name), "x").unwrap();
+    }
+    shop.run(true, true);
+    assert!(old.iter().all(|name| !at(name).exists()));
+    assert!(others.iter().all(|name| at(name).exists()));
+    assert!(shop.job.way.backup.exists() && shop.job.way.old_app.exists());
+}
+
+#[test]
+fn a_version_found_is_remembered_until_it_is_installed() {
+    let shop = shop();
+    let trusted = shop.key.verifying_key();
+    let kept = |current| shop.workshop.kept_release(current, &trusted);
+    assert_eq!(kept("1.0.0"), None);
+    let described = Release::publish("1.1.0", 9, Vec::new(), b"x", &shop.key).unwrap();
+    let path = shop.workshop.keep_release(&described).unwrap();
+    let (release, at) = kept("1.0.0").unwrap();
+    assert_eq!((release.version.as_str(), at), ("1.1.0", path.clone()));
+    assert_eq!(kept("1.1.0"), None);
+    fs::write(&path, "diubah").unwrap();
+    assert_eq!(kept("1.0.0"), None);
 }
 
 #[test]

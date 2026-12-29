@@ -6,14 +6,15 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 
 use tokari_core::{
-    Core, CoreError, Correctable, DrawerCount, Exchange, PackForm, PrintJob, PrinterConfig,
-    ProductForm, Right, Scan, Session, SetupInput, StoreProfile,
+    Core, CoreError, Correctable, Display, DrawerCount, Exchange, PackForm, PrintJob,
+    PrinterConfig, ProductForm, Right, Scan, Session, SetupInput, StoreProfile,
 };
 use tokari_data::DataError;
 use tokari_data::products::ProductRow;
 use tokari_data::shifts::CashKind;
 use tokari_domain::*;
 use tokari_print::Line;
+use tokari_update::Release;
 
 use crate::platform;
 
@@ -161,6 +162,13 @@ pub enum Dialog {
 }
 
 pub enum Intent {
+    /// The answers so far, and the position in [`tokari_core::Trade::ALL`].
+    SetupNext {
+        trade: usize,
+        input: SetupInput,
+    },
+    SetupBack,
+    /// All answers, from the last page.
     Setup(SetupInput),
     RecoveryNoted,
     Login {
@@ -422,6 +430,12 @@ pub enum Intent {
     SubmitForm(Vec<String>),
     /// Yes to [`Dialog::Confirm`].
     Accept,
+    /// Tries things out on a copy of the shop.
+    StartPractice,
+    EndPractice,
+    SetDisplay(Display),
+    /// Everything larger, or smaller when negative.
+    Zoom(isize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -443,6 +457,17 @@ pub enum Effect {
         current: String,
         /// Not wanted, even if it is newer.
         skip: Option<String>,
+    },
+    /// Looks for a newer Tokari; answered with [`App::release_fetched`].
+    FetchRelease,
+    /// Answered with [`App::installer_fetched`].
+    FetchInstaller(Release),
+    /// Shows [`ViewState::busy`], and then calls [`App::work`].
+    Work,
+    /// Closes the program and lets this copy of it do the job.
+    Replace {
+        helper: PathBuf,
+        job: PathBuf,
     },
 }
 
@@ -494,6 +519,15 @@ pub struct Rights {
 pub struct ViewState {
     pub screen: Screen,
     pub dialog: Dialog,
+    pub setup: SetupView,
+    pub display: Display,
+    /// What to try next; empty unless someone practises.
+    pub practice: String,
+    pub can_practise: bool,
+    /// Nothing has been sold here yet, and the one signed in can set things up.
+    pub welcome: bool,
+    /// What takes a moment; empty for nothing.
+    pub busy: String,
     pub rows: Vec<LineView>,
     pub line_count: String,
     pub qty_count: String,
@@ -676,6 +710,15 @@ pub struct App {
     form: form::Form,
     form_loads: u32,
     updates: goods::Updates,
+    wizard: start::Wizard,
+    /// The shop itself while someone practises.
+    aside: Option<start::Aside>,
+    /// Nothing had been sold yet when someone signed in.
+    fresh: bool,
+    renewal: renewal::Renewal,
+    working: Option<renewal::Work>,
+    /// The printer that took over for the chosen one, once that was told.
+    stand_in: String,
 }
 
 fn refusal(right: Right) -> &'static str {
@@ -824,6 +867,12 @@ impl App {
             form: Default::default(),
             form_loads: 0,
             updates: Default::default(),
+            wizard: Default::default(),
+            aside: None,
+            fresh: false,
+            renewal: Default::default(),
+            working: None,
+            stand_in: String::new(),
         };
         app.reopen_note()?;
         Ok(app)
@@ -848,11 +897,26 @@ impl App {
         if late {
             return Vec::new();
         }
+        // These change how things look and nothing else, not even a message.
+        match intent {
+            Intent::Zoom(step) => {
+                self.zoom(step);
+                return Vec::new();
+            }
+            Intent::SetDisplay(display) => {
+                self.set_display(display);
+                return Vec::new();
+            }
+            _ => {}
+        }
         self.notice.clear();
         self.error.clear();
         let mut effects = match self.apply(intent) {
             Ok(effects) => effects,
             Err(e) => {
+                if matches!(e, CoreError::WrongPin | CoreError::Locked { .. }) {
+                    self.keep_locks();
+                }
                 self.error = message(&e);
                 vec![Effect::Beep(BeepKind::Refused)]
             }
@@ -916,6 +980,8 @@ impl App {
 
     /// Returns what the cashier should be told before the program ends.
     pub fn backup_on_close(&mut self) -> Option<String> {
+        // The shop is backed up, not the copy. What failed is in its own place.
+        let _ = self.end_practice();
         if !matches!(self.core.needs_setup(), Ok(false)) {
             return None;
         }
@@ -1059,7 +1125,30 @@ impl App {
         Ok(())
     }
 
-    pub fn print_finished(&mut self, job: &PrintJob, result: Result<(), String>) {
+    /// `result` names the printer that was used if it is not the chosen one.
+    pub fn print_finished(&mut self, job: &PrintJob, result: Result<Option<String>, String>) {
+        // It may have been sent before someone began to practise.
+        let elsewhere = self.aside.is_some()
+            && !job.sale_id.is_empty()
+            && self.core.receipt_lines(&job.sale_id, false).is_err();
+        let used = result.as_ref().ok().cloned().flatten();
+        let result = result.map(|_| ());
+        match elsewhere {
+            true => self.on_shop(|app| app.printed(job, result)),
+            false => self.printed(job, result),
+        }
+        if let Some(name) = used.filter(|name| *name != self.stand_in) {
+            self.notice = format!(
+                "{} Printer yang dipilih tidak tersambung, jadi dicetak di {name}.",
+                self.notice
+            )
+            .trim()
+            .into();
+            self.stand_in = name;
+        }
+    }
+
+    fn printed(&mut self, job: &PrintJob, result: Result<(), String>) {
         if job.job_id.is_empty() {
             self.notice = match &result {
                 // Seen on paper; nothing to add to what the screen says.
@@ -1152,6 +1241,16 @@ impl App {
         ViewState {
             screen: self.screen.clone(),
             dialog: self.dialog.clone(),
+            setup: self.setup_view(),
+            display: self.core.display(),
+            practice: self.practice_hint(),
+            can_practise: self.can_practise(),
+            welcome: self.welcome(),
+            busy: self
+                .working
+                .as_ref()
+                .map(|w| w.label().into())
+                .unwrap_or_default(),
             line_count: rows.len().to_string(),
             qty_count: self.cart.qty_units().to_string(),
             total: format_rupiah(priced.total),
@@ -1254,11 +1353,19 @@ impl App {
     }
 
     fn apply(&mut self, intent: Intent) -> Result<Vec<Effect>, CoreError> {
-        match self.screen {
-            Screen::Setup | Screen::Recovery { .. } | Screen::Login => {
-                self.signed_out(intent)?;
-                Ok(Vec::new())
+        match (&intent, &self.session) {
+            (Intent::EndPractice, _) => {
+                self.end_practice()?;
+                return Ok(Vec::new());
             }
+            (Intent::StartPractice, Some(s)) if self.dialog == Dialog::None => {
+                self.start_practice(&s.clone())?;
+                return Ok(Vec::new());
+            }
+            _ => {}
+        }
+        match self.screen {
+            Screen::Setup | Screen::Recovery { .. } | Screen::Login => self.signed_out(intent),
             Screen::Sale
             | Screen::Products
             | Screen::Settings
@@ -1290,8 +1397,15 @@ impl App {
         }
     }
 
-    fn signed_out(&mut self, intent: Intent) -> Result<(), CoreError> {
+    fn signed_out(&mut self, intent: Intent) -> Result<Vec<Effect>, CoreError> {
         match (&self.screen, intent) {
+            (Screen::Setup, Intent::SetupNext { trade, input }) if self.dialog == Dialog::None => {
+                self.setup_next(trade, input)?;
+            }
+            (Screen::Setup, Intent::SetupBack | Intent::Escape) if self.dialog == Dialog::None => {
+                self.setup_back();
+            }
+            (Screen::Setup, Intent::TestPrint(printer)) => return self.test_print(&printer),
             (Screen::Setup, Intent::ChooseRestore(file)) if self.dialog == Dialog::None => {
                 self.choose_restore(file)?;
             }
@@ -1312,10 +1426,17 @@ impl App {
                 self.times = None;
                 if !self.rights().sell {
                     self.open_products()?;
-                    return Ok(());
+                    return Ok(Vec::new());
                 }
+                self.fresh = !self.core.progress()?.sold;
                 self.screen = Screen::Sale;
                 self.notice = self.drawer_notice();
+                if self.rights().manage
+                    && let Some(version) = self.newer_version()
+                {
+                    let told = format!("Versi {version} tersedia. Buka Ctrl+O, Pembaruan.");
+                    self.notice = format!("{} {told}", self.notice).trim_start().into();
+                }
                 if std::mem::take(&mut self.recovered) {
                     let told = "Nota yang belum dibayar dibuka lagi. Periksa barangnya.";
                     self.notice = format!("{told} {}", self.notice).trim_end().into();
@@ -1334,7 +1455,13 @@ impl App {
             }
             _ => {}
         }
-        Ok(())
+        Ok(Vec::new())
+    }
+
+    fn test_print(&mut self, printer: &PrinterConfig) -> Result<Vec<Effect>, CoreError> {
+        let job = self.core.test_print(printer)?;
+        self.notice = "Mencetak tes, tunggu sebentar...".into();
+        Ok(vec![Effect::Print(job)])
     }
 
     fn sale(&mut self, s: &Session, intent: Intent) -> Result<Vec<Effect>, CoreError> {
@@ -1502,6 +1629,11 @@ impl App {
                 self.open_products()?;
             }
             Intent::OpenSettings if idle => {
+                if self.aside.is_some() {
+                    return Err(CoreError::InvalidInput(
+                        "Tidak tersedia saat latihan. Akhiri latihan dulu.",
+                    ));
+                }
                 if !self.rights().manage {
                     return Err(CoreError::NeedsApproval(Right::Manage));
                 }
@@ -1515,17 +1647,21 @@ impl App {
             Intent::OpenOffice if idle => self.open_office(s, Page::Menu)?,
             Intent::OpenCustomers if idle => self.open_customers()?,
             Intent::OpenCash if idle => self.open_cash(s)?,
-            Intent::Logout if idle => self.log_out(),
+            Intent::Logout if idle => self.log_out()?,
             _ => {}
         }
         Ok(Vec::new())
     }
 
-    fn log_out(&mut self) {
+    fn log_out(&mut self) -> Result<(), CoreError> {
+        if self.aside.is_some() {
+            return self.end_practice();
+        }
         self.session = None;
         self.times = None;
         self.exchange = None;
         self.screen = Screen::Login;
+        Ok(())
     }
 
     fn open_products(&mut self) -> Result<(), CoreError> {
@@ -1594,7 +1730,7 @@ impl App {
             Intent::Escape | Intent::Back if self.dialog == Dialog::None && !self.rights().sell => {
             }
             Intent::Logout if self.dialog == Dialog::None && !self.rights().sell => {
-                self.log_out();
+                self.log_out()?;
             }
             _ if self.dialog == Dialog::Import => self.import_dialog(s, intent)?,
             _ if matches!(
@@ -1707,11 +1843,7 @@ impl App {
                 self.notice = "Pengaturan disimpan.".into();
             }
             Intent::AddTaxRate { from, rate, base } => self.add_tax_rate(s, &from, &rate, &base)?,
-            Intent::TestPrint(printer) => {
-                let job = self.core.test_print(&printer)?;
-                self.notice = "Mencetak tes, tunggu sebentar...".into();
-                return Ok(vec![Effect::Print(job)]);
-            }
+            Intent::TestPrint(printer) => return self.test_print(&printer),
             _ => {}
         }
         Ok(Vec::new())
@@ -1897,7 +2029,9 @@ mod notes;
 mod office;
 mod payment;
 mod pricing;
+mod renewal;
 mod report;
+mod start;
 mod stock;
 #[cfg(test)]
 mod tests;
@@ -1914,7 +2048,9 @@ use office::Page;
 pub use office::{ActionView, ColumnView, OfficeView};
 pub use payment::{CustomerRow, PayView};
 pub use pricing::{TermRow, TermsView, typed_qty};
+pub use renewal::{Place, VERSION};
 pub use report::{BestView, NoteView, ReportView};
+pub use start::SetupView;
 pub use stock::{MoveView, ProductExtras};
 use stock::{SearchHit, StockTask, stock_text, unit_label};
 pub use users::{UserView, UsersView};

@@ -1,7 +1,7 @@
 import { LineEdit, ListView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, ColumnItem, TableRow, ActionItem, FormField } from "theme.slint";
-import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+import { Modal, Cell, Heading, Label, ErrorText, Notice, Panel, Row } from "widgets.slint";
 
 component Line inherits HorizontalLayout {
     in property <[ColumnItem]> columns;
@@ -105,9 +105,9 @@ export component OfficeScreen inherits Rectangle {
                     changed page => { self.show-selected(); }
                     changed extent => { self.show-selected(); }
                     changed room => { self.show-selected(); }
-                    for row[index] in root.rows: Rectangle {
+                    for row[index] in root.rows: Row {
                         height: 36px;
-                        background: index == root.selected ? Theme.selected : transparent;
+                        chosen: index == root.selected;
                         TouchArea {
                             clicked => { root.act("office-select", ["" + index]); }
                             double-clicked => { root.act("office-enter", [""]); }
@@ -125,6 +125,7 @@ export component OfficeScreen inherits Rectangle {
             Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
             Rectangle { horizontal-stretch: 1; }
             for action in root.actions: Btn {
+                compact: root.actions.length > 4;
                 text: action.text;
                 clicked => { root.act("office-key", [action.key]); }
             }

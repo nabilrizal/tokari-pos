@@ -1,0 +1,93 @@
+import { ScrollView } from "std-widgets.slint";
+import { Btn } from "button.slint";
+import { Theme, HelpBlock } from "theme.slint";
+import { Cell, Heading, Label, Row } from "widgets.slint";
+
+/// The manual, over whatever is on screen. What is underneath stays as it is.
+export component HelpOverlay inherits Rectangle {
+    in property <bool> open;
+    in property <[string]> titles;
+    in-out property <int> topic;
+    in property <[HelpBlock]> blocks;
+    in property <bool> can-practise;
+    callback practise();
+    callback close();
+    /// One screenful down, or up.
+    public function turn(pages: int) {
+        body.content-y = max(min(0px, body.visible-height - body.content-height),
+            min(0px, body.content-y - pages * (body.visible-height - 60px)));
+    }
+
+    changed topic => { body.content-y = 0px; }
+    changed open => { body.content-y = 0px; }
+
+    background: Theme.ground;
+    // Clicks do not go through.
+    TouchArea { }
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Heading { text: root.titles[root.topic]; horizontal-stretch: 1; vertical-alignment: center; }
+            if root.can-practise: Btn { text: @tr("Ctrl+L Latihan jualan"); clicked => { root.practise(); } }
+            Btn { text: @tr("Esc Tutup"); primary: true; clicked => { root.close(); } }
+        }
+        HorizontalLayout {
+            spacing: 14px;
+            vertical-stretch: 1;
+            Rectangle {
+                width: 250px;
+                background: Theme.paper;
+                border-color: Theme.line;
+                border-width: 1px;
+                border-radius: 6px;
+                VerticalLayout {
+                    padding: 1px;
+                    alignment: start;
+                    for title[index] in root.titles: Row {
+                        height: 28px;
+                        chosen: index == root.topic;
+                        accessible-role: button;
+                        accessible-label: title;
+                        accessible-action-default => { root.topic = index; }
+                        TouchArea { clicked => { root.topic = index; } }
+                        Cell { x: 12px; width: parent.width - 24px; height: 100%; text: title; font-size: 15px; }
+                    }
+                }
+            }
+            Rectangle {
+                background: Theme.paper;
+                border-color: Theme.line;
+                border-width: 1px;
+                border-radius: 6px;
+                horizontal-stretch: 1;
+                body := ScrollView {
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, text.preferred-height);
+                    text := VerticalLayout {
+                        width: body.visible-width;
+                        padding: 20px;
+                        spacing: 10px;
+                        alignment: start;
+                        for block in root.blocks: HorizontalLayout {
+                            padding-top: block.heading ? 8px : 0px;
+                            spacing: 8px;
+                            if block.item: Text { text: "•"; color: Theme.accent; font-size: Theme.body; vertical-alignment: top; horizontal-stretch: 0; }
+                            Text {
+                                text: block.text;
+                                wrap: word-wrap;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                color: block.heading ? Theme.accent : Theme.ink;
+                                font-size: Theme.body;
+                                font-weight: block.heading ? 700 : 400;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Label { text: @tr("Panah atas dan bawah mengganti topik, Page Up dan Page Down menggulung."); }
+    }
+}

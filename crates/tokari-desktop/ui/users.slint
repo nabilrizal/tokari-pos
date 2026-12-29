@@ -1,7 +1,7 @@
-import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
+import { CheckBox, LineEdit, ListView, ScrollView } from "std-widgets.slint";
 import { Btn } from "button.slint";
 import { Theme, UserItem } from "theme.slint";
-import { Cell, Heading, Label, ErrorText, Notice, Panel } from "widgets.slint";
+import { Cell, Heading, Label, ErrorText, Notice, Panel, Row } from "widgets.slint";
 
 export component UsersScreen inherits Rectangle {
     in property <[UserItem]> rows;
@@ -42,9 +42,9 @@ export component UsersScreen inherits Rectangle {
             Panel {
                 horizontal-stretch: 1;
                 ListView {
-                    for item[index] in root.rows: Rectangle {
+                    for item[index] in root.rows: Row {
                         height: 44px;
-                        background: index == root.selected ? Theme.selected : transparent;
+                        chosen: index == root.selected;
                         TouchArea { clicked => { root.act("pick-user", ["" + index]); } }
                         HorizontalLayout {
                             padding-left: 14px;
@@ -59,57 +59,63 @@ export component UsersScreen inherits Rectangle {
             }
             Panel {
                 width: 520px;
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 8px;
-                    alignment: start;
-                    Text { text: root.id == "" ? @tr("Pengguna baru") : @tr("Ubah pengguna"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
-                    Label { text: @tr("Nama"); }
-                    name-field := LineEdit {
-                        text <=> root.name;
-                        accessible-label: @tr("Nama pengguna");
-                        accepted => { pin-field.focus(); }
-                        init => { self.focus(); }
-                    }
-                    Label { text: @tr("Peran"); }
-                    HorizontalLayout {
-                        spacing: 6px;
-                        alignment: start;
-                        for label[index] in root.roles: Btn {
-                            text: label;
-                            height: 38px;
-                            primary: index == root.role;
-                            accessible-checked: index == root.role;
-                            clicked => { root.role = index; }
-                        }
-                    }
-                    Label { text: root.id == "" ? @tr("PIN, 6 angka") : @tr("PIN baru, kosongkan bila tidak diganti"); }
-                    pin-field := LineEdit {
-                        text <=> root.pin;
-                        input-type: password;
-                        accessible-label: @tr("PIN pengguna");
-                        accepted => { root.save(); }
-                    }
-                    if root.error != "": ErrorText { text: root.error; font-size: 16px; }
-                    HorizontalLayout {
+                // With an error, or while practising, there is less room.
+                scroll := ScrollView {
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, form.preferred-height);
+                    form := VerticalLayout {
+                        width: scroll.visible-width;
+                        padding: 14px;
                         spacing: 8px;
                         alignment: start;
-                        Btn { text: @tr("Simpan"); primary: true; height: 38px; clicked => { root.save(); } }
-                        if root.id != "": Btn {
-                            text: root.active ? @tr("Nonaktifkan") : @tr("Aktifkan lagi");
-                            height: 38px;
-                            clicked => { root.act("toggle-user", []); }
+                        Text { text: root.id == "" ? @tr("Pengguna baru") : @tr("Ubah pengguna"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
+                        Label { text: @tr("Nama"); }
+                        name-field := LineEdit {
+                            text <=> root.name;
+                            accessible-label: @tr("Nama pengguna");
+                            accepted => { pin-field.focus(); }
+                            init => { self.focus(); }
                         }
-                    }
-                    if root.access.length > 0: Rectangle { height: 1px; background: Theme.line; }
-                    if root.access.length > 0: Text { text: @tr("Hak tambahan"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
-                    for on[index] in root.access: CheckBox {
-                        text: index == 0 ? @tr("Admin melihat modal dan laba")
-                            : index == 1 ? @tr("Admin melihat laporan penjualan")
-                            : index == 2 ? @tr("Supervisor melihat modal")
-                            : @tr("Supervisor mengubah barang dan harga");
-                        checked: on;
-                        toggled => { root.act("toggle-access", ["" + index]); }
+                        Label { text: @tr("Peran"); }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            for label[index] in root.roles: Btn {
+                                text: label;
+                                height: 38px;
+                                primary: index == root.role;
+                                accessible-checked: index == root.role;
+                                clicked => { root.role = index; }
+                            }
+                        }
+                        Label { text: root.id == "" ? @tr("PIN, 6 angka") : @tr("PIN baru, kosongkan bila tidak diganti"); }
+                        pin-field := LineEdit {
+                            text <=> root.pin;
+                            input-type: password;
+                            accessible-label: @tr("PIN pengguna");
+                            accepted => { root.save(); }
+                        }
+                        if root.error != "": ErrorText { text: root.error; font-size: 16px; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Btn { text: @tr("Simpan"); primary: true; height: 38px; clicked => { root.save(); } }
+                            if root.id != "": Btn {
+                                text: root.active ? @tr("Nonaktifkan") : @tr("Aktifkan lagi");
+                                height: 38px;
+                                clicked => { root.act("toggle-user", []); }
+                            }
+                        }
+                        if root.access.length > 0: Rectangle { height: 1px; background: Theme.line; }
+                        if root.access.length > 0: Text { text: @tr("Hak tambahan"); font-size: Theme.body; font-weight: 700; color: Theme.ink; }
+                        for on[index] in root.access: CheckBox {
+                            text: index == 0 ? @tr("Admin melihat modal dan laba")
+                                : index == 1 ? @tr("Admin melihat laporan penjualan")
+                                : index == 2 ? @tr("Supervisor melihat modal")
+                                : @tr("Supervisor mengubah barang dan harga");
+                            checked: on;
+                            toggled => { root.act("toggle-access", ["" + index]); }
+                        }
                     }
                 }
             }

@@ -105,12 +105,25 @@ impl Core {
         Ok(backup::records_differ(&self.db, backup)?)
     }
 
-    /// Writes everything the shop has recorded into one workbook in `dir`.
-    pub fn export_everything(&mut self, s: &Session, dir: &Path) -> Result<PathBuf, CoreError> {
-        self.allow(s, Right::Manage)?;
-        for right in [Right::SeeCost, Right::Reports] {
+    /// What [`Core::export_everything`] writes, and how much of it there is.
+    pub fn everything(&self, s: &Session) -> Result<Vec<(&'static str, i64)>, CoreError> {
+        self.allow_everything(s)?;
+        export::SHEETS
+            .iter()
+            .map(|sheet| Ok((sheet.name, export::size(self.db.read(), sheet)?)))
+            .collect()
+    }
+
+    fn allow_everything(&self, s: &Session) -> Result<(), CoreError> {
+        for right in [Right::Manage, Right::SeeCost, Right::Reports] {
             self.allow(s, right)?;
         }
+        Ok(())
+    }
+
+    /// Writes everything the shop has recorded into one workbook in `dir`.
+    pub fn export_everything(&mut self, s: &Session, dir: &Path) -> Result<PathBuf, CoreError> {
+        self.allow_everything(s)?;
         let now = self.clock.now();
         let stamp = self.clock.local(now).format("%Y%m%d-%H%M");
         let (path, part) = reserve(dir, &format!("data-toko-{stamp}"), "xlsx")?;

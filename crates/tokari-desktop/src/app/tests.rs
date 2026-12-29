@@ -3,6 +3,9 @@ use tokari_core::{Clock, PrinterConfig, SetupInput, StoreProfile, SystemClock};
 use tokari_data::Db;
 use tokari_print::Paper;
 
+mod renewal;
+mod start;
+
 const INDOMIE: &str = "089686010947";
 
 fn setup_input(printer: PrinterConfig) -> SetupInput {
@@ -462,7 +465,7 @@ fn a_successful_print_leaves_other_messages_alone() {
     scan(&mut app, INDOMIE);
     let job = job_of(pay(&mut app, "5000"));
     app.handle(Intent::SavePdf);
-    app.print_finished(&job, Ok(()));
+    app.print_finished(&job, Ok(None));
     assert!(app.view().notice.contains(".pdf"), "{}", app.view().notice);
 }
 
@@ -482,7 +485,7 @@ fn a_print_failure_stays_until_that_receipt_is_printed() {
         again.sale_id, first.sale_id,
         "F9 prints the one that failed"
     );
-    app.print_finished(&again, Ok(()));
+    app.print_finished(&again, Ok(None));
     assert!(app.view().print_warning.is_empty());
 }
 

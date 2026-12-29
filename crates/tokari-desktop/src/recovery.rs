@@ -95,7 +95,7 @@ fn summary(info: &backup::Info) -> String {
     format!("Backup {store}{made}: {} nota{last}.", info.sales)
 }
 
-fn restore(live: &Path, file: &Path, aside: &Path) -> Result<(), String> {
+pub(crate) fn restore(live: &Path, file: &Path, aside: &Path) -> Result<(), String> {
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
     backup::replace_damaged(live, file, aside, &stamp).map_err(|e| match e {
         DataError::DiskFull => "penyimpanan penuh".into(),

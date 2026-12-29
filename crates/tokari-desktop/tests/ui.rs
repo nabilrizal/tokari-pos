@@ -278,7 +278,7 @@ fn the_recovery_code_survives_an_extra_enter() {
     ui.ui.set_admin_name("Admin".into());
     ui.ui.set_pin("123456".into());
     ui.ui.set_pin_again("123456".into());
-    ui.ui.invoke_submit_setup();
+    ui.ui.invoke_submit_setup(true);
     ui.pump();
     assert_eq!(ui.ui.get_screen(), "recovery");
     ui.enter();
@@ -835,7 +835,18 @@ fn bottom_margin_is_clear(ui: &Ui) -> bool {
 fn right_margin_is_clear(ui: &Ui) -> bool {
     let shot = ui.ui.window().take_snapshot().unwrap();
     let width = shot.width() as usize;
-    let mut edge = shot.as_slice().iter().skip(width - 1).step_by(width);
+    // The bar of practice goes from edge to edge.
+    let bar = if ui.ui.get_practice().is_empty() {
+        0
+    } else {
+        44
+    };
+    let mut edge = shot
+        .as_slice()
+        .iter()
+        .skip(width - 1)
+        .step_by(width)
+        .skip(bar);
     let first = edge.next().unwrap();
     edge.all(|p| p == first)
 }
@@ -861,12 +872,10 @@ fn the_products_form_fits_a_small_laptop() {
     ui.pump();
     assert_ne!(ui.ui.get_error(), "");
     assert!(bottom_margin_is_clear(&ui));
-    ui.window.set_size(PhysicalSize::new(1366, 420));
+    // With less room than that it scrolls.
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.pump();
-    assert!(
-        !bottom_margin_is_clear(&ui),
-        "the check sees a form that is cut off"
-    );
+    assert!(bottom_margin_is_clear(&ui));
 }
 
 #[test]
@@ -1193,7 +1202,7 @@ fn a_customer_is_added_and_changed_from_the_keyboard() {
 #[test]
 fn every_payment_dialog_fits_a_small_laptop() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.scan(INDOMIE);
     ui.command(Key::F12);
     for _ in 0..2 {
@@ -1427,7 +1436,7 @@ fn the_new_screens_fit_a_small_laptop() {
         name: "Tidak ada".into(),
         paper: tokari_print::Paper::Mm58,
     });
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     let cashier = role(&mut ui, "Kasir");
     add_user(&mut ui, "Sari", cashier);
     for _ in 0..12 {
@@ -1444,7 +1453,7 @@ fn the_new_screens_fit_a_small_laptop() {
         !right_margin_is_clear(&ui),
         "the check sees buttons that are cut off"
     );
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.pump();
     ui.ctrl("k");
     ui.typed("0");
@@ -1829,7 +1838,7 @@ fn tax_is_set_up_and_shown() {
 #[test]
 fn the_pricing_dialogs_fit_a_small_laptop() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     open_product(&mut ui, "Aqua");
     assert!(bottom_margin_is_clear(&ui), "products");
     ui.ctrl("u");
@@ -1952,7 +1961,7 @@ fn an_invoice_is_typed_in_paid_and_corrected_from_the_keyboard() {
 fn an_unsaved_invoice_waits_and_is_dropped_only_when_told() {
     let mut ui = Ui::selling(PrinterConfig::None);
     ui.ctrl("o");
-    ui.enter();
+    open_row(&mut ui, "Pembelian");
     // Escape on the first form leaves nothing behind.
     ui.ctrl("n");
     ui.command(Key::Escape);
@@ -2173,7 +2182,7 @@ fn money_out_of_the_drawer_is_booked_as_an_expense() {
 #[test]
 fn the_back_office_fits_a_small_laptop() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     buy_aqua(&mut ui);
     assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
     ui.enter();
@@ -2195,10 +2204,7 @@ fn the_back_office_fits_a_small_laptop() {
         ui.command(Key::Escape);
     }
     ui.ctrl("o");
-    for _ in 0..30 {
-        ui.command(Key::UpArrow);
-    }
-    ui.enter();
+    open_row(&mut ui, "Pembelian");
     ui.ctrl("n");
     ui.ctrl("s"); // refused, so with an error below
     assert_ne!(ui.ui.get_error(), "");
@@ -2211,7 +2217,7 @@ const COFFEE: &str = "8991002105423";
 #[test]
 fn a_barcode_the_catalog_knows_needs_only_a_price() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.scan(COFFEE);
     assert_eq!(ui.ui.get_dialog(), "quick");
     let name = ui.ui.get_quick_name();
@@ -2243,7 +2249,7 @@ fn a_barcode_the_catalog_knows_needs_only_a_price() {
 #[test]
 fn labels_are_made_from_the_keyboard() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.add_product("Es batu", "2000", "");
     ui.ctrl("o");
     open_row(&mut ui, "Label dan barcode");
@@ -2289,7 +2295,7 @@ fn labels_are_made_from_the_keyboard() {
 #[test]
 fn many_prices_are_changed_from_the_keyboard() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.ctrl("o");
     open_row(&mut ui, "Ubah massal");
     ui.ctrl("n");
@@ -2325,7 +2331,7 @@ fn many_prices_are_changed_from_the_keyboard() {
 #[test]
 fn the_catalog_page_searches_and_fits_a_small_laptop() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.ctrl("o");
     open_row(&mut ui, "Katalog barcode");
     let all = ui.ui.get_office_rows().row_count();
@@ -2345,7 +2351,7 @@ fn the_catalog_page_searches_and_fits_a_small_laptop() {
 #[test]
 fn columns_are_chosen_from_the_keyboard() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     let dir = tempfile::tempdir().unwrap();
     let path = dir
         .path()
@@ -2391,7 +2397,7 @@ fn the_window_waits_for_its_own_answer() {
 #[test]
 fn the_product_list_is_exported_from_the_keyboard() {
     let mut ui = Ui::selling(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.ctrl("p");
     assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
     ui.ctrl("e");
@@ -2425,7 +2431,7 @@ fn a_catalog_that_can_be_taken_back_fits_a_small_laptop() {
     let mut core = Core::new(Db::open_in_memory().unwrap(), Box::new(SystemClock));
     core.set_catalog(store);
     let mut ui = Ui::with(core, dir).ready(PrinterConfig::None);
-    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.window.set_size(PhysicalSize::new(960, 540));
     ui.ctrl("o");
     open_row(&mut ui, "Katalog barcode");
     assert_eq!(office_cells(&ui, 0)[1], "Kopi Baru");
@@ -2435,4 +2441,115 @@ fn a_catalog_that_can_be_taken_back_fits_a_small_laptop() {
     ui.advance(600);
     ui.enter();
     assert_eq!(office_cells(&ui, 0)[1], "Kopi", "{}", ui.ui.get_error());
+}
+
+#[test]
+fn a_new_shop_is_set_up_from_the_keyboard() {
+    let mut ui = Ui::new();
+    ui.window.set_size(PhysicalSize::new(960, 540));
+    ui.settle();
+    assert_eq!(ui.ui.get_setup_step(), 0);
+    // The second trade counts the drawer and rounds to 100.
+    ui.command(Key::DownArrow);
+    ui.enter();
+    assert_eq!(ui.ui.get_setup_step(), 1);
+    fill(&mut ui, &["Toko Maju", "Jl. Mawar 1", ""]);
+    assert_eq!(ui.ui.get_setup_step(), 2, "{}", ui.ui.get_error());
+    assert!(ui.ui.get_require_shift());
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.enter();
+    assert_eq!(ui.ui.get_setup_step(), 3);
+    ui.command(Key::Escape);
+    assert_eq!(ui.ui.get_setup_step(), 2);
+    ui.enter();
+    ui.enter();
+    assert_eq!(ui.ui.get_setup_step(), 4, "{}", ui.ui.get_error());
+    fill(&mut ui, &["Admin", "123456"]);
+    ui.typed("123457");
+    ui.key(Key::Return);
+    assert!(ui.ui.get_error().contains("tidak sama"));
+    ui.ui.set_pin_again("123456".into());
+    ui.enter();
+    assert_eq!(ui.ui.get_screen(), "recovery", "{}", ui.ui.get_error());
+}
+
+#[test]
+fn help_opens_over_a_payment_and_leaves_it_alone() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(960, 540));
+    ui.scan(INDOMIE);
+    ui.command(Key::F12);
+    ui.typed("50");
+    ui.command(Key::F1);
+    assert!(ui.ui.get_help_open());
+    assert_eq!(ui.ui.get_help_topic(), 2);
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    let page = |ui: &Ui| ui.ui.window().take_snapshot().unwrap().as_bytes().to_vec();
+    let top = page(&ui);
+    ui.command(Key::PageDown);
+    assert!(top != page(&ui), "the text does not move");
+    // Neither a scan nor Enter reaches the payment underneath.
+    ui.scan(AQUA);
+    ui.command(Key::DownArrow);
+    assert_eq!(ui.ui.get_help_topic(), 3);
+    ui.command(Key::Escape);
+    assert!(!ui.ui.get_help_open());
+    assert_eq!(ui.ui.get_dialog(), "pay");
+    ui.typed("00");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "done", "{}", ui.ui.get_error());
+}
+
+#[test]
+fn practice_starts_from_help_and_always_shows() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(960, 540));
+    ui.command(Key::F1);
+    ui.ctrl("l");
+    assert!(!ui.ui.get_help_open());
+    assert_ne!(ui.ui.get_practice(), "");
+    ui.scan(INDOMIE);
+    assert_eq!(ui.rows().len(), 1);
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.command(Key::F12);
+    assert!(bottom_margin_is_clear(&ui), "pay");
+    ui.enter();
+    ui.advance(600);
+    ui.enter();
+    // The button in the bar.
+    ui.click(880.0, 22.0);
+    assert_eq!(ui.ui.get_practice(), "", "{}", ui.ui.get_error());
+    ui.scan(INDOMIE);
+    assert_eq!(ui.rows().len(), 1, "the scanner works again");
+}
+
+#[test]
+fn everything_grows_and_the_choice_stays_visible_without_colour() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.ctrl("+");
+    ui.ctrl("=");
+    assert_eq!(ui.app.view().display.zoom, 125);
+    ui.ctrl("-");
+    assert_eq!(ui.app.view().display.zoom, 110);
+    let mut display = ui.app.view().display;
+    display.contrast = true;
+    display.zoom = 125;
+    ui.app.handle(Intent::SetDisplay(display));
+    ui.scan(INDOMIE);
+    let screen = Some((1366, 768));
+    tokari_desktop::zoom::apply(&ui.ui, display, screen);
+    ui.settle();
+    assert_eq!(ui.ui.window().scale_factor(), 1.25);
+    assert!(right_margin_is_clear(&ui));
+    let shot = ui.ui.window().take_snapshot().unwrap();
+    let has = |r, g, b| {
+        shot.as_slice()
+            .iter()
+            .filter(|p| p.r.abs_diff(r) < 6 && p.g.abs_diff(g) < 6 && p.b.abs_diff(b) < 6)
+            .count()
+    };
+    assert!(has(0xff, 0xe1, 0x4d) > 5000, "the chosen line");
+    display.zoom = 100;
+    tokari_desktop::zoom::apply(&ui.ui, display, screen);
+    assert_eq!(ui.ui.window().scale_factor(), 1.0);
 }

@@ -1,4 +1,5 @@
 ; Build first: cargo build --release -p tokari-desktop
+; Then: python tools\lisensi.py installer\output\LICENSE-pustaka.txt
 ; Then: ISCC.exe /DBinDir=<folder with tokari.exe> installer\tokari.iss
 #ifndef BinDir
   #define BinDir "..\target\release"
@@ -36,6 +37,7 @@ AppMutex=TokariPOS
 Source: "{#BinDir}\tokari.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\crates\tokari-print\fonts\OFL.txt"; DestDir: "{app}"; DestName: "LICENSE-font.txt"; Flags: ignoreversion
+Source: "output\LICENSE-pustaka.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\Tokari POS"; Filename: "{app}\tokari.exe"

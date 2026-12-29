@@ -244,6 +244,7 @@ impl App {
                 .map(|m| DebtMoveView {
                     date: self.core.local_time(m.at),
                     what: match m.kind {
+                        DebtKind::Opening => "Saldo awal".into(),
                         DebtKind::Sale => format!("Kasbon {}", m.detail),
                         DebtKind::Payment => format!("Bayar, {}", m.detail),
                         DebtKind::Return => format!("Retur {}", m.detail),

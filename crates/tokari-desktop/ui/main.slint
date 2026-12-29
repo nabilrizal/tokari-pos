@@ -1,5 +1,5 @@
 import { Palette } from "std-widgets.slint";
-import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem, ColumnItem, TableRow, ActionItem, FormField } from "theme.slint";
+import { Theme, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem, ColumnItem, TableRow, ActionItem, FormField, HelpBlock } from "theme.slint";
 import { SaleScreen } from "sale.slint";
 import { PayDialog, PayReferenceDialog, QtyDialog, ConfirmDialog } from "pay.slint";
 import { SearchDialog } from "search.slint";
@@ -10,6 +10,7 @@ import { LoginScreen } from "login.slint";
 import { ProductsScreen } from "products.slint";
 import { SettingsScreen } from "settings.slint";
 import { Btn } from "button.slint";
+import { Label } from "widgets.slint";
 import { ReportScreen } from "report.slint";
 import { ReceiptDialog } from "receipt.slint";
 import { ImportDialog } from "import.slint";
@@ -22,16 +23,18 @@ import { HoldDialog, HeldDialog } from "held.slint";
 import { UsersScreen } from "users.slint";
 import { OfficeScreen, FormDialog } from "office.slint";
 import { DiscountDialog, OpenPriceDialog, UnitsDialog, OffersDialog } from "pricing.slint";
+import { HelpOverlay } from "help.slint";
+import { PracticeBar } from "practice.slint";
 
-export { LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem, ColumnItem, TableRow, ActionItem, FormField }
+export { Theme, HelpBlock, LineRow, ProductItem, ReceiptLine, BestItem, NoteItem, FailureItem, MoveItem, ReturnItem, CashMoveItem, ShiftItem, PartItem, CustomerItem, DebtItem, Rights, HeldItem, BalanceItem, UserItem, TermItem, ColumnItem, TableRow, ActionItem, FormField }
 
 export component MainWindow inherits Window {
     title: "Tokari POS";
     icon: @image-url("../../../assets/tokari.png");
     preferred-width: 1200px;
     preferred-height: 720px;
-    min-width: 1000px;
-    min-height: 600px;
+    min-width: 960px;
+    min-height: 540px;
     background: Theme.ground;
 
     // Filled from the application state.
@@ -269,6 +272,31 @@ export component MainWindow inherits Window {
     in property <string> confirm-title;
     in property <string> confirm-accept;
 
+    /// Position of the question of a new shop, and how often a trade filled in
+    /// the answers.
+    in property <int> setup-step;
+    in property <int> setup-loads;
+    in property <[string]> trades;
+    in-out property <int> trade;
+    /// What to try next; empty unless someone practises.
+    in property <string> practice;
+    in property <bool> can-practise;
+    in property <bool> welcome;
+    in property <string> busy-text;
+    in property <int> zoom-index;
+    in property <bool> strong;
+
+    in property <[string]> help-titles;
+    in-out property <bool> help-open;
+    in-out property <int> help-topic;
+
+    /// The version that can be brought back from the error screen.
+    in property <string> previous-version;
+    in property <string> diagnosis-note;
+    /// The error screen tells what is being done, and offers nothing.
+    in property <bool> working;
+
+    property <length> bar: self.practice != "" ? 44px : 0px;
     property <bool> scan-focused;
     /// A character arrived while a yes/no question was open, so it came from a
     /// scanner or a stray key and the next Enter must not count as "yes".
@@ -280,7 +308,13 @@ export component MainWindow inherits Window {
     property <int> refocus;
 
     callback act(string, [string]);
-    callback submit-setup();
+    /// `true` from the last page.
+    callback submit-setup(bool);
+    pure callback help-about(string, string, string) -> int;
+    pure callback help-text(int) -> [HelpBlock];
+    callback toggle-full-screen();
+    callback go-to-previous();
+    callback save-diagnosis();
     callback save-settings();
     callback test-print();
     callback pick-backup-folder();
@@ -386,8 +420,43 @@ export component MainWindow inherits Window {
         return text == "0" ? 9 : text.is-float() && text.character-count == 1 ? text.to-float() - 1 : -1;
     }
 
+    function next-question() {
+        if (self.setup-step < 4) { self.submit-setup(false); }
+        else if (self.pin != self.pin-again) { self.error = @tr("Kedua PIN tidak sama. Ketik ulang."); }
+        else { self.submit-setup(true); }
+    }
+
+    function toggle-help() {
+        if (!self.help-open) { self.help-topic = self.help-about(self.screen, self.dialog, self.office-title); }
+        self.help-open = !self.help-open;
+    }
+
+    /// Keys that mean the same everywhere.
+    function everywhere(event: KeyEvent) -> bool {
+        if (event.text == Key.F1) { self.toggle-help(); return true; }
+        if (event.text == Key.F11) { self.toggle-full-screen(); return true; }
+        if (event.modifiers.control && (event.text == "+" || event.text == "=")) { self.act("zoom", ["1"]); return true; }
+        if (event.modifiers.control && event.text == "-") { self.act("zoom", ["-1"]); return true; }
+        if (!self.help-open) { return false; }
+        if (event.text == Key.Escape) { self.help-open = false; }
+        else if (event.text == Key.UpArrow) { self.help-topic = max(0, self.help-topic - 1); }
+        else if (event.text == Key.DownArrow) { self.help-topic = min(self.help-titles.length - 1, self.help-topic + 1); }
+        else if (event.text == Key.PageUp) { help-scroll.turn(-1); }
+        else if (event.text == Key.PageDown || event.text == " ") { help-scroll.turn(1); }
+        else if (event.modifiers.control && event.text.to-lowercase() == "l" && self.can-practise) { self.practise(); }
+        // Nothing reaches what is underneath, also not from a scanner.
+        return true;
+    }
+
+    function practise() {
+        self.help-open = false;
+        self.act("start-practice", []);
+    }
+
     function shortcut(event: KeyEvent) -> EventResult {
         if (self.busy) { return accept; }
+        if (self.everywhere(event)) { return accept; }
+        if (self.screen == "setup" && self.dialog == "" && event.text == Key.Escape) { self.act("setup-back", []); return accept; }
         if (self.screen != "sale" && self.screen != "products" && self.screen != "settings"
             && self.screen != "report" && self.screen != "cash" && self.screen != "customers" && self.screen != "users" && self.screen != "office" && !self.confirming()) {
             return reject;
@@ -672,571 +741,609 @@ export component MainWindow inherits Window {
         }
         key-pressed(event) => { return root.shortcut(event); }
 
-        if root.screen == "setup": SetupScreen {
-            printers: root.printers;
-            printer-missing: root.printer-missing;
-            error: root.error;
-            store-name <=> root.store-name;
-            address <=> root.address;
-            terminal <=> root.terminal;
-            admin-name <=> root.admin-name;
-            pin <=> root.pin;
-            pin-again <=> root.pin-again;
-            printer-kind <=> root.printer-kind;
-            printer-name <=> root.printer-name;
-            printer-host <=> root.printer-host;
-            printer-port <=> root.printer-port;
-            printer-paper <=> root.printer-paper;
-            restore => { root.pick-restore-file(); }
-            submit => {
-                if (root.pin != root.pin-again) { root.error = @tr("Kedua PIN tidak sama. Ketik ulang."); }
-                else { root.submit-setup(); }
+        if root.practice != "": PracticeBar {
+            height: root.bar;
+            y: 0px;
+            hint: root.practice;
+            end => { root.act("end-practice", []); }
+        }
+        // Everything else, below the bar of practice.
+        Rectangle {
+            y: root.bar;
+            height: parent.height - root.bar;
+            if root.screen == "setup": SetupScreen {
+                step: root.setup-step;
+                trades: root.trades;
+                trade <=> root.trade;
+                printers: root.printers;
+                printer-missing: root.printer-missing;
+                error: root.error;
+                notice: root.notice;
+                store-name <=> root.store-name;
+                address <=> root.address;
+                terminal <=> root.terminal;
+                rounding <=> root.rounding;
+                require-shift <=> root.require-shift;
+                credit-days <=> root.credit-days;
+                pkp <=> root.pkp;
+                tax-inclusive <=> root.tax-inclusive;
+                admin-name <=> root.admin-name;
+                pin <=> root.pin;
+                pin-again <=> root.pin-again;
+                printer-kind <=> root.printer-kind;
+                printer-name <=> root.printer-name;
+                printer-host <=> root.printer-host;
+                printer-port <=> root.printer-port;
+                printer-paper <=> root.printer-paper;
+                test-print => { root.test-print(); }
+                restore => { root.pick-restore-file(); }
+                back => { root.act("setup-back", []); }
+                next => { root.next-question(); }
             }
-        }
-        if root.screen == "recovery": RecoveryScreen {
-            code: root.recovery-code;
-            noted => { root.act("recovery-noted", []); }
-        }
-        if root.screen == "login": LoginScreen {
-            user-names: root.user-names;
-            user-ids: root.user-ids;
-            error: root.error;
-            notice: root.notice;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "sale": SaleScreen {
-            lines: root.lines;
-            line-count: root.line-count;
-            qty-count: root.qty-count;
-            total: root.total;
-            summary: root.summary;
-            buyer: root.buyer;
-            selected: root.selected;
-            user-name: root.user-name;
-            notice: root.dialog == "done" ? "" : root.notice;
-            want-focus: root.dialog == "" || root.dialog == "done";
-            refocus: root.refocus;
-            print-warning: root.print-warning;
-            backup-warning: root.backup-warning;
-            rights: root.rights;
-            times: root.times;
-            quick: root.quick;
-            held-count: root.held-count;
-            scan-text <=> root.scan-text;
-            focus-moved(focused) => { root.scan-focused = focused; }
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "products": ProductsScreen {
-            products: root.products;
-            error: root.dialog == "" ? root.error : "";
-            notice: root.dialog == "" ? root.notice : "";
-            saved: root.saved;
-            new-request: root.new-request;
-            edit-id: root.edit-id;
-            edits: root.edits;
-            dialog: root.dialog;
-            picked <=> root.picked;
-            query <=> root.product-query;
-            form-name <=> root.form-name;
-            form-price <=> root.form-price;
-            form-barcode <=> root.form-barcode;
-            form-pack-name <=> root.form-pack-name;
-            form-pack-size <=> root.form-pack-size;
-            form-pack-price <=> root.form-pack-price;
-            form-pack-barcode <=> root.form-pack-barcode;
-            form-min-stock <=> root.form-min-stock;
-            form-alias <=> root.form-alias;
-            form-quick <=> root.form-quick;
-            rights: root.rights;
-            id <=> root.form-id;
-            stock-now: root.stock-now;
-            unit: root.form-id == "" ? "pcs" : root.stock-unit;
-            stock-average: root.stock-average;
-            low-count: root.low-count;
-            only-low: root.only-low;
-            pick-import => { root.pick-import-file(); }
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "report": ReportScreen {
-            date: root.report-date;
-            today: root.report-today;
-            full: root.report-full;
-            show-profit: root.report-show-profit;
-            total: root.report-total;
-            notes-count: root.report-notes;
-            items: root.report-items;
-            profit: root.report-profit;
-            profit-note: root.report-profit-note;
-            methods: root.report-methods;
-            best: root.report-best;
-            notes: root.report-sales;
-            selected: root.report-selected;
-            notice: root.dialog == "" ? root.notice : "";
-            error: root.dialog == "" ? root.error : "";
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "cash": CashScreen {
-            rights: root.rights;
-            open: root.cash-open;
-            opened: root.cash-opened;
-            moves: root.cash-moves;
-            history: root.shifts;
-            selected: root.shift-selected;
-            notice: root.dialog == "" ? root.notice : "";
-            error: root.dialog == "" ? root.error : "";
-            want-focus: root.dialog == "";
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "customers": CustomersScreen {
-            rows: root.customers;
-            selected: root.customer-selected;
-            id: root.customer-id;
-            debt: root.customer-debt;
-            owes: root.customer-owes;
-            summary: root.customer-summary;
-            loads: root.customer-loads;
-            level: root.customer-level;
-            notice: root.dialog == "" ? root.notice : "";
-            error: root.dialog == "" ? root.error : "";
-            want-focus: root.dialog == "";
-            name <=> root.customer-name;
-            phone <=> root.customer-phone;
-            limit <=> root.customer-limit;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "settings": SettingsScreen {
-            printers: root.printers;
-            printer-missing: root.printer-missing;
-            error: root.error;
-            notice: root.notice;
-            backup-folder: root.backup-folder;
-            backup-status: root.backup-status;
-            backup-external-status: root.backup-external-status;
-            backup-local-path: root.backup-local-path;
-            open-folder => { root.open-backup-folder(); }
-            backup-same-disk: root.backup-same-disk;
-            backup-warning: root.backup-warning;
-            pick-backup-folder => { root.pick-backup-folder(); }
-            backup-off => { root.act("backup-off", []); }
-            backup-now => { root.act("backup-now", []); }
-            restore => { root.pick-restore-file(); }
-            version: root.version;
-            store-name <=> root.store-name;
-            address <=> root.address;
-            terminal <=> root.terminal;
-            require-shift <=> root.require-shift;
-            credit-days <=> root.credit-days;
-            cashier-discount <=> root.cashier-discount;
-            rounding <=> root.rounding;
-            pkp <=> root.pkp;
-            tax-inclusive <=> root.tax-inclusive;
-            tax-rates: root.tax-rates;
-            add-tax-rate(from, rate, base) => { root.act("add-tax-rate", [from, rate, base]); }
-            auto-drawer <=> root.auto-drawer;
-            open-users => { root.act("open-users", []); }
-            printer-kind <=> root.printer-kind;
-            printer-name <=> root.printer-name;
-            printer-host <=> root.printer-host;
-            printer-port <=> root.printer-port;
-            printer-paper <=> root.printer-paper;
-            save => { root.save-settings(); }
-            test-print => { root.test-print(); }
-            back => { root.act("back", []); }
-        }
-        if root.screen == "users": UsersScreen {
-            rows: root.users;
-            selected: root.user-selected;
-            id: root.user-id;
-            active: root.user-active;
-            roles: root.user-roles;
-            access: root.user-access;
-            loads: root.user-loads;
-            notice: root.notice;
-            error: root.error;
-            name <=> root.form-user;
-            role <=> root.form-role;
-            pin <=> root.form-pin;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "office": OfficeScreen {
-            title: root.office-title;
-            period: root.office-period;
-            columns: root.office-columns;
-            names: root.office-names;
-            wide: root.office-wide;
-            rows: root.office-rows;
-            total: root.office-total;
-            note: root.office-note;
-            selected: root.office-selected;
-            position: root.office-position;
-            actions: root.office-actions;
-            search: root.office-search;
-            opened: root.office-opened;
-            want-focus: root.dialog == "";
-            notice: root.dialog == "" ? root.notice : "";
-            error: root.dialog == "" ? root.error : "";
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.screen == "fatal": Rectangle {
-            VerticalLayout {
-                width: parent.width - 80px;
-                alignment: center;
-                spacing: 16px;
-                Text {
-                    text: root.failure;
-                    wrap: word-wrap;
-                    color: Theme.ink;
-                    font-size: Theme.body;
-                }
-                if root.can-restore: HorizontalLayout {
-                    alignment: start;
-                    Btn { text: @tr("Pulihkan dari backup"); clicked => { root.pick-restore-file(); } }
+            if root.screen == "recovery": RecoveryScreen {
+                code: root.recovery-code;
+                noted => { root.act("recovery-noted", []); }
+            }
+            if root.screen == "login": LoginScreen {
+                user-names: root.user-names;
+                user-ids: root.user-ids;
+                error: root.error;
+                notice: root.notice;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "sale": SaleScreen {
+                welcome: root.welcome;
+                lines: root.lines;
+                line-count: root.line-count;
+                qty-count: root.qty-count;
+                total: root.total;
+                summary: root.summary;
+                buyer: root.buyer;
+                selected: root.selected;
+                user-name: root.user-name;
+                notice: root.dialog == "done" ? "" : root.notice;
+                want-focus: root.dialog == "" || root.dialog == "done";
+                refocus: root.refocus;
+                print-warning: root.print-warning;
+                backup-warning: root.backup-warning;
+                rights: root.rights;
+                times: root.times;
+                quick: root.quick;
+                held-count: root.held-count;
+                scan-text <=> root.scan-text;
+                focus-moved(focused) => { root.scan-focused = focused; }
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "products": ProductsScreen {
+                products: root.products;
+                error: root.dialog == "" ? root.error : "";
+                notice: root.dialog == "" ? root.notice : "";
+                saved: root.saved;
+                new-request: root.new-request;
+                edit-id: root.edit-id;
+                edits: root.edits;
+                dialog: root.dialog;
+                picked <=> root.picked;
+                query <=> root.product-query;
+                form-name <=> root.form-name;
+                form-price <=> root.form-price;
+                form-barcode <=> root.form-barcode;
+                form-pack-name <=> root.form-pack-name;
+                form-pack-size <=> root.form-pack-size;
+                form-pack-price <=> root.form-pack-price;
+                form-pack-barcode <=> root.form-pack-barcode;
+                form-min-stock <=> root.form-min-stock;
+                form-alias <=> root.form-alias;
+                form-quick <=> root.form-quick;
+                rights: root.rights;
+                id <=> root.form-id;
+                stock-now: root.stock-now;
+                unit: root.form-id == "" ? "pcs" : root.stock-unit;
+                stock-average: root.stock-average;
+                low-count: root.low-count;
+                only-low: root.only-low;
+                pick-import => { root.pick-import-file(); }
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "report": ReportScreen {
+                date: root.report-date;
+                today: root.report-today;
+                full: root.report-full;
+                show-profit: root.report-show-profit;
+                total: root.report-total;
+                notes-count: root.report-notes;
+                items: root.report-items;
+                profit: root.report-profit;
+                profit-note: root.report-profit-note;
+                methods: root.report-methods;
+                best: root.report-best;
+                notes: root.report-sales;
+                selected: root.report-selected;
+                notice: root.dialog == "" ? root.notice : "";
+                error: root.dialog == "" ? root.error : "";
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "cash": CashScreen {
+                rights: root.rights;
+                open: root.cash-open;
+                opened: root.cash-opened;
+                moves: root.cash-moves;
+                history: root.shifts;
+                selected: root.shift-selected;
+                notice: root.dialog == "" ? root.notice : "";
+                error: root.dialog == "" ? root.error : "";
+                want-focus: root.dialog == "";
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "customers": CustomersScreen {
+                rows: root.customers;
+                selected: root.customer-selected;
+                id: root.customer-id;
+                debt: root.customer-debt;
+                owes: root.customer-owes;
+                summary: root.customer-summary;
+                loads: root.customer-loads;
+                level: root.customer-level;
+                notice: root.dialog == "" ? root.notice : "";
+                error: root.dialog == "" ? root.error : "";
+                want-focus: root.dialog == "";
+                name <=> root.customer-name;
+                phone <=> root.customer-phone;
+                limit <=> root.customer-limit;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "settings": SettingsScreen {
+                printers: root.printers;
+                printer-missing: root.printer-missing;
+                error: root.error;
+                notice: root.notice;
+                backup-folder: root.backup-folder;
+                backup-status: root.backup-status;
+                backup-external-status: root.backup-external-status;
+                backup-local-path: root.backup-local-path;
+                open-folder => { root.open-backup-folder(); }
+                backup-same-disk: root.backup-same-disk;
+                backup-warning: root.backup-warning;
+                pick-backup-folder => { root.pick-backup-folder(); }
+                backup-off => { root.act("backup-off", []); }
+                backup-now => { root.act("backup-now", []); }
+                restore => { root.pick-restore-file(); }
+                version: root.version;
+                zoom-index: root.zoom-index;
+                strong: root.strong;
+                display(zoom, strong) => { root.act("display", ["" + zoom, strong ? "true" : "false"]); }
+                full-screen => { root.toggle-full-screen(); }
+                store-name <=> root.store-name;
+                address <=> root.address;
+                terminal <=> root.terminal;
+                require-shift <=> root.require-shift;
+                credit-days <=> root.credit-days;
+                cashier-discount <=> root.cashier-discount;
+                rounding <=> root.rounding;
+                pkp <=> root.pkp;
+                tax-inclusive <=> root.tax-inclusive;
+                tax-rates: root.tax-rates;
+                add-tax-rate(from, rate, base) => { root.act("add-tax-rate", [from, rate, base]); }
+                auto-drawer <=> root.auto-drawer;
+                open-users => { root.act("open-users", []); }
+                printer-kind <=> root.printer-kind;
+                printer-name <=> root.printer-name;
+                printer-host <=> root.printer-host;
+                printer-port <=> root.printer-port;
+                printer-paper <=> root.printer-paper;
+                save => { root.save-settings(); }
+                test-print => { root.test-print(); }
+                back => { root.act("back", []); }
+            }
+            if root.screen == "users": UsersScreen {
+                rows: root.users;
+                selected: root.user-selected;
+                id: root.user-id;
+                active: root.user-active;
+                roles: root.user-roles;
+                access: root.user-access;
+                loads: root.user-loads;
+                notice: root.notice;
+                error: root.error;
+                name <=> root.form-user;
+                role <=> root.form-role;
+                pin <=> root.form-pin;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "office": OfficeScreen {
+                title: root.office-title;
+                period: root.office-period;
+                columns: root.office-columns;
+                names: root.office-names;
+                wide: root.office-wide;
+                rows: root.office-rows;
+                total: root.office-total;
+                note: root.office-note;
+                selected: root.office-selected;
+                position: root.office-position;
+                actions: root.office-actions;
+                search: root.office-search;
+                opened: root.office-opened;
+                want-focus: root.dialog == "";
+                notice: root.dialog == "" ? root.notice : "";
+                error: root.dialog == "" ? root.error : "";
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.screen == "fatal": Rectangle {
+                VerticalLayout {
+                    width: parent.width - 80px;
+                    alignment: center;
+                    spacing: 16px;
+                    Text {
+                        text: root.failure;
+                        wrap: word-wrap;
+                        color: Theme.ink;
+                        font-size: Theme.body;
+                    }
+                    if !root.working: HorizontalLayout {
+                        alignment: start;
+                        spacing: 8px;
+                        if root.can-restore: Btn { text: @tr("Pulihkan dari backup"); clicked => { root.pick-restore-file(); } }
+                        if root.previous-version != "": Btn { text: @tr("Kembali ke versi {}", root.previous-version); clicked => { root.go-to-previous(); } }
+                        Btn { text: @tr("Simpan berkas diagnosa"); clicked => { root.save-diagnosis(); } }
+                    }
+                    if root.diagnosis-note != "": Label { text: root.diagnosis-note; }
                 }
             }
-        }
 
-        if root.dialog == "search": SearchDialog {
-            query: root.search-query;
-            results: root.search;
-            highlight <=> root.highlight;
-            edited(text) => { root.act("search", [text]); }
-            pick(index) => { root.act("pick", ["" + index]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "quick": QuickAddDialog {
-            barcode: root.barcode;
-            error: root.error;
-            name <=> root.quick-name;
-            price <=> root.quick-price;
-            known: root.quick-known;
-            save => { root.act("quick-add", [root.quick-name, root.quick-price]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "qty": QtyDialog {
-            item: root.qty-item;
-            error: root.error;
-            apply(text) => { root.act("qty-set", [text]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "discount": DiscountDialog {
-            item: root.qty-item;
-            note: root.discount-note;
-            of-line: root.line-discount;
-            of-note: root.note-discount;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "open-price": OpenPriceDialog {
-            item: root.unpriced;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "buyer": PickCustomerDialog {
-            for-note: true;
-            buyer: root.buyer;
-            rows: root.payers;
-            error: root.error;
-            highlight <=> root.highlight;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "units": UnitsDialog {
-            product: root.stock-name;
-            rows: root.terms;
-            selected: root.term-selected;
-            loads: root.term-loads;
-            unit-name: root.term-name;
-            unit-size: root.term-size;
-            unit-price: root.term-price;
-            unit-barcodes: root.term-barcodes;
-            is-base: root.term-base;
-            is-new: root.term-new;
-            traits: root.term-traits;
-            notice: root.notice;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "offers": OffersDialog {
-            product: root.stock-name;
-            rows: root.terms;
-            selected: root.term-selected;
-            loads: root.term-loads;
-            units: root.term-units;
-            unit <=> root.offer-unit;
-            who <=> root.offer-who;
-            notice: root.notice;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "pay": PayDialog {
-            note: root.pay-note;
-            total: root.total;
-            error: root.error;
-            amount <=> root.pay-amount;
-            change: root.pay-preview;
-            rest: root.pay-rest;
-            parts: root.pay-parts;
-            part => { root.pay-part(); }
-            with(method) => { root.pay-with(method); }
-            pay => {
-                root.pay-sent = root.pay-amount;
-                root.act("pay", [root.pay-amount]);
+            if root.dialog == "search": SearchDialog {
+                query: root.search-query;
+                results: root.search;
+                highlight <=> root.highlight;
+                edited(text) => { root.act("search", [text]); }
+                pick(index) => { root.act("pick", ["" + index]); }
+                cancel => { root.act("escape", []); }
             }
-            cancel => { root.act("escape", []); }
+            if root.dialog == "quick": QuickAddDialog {
+                barcode: root.barcode;
+                error: root.error;
+                name <=> root.quick-name;
+                price <=> root.quick-price;
+                known: root.quick-known;
+                save => { root.act("quick-add", [root.quick-name, root.quick-price]); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "qty": QtyDialog {
+                item: root.qty-item;
+                error: root.error;
+                apply(text) => { root.act("qty-set", [text]); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "discount": DiscountDialog {
+                item: root.qty-item;
+                note: root.discount-note;
+                of-line: root.line-discount;
+                of-note: root.note-discount;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "open-price": OpenPriceDialog {
+                item: root.unpriced;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "buyer": PickCustomerDialog {
+                for-note: true;
+                buyer: root.buyer;
+                rows: root.payers;
+                error: root.error;
+                highlight <=> root.highlight;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "units": UnitsDialog {
+                product: root.stock-name;
+                rows: root.terms;
+                selected: root.term-selected;
+                loads: root.term-loads;
+                unit-name: root.term-name;
+                unit-size: root.term-size;
+                unit-price: root.term-price;
+                unit-barcodes: root.term-barcodes;
+                is-base: root.term-base;
+                is-new: root.term-new;
+                traits: root.term-traits;
+                notice: root.notice;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "offers": OffersDialog {
+                product: root.stock-name;
+                rows: root.terms;
+                selected: root.term-selected;
+                loads: root.term-loads;
+                units: root.term-units;
+                unit <=> root.offer-unit;
+                who <=> root.offer-who;
+                notice: root.notice;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "pay": PayDialog {
+                note: root.pay-note;
+                total: root.total;
+                error: root.error;
+                amount <=> root.pay-amount;
+                change: root.pay-preview;
+                rest: root.pay-rest;
+                parts: root.pay-parts;
+                part => { root.pay-part(); }
+                with(method) => { root.pay-with(method); }
+                pay => {
+                    root.pay-sent = root.pay-amount;
+                    root.act("pay", [root.pay-amount]);
+                }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "pay-reference": PayReferenceDialog {
+                method: root.pay-method;
+                amount: root.part-amount;
+                transfer: root.pay-transfer;
+                pending: root.pay-pending;
+                error: root.error;
+                save(reference) => { root.act("pay-reference", [reference]); }
+                toggle-pending => { root.act("toggle-pending", []); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "pick-customer": PickCustomerDialog {
+                rows: root.payers;
+                amount: root.part-amount;
+                error: root.error;
+                highlight <=> root.highlight;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "new-customer": NewCustomerDialog {
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "debt-pay": DebtPayDialog {
+                name: root.customer-name;
+                debt: root.customer-debt;
+                method: root.debt-method;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "debt-card": DebtCardDialog {
+                name: root.customer-name;
+                debt: root.customer-debt;
+                moves: root.customer-moves;
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "erase": ConfirmDialog {
+                title: @tr("Hapus nama dan nomor HP pelanggan ini? Notanya tetap ada tanpa nama.");
+                accept-label: @tr("Enter Hapus");
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "done": DoneDialog {
+                change: root.change;
+                notice: root.notice != "" ? root.notice : root.print-warning;
+                preview: root.preview;
+                reprint => { root.act("reprint", []); }
+                save-pdf => { root.act("save-pdf", []); }
+                close => { root.act("close-done", []); }
+            }
+            if root.dialog == "receipt": ReceiptDialog {
+                notice: root.error != "" ? root.error : root.notice != "" ? root.notice : root.print-warning;
+                preview: root.preview;
+                can-void: root.can-void;
+                can-return: root.can-return;
+                pending: root.pending;
+                confirm-payment => { root.act("confirm-payment", []); }
+                void => { root.act("open-void", []); }
+                take-back => { root.act("open-return", []); }
+                reprint => { root.act("reprint", []); }
+                save-pdf => { root.act("save-pdf", []); }
+                close => { root.act("escape", []); }
+            }
+            if root.dialog == "find-note": FindNoteDialog {
+                error: root.error;
+                without-note => { root.act("open-blind-return", []); }
+                find(text) => { root.act("find-note", [text]); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "return-items": ReturnItemsDialog {
+                rows: root.return-items;
+                selected: root.return-selected;
+                restocked: root.restocked;
+                refund: root.refund;
+                refund-note: root.refund-note;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "approve": ApproveDialog {
+                voiding: root.voiding;
+                blind: root.blind;
+                approver: root.approver;
+                more-approvers: root.more-approvers;
+                next-approver => { root.act("next-approver", []); }
+                toggle-restock => { root.act("toggle-restock", []); }
+                restocked: root.restocked;
+                refund: root.refund;
+                refund-note: root.refund-note;
+                error: root.error;
+                method: root.refund-method;
+                methods: root.refund-methods;
+                next-method => { root.act("next-refund-method", []); }
+                approve(reason, pin) => { root.act("approve", [reason, pin]); }
+                exchange-request: root.exchange-request;
+                exchange(reason, pin) => { root.act("exchange", [reason, pin]); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "shift-report": ReceiptDialog {
+                notice: root.error != "" ? root.error : root.notice;
+                preview: root.preview;
+                can-save: false;
+                reprint => { root.act("reprint", []); }
+                close => { root.act("escape", []); }
+            }
+            if root.dialog == "cash-move": CashMoveDialog {
+                kind: root.cash-move-kind;
+                error: root.error;
+                save(amount, reason) => { root.act("cash-move", [amount, reason]); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "cash-count": CashCountDialog {
+                labels: ["100.000", "50.000", "20.000", "10.000", "5.000", "2.000", "1.000", "500", "200", "100"];
+                counts <=> root.cash-counts;
+                total: root.cash-total;
+                error: root.error;
+                changed-counts => { root.cash-total = root.sum-counts(root.cash-counts); }
+                save => { root.act("cash-count", root.cash-counts); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "ask": AskDialog {
+                title: root.ask-title;
+                needs-reason: root.ask-reason;
+                approver: root.approver;
+                more: root.more-approvers;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "hand-over": HandOverDialog {
+                next: root.approver;
+                more: root.more-approvers;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "balances": BalancesDialog {
+                rows: root.balances;
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "hold": HoldDialog {
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "held": HeldDialog {
+                rows: root.held;
+                selected: root.held-selected;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "discard": ConfirmDialog {
+                title: @tr("Hapus nota {} yang ditahan?", root.discard-name);
+                accept-label: @tr("Enter Hapus");
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "cash-diff": CashDiffDialog {
+                handing: root.handing;
+                expected: root.cash-expected;
+                counted: root.cash-counted;
+                difference: root.cash-difference;
+                error: root.error;
+                close(note) => { root.act("close-shift", [note]); }
+                recount => { root.act("escape", []); }
+            }
+            if root.dialog == "import": ImportDialog {
+                file: root.import-file;
+                added: root.import-added;
+                updated: root.import-updated;
+                skipped: root.import-skipped;
+                failures: root.import-failures;
+                changes: root.import-changes;
+                update-existing: root.import-update;
+                notice: root.notice;
+                error: root.error;
+                toggle-update => { root.toggle-update(); }
+                save-failures => { root.act("save-failures", []); }
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "stock-in": StockInDialog {
+                name: root.stock-name;
+                now: root.stock-now;
+                pack: root.stock-pack;
+                base: root.stock-unit;
+                pack-size: root.stock-pack-size;
+                in-pack: root.stock-in-pack;
+                error: root.error;
+                save(count, price) => { root.act("stock-in", [count, price]); }
+                doubt: root.stock-in-doubt;
+                toggle-unit => { root.act("stock-unit", []); }
+                edited => { root.act("stock-in-edited", []); }
+                save-anyway => { root.act("stock-in-anyway", []); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "stock-count": StockCountDialog {
+                name: root.stock-name;
+                now: root.stock-now;
+                pack: root.stock-pack;
+                base: root.stock-unit;
+                pack-size: root.stock-pack-size;
+                error: root.error;
+                save(packs, pieces) => { root.act("stock-count", [packs, pieces]); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "stock-card": StockCardDialog {
+                name: root.stock-name;
+                now: root.stock-now;
+                base: root.stock-unit;
+                moves: root.stock-card;
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "form": FormDialog {
+                title: root.form-title;
+                hint: root.form-hint;
+                fields: root.form-fields;
+                values <=> root.form-values;
+                accept-label: root.form-accept;
+                first: root.form-first;
+                loads: root.form-loads;
+                submits: root.form-submits;
+                refusals: root.refusals;
+                error: root.error;
+                act(name, args) => { root.act(name, args); }
+            }
+            if root.dialog == "confirm": ConfirmDialog {
+                title: root.confirm-title;
+                accept-label: @tr("Enter {}", root.confirm-accept);
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "clear": ConfirmDialog {
+                title: @tr("Kosongkan nota ini?");
+                accept-label: @tr("Enter Kosongkan");
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "zero": ConfirmDialog {
+                title: @tr("Harga barang ini 0. Tetap simpan?");
+                accept-label: @tr("Enter Simpan");
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "restore": ConfirmDialog {
+                title: @tr("{} Ganti data sekarang dengan isi backup ini?", root.restore-summary);
+                accept-label: @tr("Enter Pulihkan");
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
+            if root.dialog == "error": ConfirmDialog {
+                title: root.error;
+                accept-label: @tr("Enter Tutup");
+                accept => { root.confirm(); }
+                cancel => { root.act("escape", []); }
+            }
         }
-        if root.dialog == "pay-reference": PayReferenceDialog {
-            method: root.pay-method;
-            amount: root.part-amount;
-            transfer: root.pay-transfer;
-            pending: root.pay-pending;
-            error: root.error;
-            save(reference) => { root.act("pay-reference", [reference]); }
-            toggle-pending => { root.act("toggle-pending", []); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "pick-customer": PickCustomerDialog {
-            rows: root.payers;
-            amount: root.part-amount;
-            error: root.error;
-            highlight <=> root.highlight;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "new-customer": NewCustomerDialog {
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "debt-pay": DebtPayDialog {
-            name: root.customer-name;
-            debt: root.customer-debt;
-            method: root.debt-method;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "debt-card": DebtCardDialog {
-            name: root.customer-name;
-            debt: root.customer-debt;
-            moves: root.customer-moves;
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "erase": ConfirmDialog {
-            title: @tr("Hapus nama dan nomor HP pelanggan ini? Notanya tetap ada tanpa nama.");
-            accept-label: @tr("Enter Hapus");
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "done": DoneDialog {
-            change: root.change;
-            notice: root.notice != "" ? root.notice : root.print-warning;
-            preview: root.preview;
-            reprint => { root.act("reprint", []); }
-            save-pdf => { root.act("save-pdf", []); }
-            close => { root.act("close-done", []); }
-        }
-        if root.dialog == "receipt": ReceiptDialog {
-            notice: root.error != "" ? root.error : root.notice != "" ? root.notice : root.print-warning;
-            preview: root.preview;
-            can-void: root.can-void;
-            can-return: root.can-return;
-            pending: root.pending;
-            confirm-payment => { root.act("confirm-payment", []); }
-            void => { root.act("open-void", []); }
-            take-back => { root.act("open-return", []); }
-            reprint => { root.act("reprint", []); }
-            save-pdf => { root.act("save-pdf", []); }
-            close => { root.act("escape", []); }
-        }
-        if root.dialog == "find-note": FindNoteDialog {
-            error: root.error;
-            without-note => { root.act("open-blind-return", []); }
-            find(text) => { root.act("find-note", [text]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "return-items": ReturnItemsDialog {
-            rows: root.return-items;
-            selected: root.return-selected;
-            restocked: root.restocked;
-            refund: root.refund;
-            refund-note: root.refund-note;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "approve": ApproveDialog {
-            voiding: root.voiding;
-            blind: root.blind;
-            approver: root.approver;
-            more-approvers: root.more-approvers;
-            next-approver => { root.act("next-approver", []); }
-            toggle-restock => { root.act("toggle-restock", []); }
-            restocked: root.restocked;
-            refund: root.refund;
-            refund-note: root.refund-note;
-            error: root.error;
-            method: root.refund-method;
-            methods: root.refund-methods;
-            next-method => { root.act("next-refund-method", []); }
-            approve(reason, pin) => { root.act("approve", [reason, pin]); }
-            exchange-request: root.exchange-request;
-            exchange(reason, pin) => { root.act("exchange", [reason, pin]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "shift-report": ReceiptDialog {
-            notice: root.error != "" ? root.error : root.notice;
-            preview: root.preview;
-            can-save: false;
-            reprint => { root.act("reprint", []); }
-            close => { root.act("escape", []); }
-        }
-        if root.dialog == "cash-move": CashMoveDialog {
-            kind: root.cash-move-kind;
-            error: root.error;
-            save(amount, reason) => { root.act("cash-move", [amount, reason]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "cash-count": CashCountDialog {
-            labels: ["100.000", "50.000", "20.000", "10.000", "5.000", "2.000", "1.000", "500", "200", "100"];
-            counts <=> root.cash-counts;
-            total: root.cash-total;
-            error: root.error;
-            changed-counts => { root.cash-total = root.sum-counts(root.cash-counts); }
-            save => { root.act("cash-count", root.cash-counts); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "ask": AskDialog {
-            title: root.ask-title;
-            needs-reason: root.ask-reason;
-            approver: root.approver;
-            more: root.more-approvers;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "hand-over": HandOverDialog {
-            next: root.approver;
-            more: root.more-approvers;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "balances": BalancesDialog {
-            rows: root.balances;
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "hold": HoldDialog {
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "held": HeldDialog {
-            rows: root.held;
-            selected: root.held-selected;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "discard": ConfirmDialog {
-            title: @tr("Hapus nota {} yang ditahan?", root.discard-name);
-            accept-label: @tr("Enter Hapus");
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "cash-diff": CashDiffDialog {
-            handing: root.handing;
-            expected: root.cash-expected;
-            counted: root.cash-counted;
-            difference: root.cash-difference;
-            error: root.error;
-            close(note) => { root.act("close-shift", [note]); }
-            recount => { root.act("escape", []); }
-        }
-        if root.dialog == "import": ImportDialog {
-            file: root.import-file;
-            added: root.import-added;
-            updated: root.import-updated;
-            skipped: root.import-skipped;
-            failures: root.import-failures;
-            changes: root.import-changes;
-            update-existing: root.import-update;
-            notice: root.notice;
-            error: root.error;
-            toggle-update => { root.toggle-update(); }
-            save-failures => { root.act("save-failures", []); }
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "stock-in": StockInDialog {
-            name: root.stock-name;
-            now: root.stock-now;
-            pack: root.stock-pack;
-            base: root.stock-unit;
-            pack-size: root.stock-pack-size;
-            in-pack: root.stock-in-pack;
-            error: root.error;
-            save(count, price) => { root.act("stock-in", [count, price]); }
-            doubt: root.stock-in-doubt;
-            toggle-unit => { root.act("stock-unit", []); }
-            edited => { root.act("stock-in-edited", []); }
-            save-anyway => { root.act("stock-in-anyway", []); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "stock-count": StockCountDialog {
-            name: root.stock-name;
-            now: root.stock-now;
-            pack: root.stock-pack;
-            base: root.stock-unit;
-            pack-size: root.stock-pack-size;
-            error: root.error;
-            save(packs, pieces) => { root.act("stock-count", [packs, pieces]); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "stock-card": StockCardDialog {
-            name: root.stock-name;
-            now: root.stock-now;
-            base: root.stock-unit;
-            moves: root.stock-card;
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "form": FormDialog {
-            title: root.form-title;
-            hint: root.form-hint;
-            fields: root.form-fields;
-            values <=> root.form-values;
-            accept-label: root.form-accept;
-            first: root.form-first;
-            loads: root.form-loads;
-            submits: root.form-submits;
-            refusals: root.refusals;
-            error: root.error;
-            act(name, args) => { root.act(name, args); }
-        }
-        if root.dialog == "confirm": ConfirmDialog {
-            title: root.confirm-title;
-            accept-label: @tr("Enter {}", root.confirm-accept);
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "clear": ConfirmDialog {
-            title: @tr("Kosongkan nota ini?");
-            accept-label: @tr("Enter Kosongkan");
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "zero": ConfirmDialog {
-            title: @tr("Harga barang ini 0. Tetap simpan?");
-            accept-label: @tr("Enter Simpan");
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "restore": ConfirmDialog {
-            title: @tr("{} Ganti data sekarang dengan isi backup ini?", root.restore-summary);
-            accept-label: @tr("Enter Pulihkan");
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
-        }
-        if root.dialog == "error": ConfirmDialog {
-            title: root.error;
-            accept-label: @tr("Enter Tutup");
-            accept => { root.confirm(); }
-            cancel => { root.act("escape", []); }
+        help-scroll := HelpOverlay {
+            visible: root.help-open;
+            open: root.help-open;
+            titles: root.help-titles;
+            topic <=> root.help-topic;
+            blocks: root.help-open ? root.help-text(root.help-topic) : [];
+            can-practise: root.can-practise;
+            practise => { root.practise(); }
+            close => { root.help-open = false; }
         }
         if root.busy: Rectangle {
             background: #17211ca0;
             TouchArea { }
-            Text { text: @tr("Mengimpor, tunggu sebentar."); color: white; font-size: Theme.large; }
+            Text { text: root.busy-text != "" ? root.busy-text : @tr("Mengimpor, tunggu sebentar."); color: white; font-size: Theme.large; }
         }
         if root.closing: Rectangle {
             background: #17211cd0;

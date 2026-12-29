@@ -10,6 +10,14 @@ use tokari_core::{Clock, Core, PrinterConfig, SetupInput, StoreProfile, SystemCl
 use tokari_data::Db;
 use tokari_desktop::app::{App, Intent};
 use tokari_desktop::worker::{self, Msg};
+use tokari_update::Sources;
+
+fn nowhere() -> Sources {
+    Sources {
+        news: String::new(),
+        installers: String::new(),
+    }
+}
 
 #[test]
 fn closing_waits_for_the_receipt_and_records_the_result() {
@@ -61,6 +69,8 @@ fn closing_waits_for_the_receipt_and_records_the_result() {
         worker::Options {
             check_every: Duration::from_secs(600),
             catalog_home: String::new(),
+            releases: nowhere(),
+            downloads: std::env::temp_dir(),
             on_closed: Box::new(|_| {}),
         },
     );
@@ -153,6 +163,8 @@ fn timed_backups_run_while_messages_keep_coming_and_closing_reports() {
         worker::Options {
             check_every: Duration::from_millis(100),
             catalog_home: String::new(),
+            releases: nowhere(),
+            downloads: std::env::temp_dir(),
             on_closed: Box::new(move |warning| closed_tx.send(warning).unwrap()),
         },
     );
@@ -194,6 +206,8 @@ fn a_backup_put_off_by_an_open_note_runs_as_soon_as_it_is_finished() {
         worker::Options {
             check_every: Duration::from_secs(4),
             catalog_home: String::new(),
+            releases: nowhere(),
+            downloads: std::env::temp_dir(),
             on_closed: Box::new(|_| {}),
         },
     );
