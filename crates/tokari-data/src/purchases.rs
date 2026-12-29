@@ -572,6 +572,8 @@ pub enum MoveKind {
     Purchase,
     Payment,
     Change,
+    /// Owed before the shop began with Tokari, or that taken back.
+    Opening,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -613,6 +615,7 @@ pub fn moves(conn: &Connection, supplier_id: &str) -> Result<Vec<SupplierMove>, 
             kind: match r.get::<_, String>(2)?.as_str() {
                 "purchase" => MoveKind::Purchase,
                 "payment" => MoveKind::Payment,
+                "opening" => MoveKind::Opening,
                 _ => MoveKind::Change,
             },
             amount: Money(r.get(3)?),
@@ -630,13 +633,21 @@ pub fn moves(conn: &Connection, supplier_id: &str) -> Result<Vec<SupplierMove>, 
     Ok(found)
 }
 
-/// Invoices still owed for, oldest first, and everything paid. A correction
-/// belongs to its invoice.
+/// Debts from before and invoices still owed for, oldest first, and everything
+/// paid. A correction belongs to its invoice; a debt from before that was taken
+/// back never was.
 pub fn debts(conn: &Connection, supplier_id: &str) -> Result<(Vec<Owed>, Money), DataError> {
     let mut stmt = conn.prepare(
-        "SELECT p.business_date, p.due_date, sum(m.amount)
-         FROM supplier_move m JOIN purchase p ON p.id = m.purchase_id
-         WHERE m.supplier_id = ?1 GROUP BY p.id HAVING sum(m.amount) > 0 ORDER BY p.rowid",
+        "SELECT business_date, due_date, amount FROM (
+           SELECT m.business_date, m.due_date, m.amount, 0 AS late, m.rowid AS at
+           FROM supplier_move m
+           WHERE m.supplier_id = ?1 AND m.kind = 'opening' AND m.undoes IS NULL
+             AND NOT EXISTS (SELECT 1 FROM supplier_move u WHERE u.undoes = m.id)
+           UNION ALL
+           SELECT p.business_date, p.due_date, sum(m.amount), 1, p.rowid
+           FROM supplier_move m JOIN purchase p ON p.id = m.purchase_id
+           WHERE m.supplier_id = ?1 GROUP BY p.id HAVING sum(m.amount) > 0)
+         ORDER BY late, at",
     )?;
     let mut rows = stmt.query([supplier_id])?;
     let mut owed = Vec::new();

@@ -33,6 +33,8 @@ pub enum DebtKind {
     Sale,
     Payment,
     Return,
+    /// Owed before the shop began with Tokari, or that taken back.
+    Opening,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +265,7 @@ pub fn moves(conn: &Connection, id: &str) -> Result<Vec<DebtMove>, DataError> {
             kind: match r.get::<_, String>(2)?.as_str() {
                 "sale" => DebtKind::Sale,
                 "payment" => DebtKind::Payment,
+                "opening" => DebtKind::Opening,
                 _ => DebtKind::Return,
             },
             amount: Money(r.get(3)?),
@@ -282,11 +285,14 @@ pub fn moves(conn: &Connection, id: &str) -> Result<Vec<DebtMove>, DataError> {
     Ok(found)
 }
 
-/// Goods taken on credit, oldest first, and everything paid or brought back.
+/// Goods taken on credit and debts from before, oldest first, and everything
+/// paid or brought back. A debt from before that was taken back never was.
 pub fn debts(conn: &Connection, id: &str) -> Result<(Vec<Owed>, Money), DataError> {
     let mut stmt = conn.prepare(
-        "SELECT business_date, due_date, amount FROM debt_move
-         WHERE customer_id = ?1 ORDER BY rowid",
+        "SELECT m.business_date, m.due_date, m.amount FROM debt_move m
+         WHERE m.customer_id = ?1 AND m.undoes IS NULL
+           AND NOT EXISTS (SELECT 1 FROM debt_move u WHERE u.undoes = m.id)
+         ORDER BY m.rowid",
     )?;
     let mut rows = stmt.query([id])?;
     let (mut owed, mut paid) = (Vec::new(), 0);

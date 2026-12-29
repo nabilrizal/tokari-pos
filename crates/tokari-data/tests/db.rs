@@ -97,6 +97,7 @@ fn a_shop_of_any_earlier_version_ends_up_like_a_new_one() {
         include_str!("../src/schema_v5.sql"),
         include_str!("../src/schema_v6.sql"),
         include_str!("../src/schema_v7.sql"),
+        include_str!("../src/schema_v8.sql"),
     ];
     assert_eq!(steps.len() as i64, SCHEMA_VERSION - 1);
     let shape = |db: &Db| -> Vec<String> {
