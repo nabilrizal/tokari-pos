@@ -151,6 +151,11 @@ impl Core {
         Ok(products::low_stock(self.db.read(), LOW_LIMIT)?)
     }
 
+    /// How many there are in all; the list may stop sooner.
+    pub fn low_count(&self) -> Result<usize, CoreError> {
+        Ok(products::low_count(self.db.read())?)
+    }
+
     /// For each line, what is left on record if the note asks for more of that
     /// product than there is, counting all its lines together.
     pub fn short_lines(&self, cart: &Cart) -> Result<Vec<Option<Qty>>, CoreError> {

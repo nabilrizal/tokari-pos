@@ -3,8 +3,8 @@
 
 use chrono::NaiveDate;
 use tokari_core::{
-    BuyForm, CoreError, Drill, Period, Report, ReportKind, Right, SHOWN, Session, SortBy, day_name,
-    period_name,
+    BulkPlan, BuyForm, CoreError, Drill, Period, Report, ReportKind, Right, SHOWN, Session, SortBy,
+    day_name, period_name,
 };
 use tokari_data::customers::DebtKind;
 use tokari_data::products::WhenShort;
@@ -14,6 +14,7 @@ use tokari_data::stock::MoveKind;
 use tokari_domain::{Cell, Money, Qty, Table, UnitCost, base_qty, format_qty, format_rupiah};
 
 use super::form::{Form, FormKind};
+use super::goods::LabelList;
 use super::stock::{SearchHit, stock_text};
 use super::{App, Dialog, Effect, Intent, Screen};
 
@@ -41,6 +42,14 @@ pub(super) enum Page {
     Stocktake,
     Product(String),
     Prices(String),
+    /// Labels to print; see [`Office::labels`].
+    Labels,
+    /// Changes made to many goods at once.
+    Bulk,
+    /// One of those before it is made; see [`Office::bulk`].
+    Plan,
+    /// Entries of the catalog that hold this.
+    Catalog(String),
 }
 
 /// A question answered with Enter or Escape.
@@ -49,6 +58,13 @@ pub(super) enum Doubt {
     DropPurchase,
     UndoExpense(usize),
     CancelStocktake,
+    DropLabels,
+    GiveBarcodes,
+    RunBulk,
+    UndoBulk(String),
+    /// The package.
+    InstallCatalog(Vec<u8>),
+    CatalogBack,
 }
 
 pub(super) struct Open {
@@ -65,6 +81,9 @@ pub(super) struct Office {
     /// Kept when the page is left, until it is saved or dropped.
     pub buying: Option<BuyForm>,
     pub doubt: Option<Doubt>,
+    /// Kept when the page is left, like the invoice.
+    pub labels: LabelList,
+    pub bulk: Option<BulkPlan>,
 }
 
 impl Office {
@@ -76,6 +95,8 @@ impl Office {
             sort: SortBy::default(),
             buying: None,
             doubt: None,
+            labels: LabelList::default(),
+            bulk: None,
         }
     }
 }
@@ -139,7 +160,7 @@ pub(super) fn short_label(rule: WhenShort) -> &'static str {
     }
 }
 
-fn table(title: impl Into<String>, columns: &[&str]) -> Report {
+pub(super) fn table(title: impl Into<String>, columns: &[&str]) -> Report {
     Report {
         table: Table {
             title: title.into(),
@@ -150,7 +171,7 @@ fn table(title: impl Into<String>, columns: &[&str]) -> Report {
     }
 }
 
-fn push(report: &mut Report, row: Vec<Cell>, drill: Option<Drill>) {
+pub(super) fn push(report: &mut Report, row: Vec<Cell>, drill: Option<Drill>) {
     report.table.rows.push(row);
     report.drills.push(drill);
 }
@@ -189,6 +210,28 @@ impl App {
                 "Opname stok",
                 "Hitung isi satu rak atau seluruh toko",
                 Page::Stocktake,
+            ));
+        }
+        let price = self.core.may(s, Right::ChangePrice);
+        if price || self.core.may(s, Right::Receive) {
+            menu.push((
+                "Label dan barcode",
+                "Cetak label rak, stiker barcode, dan label promo ke PDF",
+                Page::Labels,
+            ));
+        }
+        if price {
+            menu.push((
+                "Ubah massal",
+                "Ubah harga, kategori, merek, atau rak banyak barang sekaligus",
+                Page::Bulk,
+            ));
+        }
+        if self.core.may(s, Right::Manage) {
+            menu.push((
+                "Katalog barcode",
+                "Nama barang untuk barcode yang baru discan, dan pembaruannya",
+                Page::Catalog(String::new()),
             ));
         }
         for kind in self.core.report_kinds(s) {
@@ -268,7 +311,7 @@ impl App {
         self.office.pages.last().map_or(0, |open| open.selected)
     }
 
-    fn back(&mut self, s: &Session) -> Result<(), CoreError> {
+    pub(super) fn back(&mut self, s: &Session) -> Result<(), CoreError> {
         if matches!(self.page(), Some(Page::Buying))
             && self
                 .office
@@ -277,6 +320,9 @@ impl App {
                 .is_some_and(|b| b.items.is_empty())
         {
             self.office.buying = None;
+        }
+        if matches!(self.page(), Some(Page::Plan)) {
+            self.office.bulk = None;
         }
         self.office.pages.pop();
         if self.office.pages.is_empty() {
@@ -359,6 +405,10 @@ impl App {
             Page::Stocktake => self.stocktake_page(),
             Page::Product(id) => self.product_page(id),
             Page::Prices(id) => self.prices_page(s, id),
+            Page::Labels => Ok(self.labels_page()),
+            Page::Bulk => self.bulk_page(),
+            Page::Plan => Ok(self.plan_page()),
+            Page::Catalog(text) => self.catalog_page(text),
         }
     }
 
@@ -709,9 +759,16 @@ impl App {
                 }
                 add("h", "Riwayat harga");
             }
+            Page::Labels | Page::Bulk | Page::Plan | Page::Catalog(_) => {
+                found = self.goods_actions(s, page);
+            }
         }
-        if may(Right::Reports) && !matches!(page, Page::Menu | Page::Buying) {
-            add("e", "Ekspor");
+        let kept = matches!(
+            page,
+            Page::Menu | Page::Buying | Page::Labels | Page::Plan | Page::Catalog(_)
+        );
+        if may(Right::Reports) && !kept {
+            found.push(("e", "Ekspor".into()));
         }
         found
             .into_iter()
@@ -785,6 +842,8 @@ impl App {
                 Page::Stocktake if matches!(self.core.stocktake(), Ok(Some(_))) => {
                     "Scan atau cari barang yang dihitung".into()
                 }
+                Page::Labels => "Scan atau cari barang yang mau diberi label".into(),
+                Page::Catalog(_) => "Cari nama atau barcode di katalog".into(),
                 _ => String::new(),
             },
             opened: self.office_opens,
@@ -862,7 +921,10 @@ impl App {
                 }
             }
             Intent::OfficeEnter(text) => self.office_enter(s, text.trim())?,
-            Intent::OfficeKey(key) => self.office_key(s, &key)?,
+            Intent::OfficeKey(key) => return self.office_key(s, &key),
+            Intent::CatalogFile(path) if matches!(self.page(), Some(Page::Catalog(_))) => {
+                self.catalog_file(&path)?;
+            }
             _ => {}
         }
         Ok(Vec::new())
@@ -877,11 +939,20 @@ impl App {
             Page::Suppliers(before) if text != before && !text.is_empty() => {
                 return self.turn(s, Page::Suppliers(text.into()));
             }
-            Page::Buying | Page::Stocktake if !text.is_empty() => {
+            Page::Catalog(before) => {
+                if text != before {
+                    return self.turn(s, Page::Catalog(text.into()));
+                }
+            }
+            Page::Labels if text.is_empty() => self.ask_label_count(index),
+            Page::Buying | Page::Stocktake | Page::Labels if !text.is_empty() => {
                 return self.look_up(s, text);
             }
             Page::Menu => {
                 if let Some((_, _, page)) = self.menu(s).into_iter().nth(index) {
+                    if page == Page::Labels {
+                        self.refresh_labels()?;
+                    }
                     return self.go(s, page);
                 }
             }
@@ -958,7 +1029,7 @@ impl App {
         Ok(())
     }
 
-    fn take(&mut self, _: &Session, hit: &SearchHit) -> Result<(), CoreError> {
+    fn take(&mut self, s: &Session, hit: &SearchHit) -> Result<(), CoreError> {
         match self.page() {
             Some(Page::Buying) => {
                 let unit = hit.is_code(&self.search_query).then_some(&hit.unit.unit_id);
@@ -968,11 +1039,12 @@ impl App {
                 self.ask_line(item, None)
             }
             Some(Page::Stocktake) => self.ask_count(hit.product_id()),
+            Some(Page::Labels) => self.add_label(s, &hit.unit.unit_id),
             _ => Ok(()),
         }
     }
 
-    fn confirm(&mut self, what: Doubt, title: impl Into<String>, accept: &str) {
+    pub(super) fn confirm(&mut self, what: Doubt, title: impl Into<String>, accept: &str) {
         self.office.doubt = Some(what);
         self.dialog = Dialog::Confirm {
             title: title.into(),
@@ -1000,18 +1072,19 @@ impl App {
                 self.rebuild(s)?;
                 self.notice = "Opname dibatalkan. Stok tidak berubah.".into();
             }
+            Some(other) => self.settle_goods(s, other)?,
             None => {}
         }
         Ok(())
     }
 
-    fn office_key(&mut self, s: &Session, key: &str) -> Result<(), CoreError> {
+    fn office_key(&mut self, s: &Session, key: &str) -> Result<Vec<Effect>, CoreError> {
         let Some(page) = self.page().cloned() else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         // Only what the page offers, so that nothing hidden can be reached.
         if !self.actions(s, &page).iter().any(|a| a.key == key) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let index = self.selected_row();
         match (page, key) {
@@ -1118,9 +1191,9 @@ impl App {
                 self.ask_form(Form::cost(&row));
             }
             (Page::Product(id), _) => self.go(s, Page::Prices(id))?,
-            _ => {}
+            (page, key) => return self.goods_key(s, &page, key),
         }
-        Ok(())
+        Ok(Vec::new())
     }
 
     /// Opens the invoice being typed in, or a new one from `supplier`.

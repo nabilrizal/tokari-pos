@@ -31,6 +31,8 @@ pub enum Msg {
         job: PrintJob,
         result: Result<(), String>,
     },
+    /// What came of looking for a newer catalog.
+    Fetched(Result<Option<Vec<u8>>, String>),
     Quit,
 }
 
@@ -38,12 +40,15 @@ pub enum Msg {
 pub struct Frame {
     pub view: ViewState,
     pub printers: Vec<String>,
+    /// What the window was waiting for is done.
+    pub done: bool,
 }
 
 pub fn frame(app: &App, printers: &[String]) -> Frame {
     Frame {
         view: app.view(),
         printers: printers.to_vec(),
+        done: true,
     }
 }
 
@@ -51,8 +56,11 @@ pub fn printers() -> Vec<String> {
     tokari_devices::windows_printers().unwrap_or_default()
 }
 
-fn show(app: &App, printers: &[String], ui: &Weak<MainWindow>) {
-    let next = frame(app, printers);
+fn show(app: &App, printers: &[String], ui: &Weak<MainWindow>, done: bool) {
+    let next = Frame {
+        done,
+        ..frame(app, printers)
+    };
     let ui = ui.clone();
     // Fails once the window has closed; the queue is still worked off.
     let _ = slint::invoke_from_event_loop(move || {
@@ -102,6 +110,8 @@ impl Drop for ReportPanic {
 pub struct Options {
     /// How often to see whether a backup is due.
     pub check_every: Duration,
+    /// Where newer catalogs are published.
+    pub catalog_home: String,
     /// Called once the program has finished its closing work, with anything the
     /// cashier still needs to be told.
     pub on_closed: Box<dyn FnOnce(Option<String>) + Send>,
@@ -142,6 +152,7 @@ pub fn spawn(
     options: Options,
 ) -> JoinHandle<()> {
     let (print_tx, print_rx) = channel::<PrintJob>();
+    let answers = tx.clone();
     let printing = thread::spawn(move || {
         for job in print_rx {
             let result = job.send();
@@ -154,9 +165,24 @@ pub fn spawn(
 
     thread::spawn(move || {
         let _guard = ReportPanic(ui.clone());
+        let fetch = |current: String, skip: Option<String>| {
+            let (home, tx) = (options.catalog_home.clone(), answers.clone());
+            // On its own: a slow line must not hold up a sale.
+            thread::spawn(move || {
+                let found = tokari_catalog::newer(&home, &current, skip.as_deref());
+                // Fails only while the program is closing.
+                let _ = tx.send(Msg::Fetched(found.map_err(|e| e.to_string())));
+            });
+        };
+        let look = |app: &mut App| {
+            if let Some(Effect::FetchCatalog { current, skip }) = app.catalog_due() {
+                fetch(current, skip);
+            }
+        };
         // A long day without closing still gets backups, and a busy one does
         // not put them off: the check is by time, not by idleness.
         app.tick();
+        look(&mut app);
         let mut next_check = Instant::now() + options.check_every;
         // A timed backup is due but a note is open.
         let mut waiting = false;
@@ -168,13 +194,23 @@ pub fn spawn(
             };
             let Some(msg) = msg else {
                 waiting = check(&mut app, &mut next_check, options.check_every);
+                look(&mut app);
                 if !waiting {
-                    show(&app, &printer_list, &ui);
+                    show(&app, &printer_list, &ui, false);
                 }
                 continue;
             };
+            // Other news, such as a printed receipt, leaves the window waiting.
+            let done = matches!(
+                msg,
+                Msg::Intent(Intent::ImportFile(_) | Intent::ConfirmImport)
+            );
             match msg {
                 Msg::Quit => break,
+                Msg::Fetched(found) => {
+                    app.catalog_fetched(found);
+                    waiting = true;
+                }
                 Msg::Printed { job, result } => app.print_finished(&job, result),
                 Msg::Intent(intent) => {
                     if matches!(intent, Intent::OpenSettings) {
@@ -188,17 +224,23 @@ pub fn spawn(
                                 let _ = print_tx.send(job);
                             }
                             Effect::Beep(kind) => platform::beep(kind),
+                            Effect::PickCatalogFile => {
+                                // Fails once the window has closed.
+                                let _ =
+                                    ui.upgrade_in_event_loop(|ui| ui.invoke_pick_catalog_file());
+                            }
+                            Effect::FetchCatalog { current, skip } => fetch(current, skip),
                         }
                     }
                 }
             }
             // Shown before backing up, so the change after a payment is not
             // kept waiting by a slow flash drive.
-            show(&app, &printer_list, &ui);
+            show(&app, &printer_list, &ui, done);
             if waiting || Instant::now() >= next_check {
                 waiting = check(&mut app, &mut next_check, options.check_every);
                 if !waiting {
-                    show(&app, &printer_list, &ui);
+                    show(&app, &printer_list, &ui, false);
                 }
             }
         }
@@ -520,9 +562,7 @@ fn fill_form(ui: &MainWindow, view: &FormView, loads: u32) {
         options: strings(f.options.iter().cloned()),
         chosen: f.options.iter().position(|o| *o == f.value).unwrap_or(0) as i32,
     })));
-    // Typing comes first; what is chosen has a sensible start.
-    let first = view.fields.iter().position(|f| f.options.is_empty());
-    ui.set_form_first(first.unwrap_or(0) as i32);
+    ui.set_form_first(view.first as i32);
     ui.set_form_loads(loads as i32);
 }
 
@@ -547,8 +587,14 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
     let dialog = match &view.dialog {
         Dialog::None => "",
         Dialog::Search => "search",
-        Dialog::QuickAdd { barcode } => {
+        Dialog::QuickAdd { barcode, name } => {
             ui.set_barcode(barcode.as_str().into());
+            // Back from a question about it, what was typed is still there.
+            if !["quick", "zero", "ask"].contains(&ui.get_dialog().as_str()) {
+                ui.set_quick_name(name.as_str().into());
+                ui.set_quick_price("".into());
+                ui.set_quick_known(!name.is_empty());
+            }
             "quick"
         }
         Dialog::Qty => {
@@ -775,7 +821,9 @@ pub fn apply(ui: &MainWindow, frame: Frame) {
         fill_form(ui, form, view.form_loads);
     }
     fill_team(ui, &view);
-    ui.set_busy(false);
+    if frame.done {
+        ui.set_busy(false);
+    }
     // Screen and dialog last, so what they show is already in place.
     ui.set_screen(screen.into());
     ui.set_dialog(dialog.into());

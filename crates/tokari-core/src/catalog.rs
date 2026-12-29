@@ -236,7 +236,7 @@ impl Core {
                 };
                 let taken = |p: &PackInput| p.name.eq_ignore_ascii_case(&e.unit);
                 let free = !pack.as_ref().is_some_and(taken);
-                Ok((details, Some(e.unit).filter(|_| free)))
+                Ok((details, free.then_some(e.unit)))
             })
             .transpose()?;
         let now = self.clock.now();

@@ -133,7 +133,7 @@ impl Core {
         Ok(info.checks && !info.version.is_empty() && !recent)
     }
 
-    /// Remembers that a look was taken, whatever came of it.
+    /// Remembers that a look was taken.
     pub fn catalog_checked(&mut self) -> Result<(), CoreError> {
         let now = self.clock.now().to_rfc3339();
         Ok(self.db.write(|c| settings::set(c, LAST_CHECK, &now))?)

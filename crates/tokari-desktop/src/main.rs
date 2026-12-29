@@ -60,7 +60,9 @@ fn open_app() -> Result<App, Failure> {
             true,
         ),
     })?;
-    let core = Core::new(db, Box::new(SystemClock));
+    let mut core = Core::new(db, Box::new(SystemClock));
+    // The shop sells without it; the catalog page says that it is missing.
+    let _ = core.open_catalog(&dir);
     let mut app =
         App::new(core, platform::documents_dir()).map_err(|e| failed(format!("{e:?}"), true))?;
     app.set_backup_dir(dir.join("backup"));
@@ -96,6 +98,7 @@ fn main() -> Result<(), slint::PlatformError> {
     worker::wire_close(&ui, tx.clone(), Duration::from_secs(15));
     let options = worker::Options {
         check_every: Duration::from_secs(600),
+        catalog_home: tokari_catalog::HOME.into(),
         on_closed: Box::new(|warning| {
             if let Some(warning) = warning {
                 platform::message_box(&warning);

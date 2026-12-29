@@ -125,8 +125,9 @@ export component ProductsScreen inherits Rectangle {
                 text: root.only-low ? @tr("Ctrl+T Semua barang") : @tr("Ctrl+T Stok menipis ({})", root.low-count);
                 clicked => { root.act("toggle-low", []); }
             }
-            if root.rights.price: Btn { text: @tr("Unduh templat Excel"); clicked => { root.act("save-template", []); } }
+            if root.rights.price: Btn { text: @tr("Templat Excel"); clicked => { root.act("save-template", []); } }
             if root.rights.price: Btn { text: @tr("Ctrl+I Impor"); clicked => { root.pick-import(); } }
+            if root.rights.price: Btn { text: @tr("Ctrl+E Ekspor"); clicked => { root.act("export-products", []); } }
             if !root.rights.sell && root.rights.office: Btn { text: @tr("Ctrl+O Toko"); clicked => { root.act("open-office", []); } }
             if root.rights.sell: Btn { text: @tr("Esc Kembali"); clicked => { root.act("back", []); } }
             if !root.rights.sell: Btn { text: @tr("Ctrl+L Keluar"); clicked => { root.act("logout", []); } }

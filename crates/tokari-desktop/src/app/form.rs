@@ -7,6 +7,7 @@ use tokari_data::purchases::{Item, Supplier};
 use tokari_data::reports::Range;
 use tokari_data::shifts::CashKind;
 use tokari_domain::{Money, Qty, base_qty, format_qty, format_rupiah};
+use tokari_sheet::Sheet;
 
 use super::approval::Asked;
 use super::office::{Page, short_label};
@@ -45,6 +46,16 @@ pub(super) enum FormKind {
     Finish,
     Period,
     Export,
+    LabelGroup,
+    /// How many of this unit.
+    LabelCount(String),
+    LabelSheet,
+    Bulk,
+    /// Which column of the file holds what.
+    Columns {
+        file: String,
+        sheet: Sheet,
+    },
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -54,6 +65,8 @@ pub(super) struct Form {
     pub hint: String,
     pub fields: Vec<Field>,
     pub accept: String,
+    /// Starts on the first field, even if that is a choice.
+    pub focus_first: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -62,6 +75,8 @@ pub struct FormView {
     pub hint: String,
     pub fields: Vec<Field>,
     pub accept: String,
+    /// The field that has the keys at first.
+    pub first: usize,
 }
 
 /// What waits for someone else's PIN.
@@ -91,7 +106,7 @@ const REPLACE: &str = "Ganti hitungan";
 const ADD: &str = "Tambahkan";
 const AMOUNT: &str = "Isi nominal dengan angka saja, contoh 50000.";
 
-fn text(label: &str, value: impl Into<String>) -> Field {
+pub(super) fn text(label: &str, value: impl Into<String>) -> Field {
     Field {
         label: label.into(),
         value: value.into(),
@@ -99,7 +114,7 @@ fn text(label: &str, value: impl Into<String>) -> Field {
     }
 }
 
-fn pick(label: &str, options: Vec<String>, chosen: usize) -> Field {
+pub(super) fn pick(label: &str, options: Vec<String>, chosen: usize) -> Field {
     Field {
         label: label.into(),
         value: options.get(chosen).cloned().unwrap_or_default(),
@@ -134,18 +149,29 @@ fn typed_date(text: &str) -> Result<NaiveDate, CoreError> {
 }
 
 impl Form {
-    fn new(kind: FormKind, title: impl Into<String>, fields: Vec<Field>, accept: &str) -> Form {
+    pub(super) fn new(
+        kind: FormKind,
+        title: impl Into<String>,
+        fields: Vec<Field>,
+        accept: &str,
+    ) -> Form {
         Form {
             kind,
             title: title.into(),
             hint: String::new(),
             fields,
             accept: accept.into(),
+            focus_first: false,
         }
     }
 
-    fn hint(mut self, hint: impl Into<String>) -> Form {
+    pub(super) fn hint(mut self, hint: impl Into<String>) -> Form {
         self.hint = hint.into();
+        self
+    }
+
+    pub(super) fn focus_first(mut self) -> Form {
+        self.focus_first = true;
         self
     }
 
@@ -322,6 +348,14 @@ impl App {
             hint: self.form.hint.clone(),
             fields: self.form.fields.clone(),
             accept: self.form.accept.clone(),
+            // Typing comes first; what is chosen has a sensible start.
+            first: match self.form.focus_first {
+                true => 0,
+                false => {
+                    let typed = |f: &Field| f.options.is_empty();
+                    self.form.fields.iter().position(typed).unwrap_or(0)
+                }
+            },
         })
     }
 
@@ -456,7 +490,11 @@ impl App {
     }
 
     /// Closes the form and shows what it changed.
-    fn form_done(&mut self, s: &Session, notice: impl Into<String>) -> Result<(), CoreError> {
+    pub(super) fn form_done(
+        &mut self,
+        s: &Session,
+        notice: impl Into<String>,
+    ) -> Result<(), CoreError> {
         self.dialog = Dialog::None;
         if self.screen == super::Screen::Office {
             self.rebuild(s)?;
@@ -638,6 +676,8 @@ impl App {
                 self.dialog = Dialog::None;
                 self.notice = format!("Disimpan: {}", path.display());
             }
+            FormKind::Columns { file, sheet } => self.submit_columns(file, sheet, v)?,
+            kind => return self.submit_goods(s, kind, v),
         }
         Ok(())
     }

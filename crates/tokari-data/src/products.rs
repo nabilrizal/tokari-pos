@@ -701,10 +701,18 @@ pub fn find_by_barcode(conn: &Connection, code: &str) -> Result<Option<ProductRo
     Ok(find_unit(conn, code)?.map(|(row, _)| row))
 }
 
+/// Goods at or below the stock they should have.
+const IS_LOW: &str = "p.track_stock = 1 AND p.stock_milli <= p.min_stock_milli";
+
+pub fn low_count(conn: &Connection) -> Result<usize, DataError> {
+    let sql = format!("SELECT count(*) FROM product p WHERE p.archived = 0 AND {IS_LOW}");
+    Ok(conn.query_row(&sql, [], |r| r.get::<_, i64>(0))? as usize)
+}
+
 /// Tracked products that need buying, the shortest first.
 pub fn low_stock(conn: &Connection, limit: usize) -> Result<Vec<ProductRow>, DataError> {
     let mut stmt = conn.prepare(&format!(
-        "{SELECT} AND p.track_stock = 1 AND p.stock_milli <= p.min_stock_milli
+        "{SELECT} AND {IS_LOW}
          ORDER BY p.stock_milli, p.name COLLATE NOCASE LIMIT ?1"
     ))?;
     let rows = stmt.query_map([limit as i64], from_row)?;

@@ -8,6 +8,8 @@ export component QuickAddDialog inherits Modal {
     in property <string> error;
     in-out property <string> name;
     in-out property <string> price;
+    /// The name came from the catalog, so only the price is missing.
+    in property <bool> known;
     callback save();
     callback cancel();
 
@@ -19,14 +21,18 @@ export component QuickAddDialog inherits Modal {
     }
 
     Text { text: @tr("Barang belum terdaftar"); font-size: Theme.large; color: Theme.ink; }
-    Label { text: @tr("Barcode {}", root.barcode); }
+    Label {
+        text: root.known
+            ? @tr("Barcode {}. Namanya dari katalog, cocokkan dengan barangnya.", root.barcode)
+            : @tr("Barcode {}", root.barcode);
+    }
     LineEdit {
         text <=> root.name;
         placeholder-text: @tr("Nama barang");
         font-size: Theme.body;
         accessible-label: @tr("Nama barang");
         accepted => { price-field.focus(); }
-        init => { self.focus(); }
+        init => { if (!root.known) { self.focus(); } }
     }
     price-field := LineEdit {
         text <=> root.price;
@@ -34,6 +40,7 @@ export component QuickAddDialog inherits Modal {
         font-size: Theme.body;
         accessible-label: @tr("Harga jual");
         accepted => { root.submit(); }
+        init => { if (root.known) { self.focus(); } }
     }
     if root.error != "": ErrorText { text: root.error; }
     HorizontalLayout {

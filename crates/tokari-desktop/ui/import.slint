@@ -52,13 +52,13 @@ export component ImportDialog inherits Modal {
     }
     Label {
         text: root.update-existing
-            ? @tr("Barang yang sudah ada mendapat nama, harga, dan barcode dari berkas. Stok dan modalnya tetap.")
+            ? @tr("Barang yang sudah ada mengikuti isi berkas, kecuali stok dan modalnya yang tetap.")
             : @tr("Barang yang sudah ada dilewati, tidak ada yang berubah.");
     }
     HorizontalLayout {
         alignment: start;
         Btn {
-            text: root.update-existing ? @tr("Ctrl+U Jangan perbarui yang sudah ada") : @tr("Ctrl+U Perbarui nama dan harga yang sudah ada");
+            text: root.update-existing ? @tr("Ctrl+U Jangan perbarui yang sudah ada") : @tr("Ctrl+U Perbarui yang sudah ada");
             clicked => { root.toggle-update(); }
         }
     }

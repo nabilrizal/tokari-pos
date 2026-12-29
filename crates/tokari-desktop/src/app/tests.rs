@@ -122,7 +122,8 @@ fn scan_unknown_opens_quick_add_then_adds_to_cart() {
     assert_eq!(
         app.view().dialog,
         Dialog::QuickAdd {
-            barcode: "0089686386219".into()
+            barcode: "0089686386219".into(),
+            name: String::new(),
         }
     );
     app.handle(Intent::QuickAdd {
@@ -1009,10 +1010,7 @@ fn a_file_that_cannot_be_imported_says_why() {
     let dir = tempfile::tempdir().unwrap();
     let (mut app, _) = dated(dir.path());
     app.handle(Intent::OpenProducts);
-    for (text, part) in [
-        ("nama;barcode\nA;1\n", "harga"),
-        ("nama;harga\n", "tidak berisi"),
-    ] {
+    for (text, part) in [("", "harga"), ("nama;harga\n", "tidak berisi")] {
         app.handle(Intent::ImportFile(import_file(dir.path(), text)));
         assert_eq!(app.view().dialog, Dialog::None);
         assert!(app.view().error.contains(part), "{}", app.view().error);
@@ -2329,4 +2327,468 @@ fn users_are_added_and_switched_off_on_their_screen() {
     assert!(app.view().staff.unwrap().access[2]);
     app.handle(Intent::Back);
     assert_eq!(app.view().screen, Screen::Settings);
+}
+
+#[test]
+fn unknown_headings_are_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    let list = "No;Item;Jual;EAN;Beli\n1;Teh;6000;111;5000\n";
+    app.handle(Intent::ImportFile(import_file(dir.path(), list)));
+    assert_eq!(app.view().dialog, Dialog::Form, "{}", app.view().error);
+    let form = app.view().form.unwrap();
+    assert_eq!(form.title, "Kolom di daftar.csv");
+    assert_eq!(
+        form.fields[0].options[..3],
+        ["Pilih kolomnya", "A: No", "B: Item"]
+    );
+    assert_eq!(form.fields[2].value, "Tidak ada");
+    let send = |app: &mut App, choices: [&str; 3], part: &str| {
+        let mut values: Vec<String> = choices.map(String::from).to_vec();
+        values.resize(8, "Tidak ada".into());
+        app.handle(Intent::SubmitForm(values));
+        assert!(app.view().error.contains(part), "{}", app.view().error);
+    };
+    send(
+        &mut app,
+        ["Pilih kolomnya", "C: Jual", "D: EAN"],
+        "nama barang dan harga",
+    );
+    send(&mut app, ["B: Item", "C: Jual", "C: Jual"], "dua kali");
+    assert_eq!(app.view().dialog, Dialog::Form);
+    send(&mut app, ["B: Item", "C: Jual", "D: EAN"], "");
+    assert_eq!(app.view().dialog, Dialog::Import);
+    app.handle(Intent::ConfirmImport);
+    let found = app.view().products;
+    let tea = found.iter().find(|p| p.name == "Teh").unwrap();
+    assert_eq!((tea.price.as_str(), tea.barcode.as_str()), ("6.000", "111"));
+    // Known headings are filled in already.
+    let list = "nama;Jual\nKopi;2000\n";
+    app.handle(Intent::ImportFile(import_file(dir.path(), list)));
+    assert_eq!(app.view().form.unwrap().fields[0].value, "A: nama");
+    app.handle(Intent::Escape);
+    assert_eq!(
+        (app.view().dialog, app.view().screen),
+        (Dialog::None, Screen::Products)
+    );
+}
+
+#[test]
+fn a_new_price_for_the_box_is_shown_before_it_is_imported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    let list = |price: &str| {
+        format!(
+            "nama;harga;barcode;satuan besar;isi;harga satuan besar\n\
+             Indomie;3500;{INDOMIE};dus;40;{price}\n"
+        )
+    };
+    for (price, expected) in [("130000", None), ("135000", Some("130.000 → 135.000"))] {
+        app.handle(Intent::ImportFile(import_file(dir.path(), &list(price))));
+        app.handle(Intent::SetImportUpdate(true));
+        let changes = app.view().import.unwrap().changes;
+        match expected {
+            None => assert!(changes.is_empty(), "{changes:?}"),
+            Some(text) => assert!(changes[0].1.contains(text), "{changes:?}"),
+        }
+        app.handle(Intent::ConfirmImport);
+    }
+}
+
+#[test]
+fn the_product_list_is_exported() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::ExportProducts);
+    let path = dir.path().join("daftar-barang-2026-12-27.xlsx");
+    assert!(path.exists(), "{}", app.view().notice);
+    app.handle(Intent::ImportFile(path));
+    let view = app.view().import.unwrap();
+    assert_eq!((view.added, view.updated, view.skipped), (0, 0, 1));
+}
+
+/// A catalog of `n` drinks, signed with a key of its own.
+mod catalog {
+    use ed25519_dalek::SigningKey;
+    use tokari_catalog::{Entry, Store, full, unpack, update};
+
+    fn key() -> SigningKey {
+        SigningKey::from_bytes(&[7; 32])
+    }
+
+    pub fn code(n: u32) -> String {
+        (0..10)
+            .map(|check| format!("8991{n:08}{check}"))
+            .find(|code| tokari_domain::is_gtin(code))
+            .unwrap()
+    }
+
+    fn entries(n: u32, name: &str) -> Vec<Entry> {
+        (0..n)
+            .map(|i| Entry {
+                gtin: code(i),
+                name: format!("{name} {i}"),
+                brand: "Sosro".into(),
+                category: "Minuman".into(),
+                unit: "botol".into(),
+                source: "buatan sendiri".into(),
+                updated: "2026-12-29".into(),
+                ..Entry::default()
+            })
+            .collect()
+    }
+
+    pub fn first(n: u32) -> Vec<u8> {
+        full(&entries(n, "Teh"), "2026.12.1", "0.10.0", &key()).unwrap()
+    }
+
+    pub fn next(n: u32) -> Vec<u8> {
+        let earlier = unpack(&first(3), &key().verifying_key()).unwrap();
+        update(
+            &earlier,
+            &entries(n, "Teh Baru"),
+            "2026.12.2",
+            "0.10.0",
+            &key(),
+        )
+        .unwrap()
+    }
+
+    pub fn open(dir: &std::path::Path) -> Store {
+        Store::open(dir, &first(3), key().verifying_key(), "0.10.0").unwrap()
+    }
+}
+
+fn with_catalog(dir: &Path) -> (App, HandClock) {
+    let (mut app, clock) = dated(dir);
+    app.core.set_catalog(catalog::open(dir));
+    (app, clock)
+}
+
+fn office(app: &App) -> OfficeView {
+    app.view().office.unwrap()
+}
+
+/// Opens a page of the back office by its name in the menu.
+fn open_page(app: &mut App, name: &str) {
+    app.handle(Intent::OpenOffice);
+    let at = office(app).rows.iter().position(|r| r[0] == name);
+    let at = at.unwrap_or_else(|| panic!("no {name}"));
+    app.handle(Intent::OfficeSelect(at));
+    app.handle(Intent::OfficeEnter(String::new()));
+}
+
+fn press(app: &mut App, key: &str) -> Vec<Effect> {
+    app.handle(Intent::OfficeKey(key.into()))
+}
+
+fn submit(app: &mut App, values: &[&str]) {
+    let values = values.iter().map(|v| v.to_string()).collect();
+    app.handle(Intent::SubmitForm(values));
+}
+
+#[test]
+fn the_catalog_names_what_is_scanned_for_the_first_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = with_catalog(dir.path());
+    let code = catalog::code(1);
+    scan(&mut app, &code);
+    let Dialog::QuickAdd { barcode, name } = app.view().dialog else {
+        panic!("{:?}", app.view().dialog)
+    };
+    assert_eq!((barcode, name.as_str()), (code.clone(), "Teh 1"));
+    app.handle(Intent::QuickAdd {
+        name,
+        price: "5000".into(),
+    });
+    assert_eq!(app.view().rows[0].name, "Teh 1 (botol)");
+    assert_eq!(app.view().total, "5.000");
+}
+
+#[test]
+fn a_catalog_that_was_found_waits_for_the_note_to_be_paid() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = with_catalog(dir.path());
+    assert!(app.catalog_due().is_none(), "not without permission");
+    open_page(&mut app, "Katalog barcode");
+    press(&mut app, "i");
+    assert!(app.view().notice.contains("sekali sehari"));
+    app.handle(Intent::Escape);
+    app.handle(Intent::Escape);
+    let Some(Effect::FetchCatalog { current, skip }) = app.catalog_due() else {
+        panic!("should look")
+    };
+    assert_eq!((current.as_str(), skip), ("2026.12.1", None));
+    assert!(app.catalog_due().is_none(), "one at a time");
+    scan(&mut app, INDOMIE);
+    app.catalog_fetched(Ok(Some(catalog::next(4))));
+    assert!(!app.tick(), "to be repeated soon");
+    assert_eq!(app.core.catalog_info().unwrap().version, "2026.12.1");
+    pay(&mut app, "");
+    assert!(app.tick());
+    assert_eq!(app.core.catalog_info().unwrap().version, "2026.12.2");
+    assert!(app.catalog_due().is_none(), "not again today");
+}
+
+#[test]
+fn a_failed_look_is_repeated_and_shown_on_its_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = with_catalog(dir.path());
+    open_page(&mut app, "Katalog barcode");
+    press(&mut app, "i");
+    assert!(app.catalog_due().is_some());
+    app.catalog_fetched(Err("Tidak ada internet.".into()));
+    assert!(app.view().error.is_empty(), "nobody asked");
+    assert!(office(&app).note.contains("Tidak ada internet."));
+    assert!(app.catalog_due().is_some());
+    // Someone presses the key while that is still going on.
+    assert!(press(&mut app, "u").is_empty());
+    app.catalog_fetched(Err("Tidak ada internet.".into()));
+    assert_eq!(app.view().error, "Tidak ada internet.");
+}
+
+#[test]
+fn a_newer_catalog_is_offered_installed_and_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, clock) = with_catalog(dir.path());
+    open_page(&mut app, "Katalog barcode");
+    assert_eq!(office(&app).period, "versi 2026.12.1, 3 barang");
+    assert_eq!(office(&app).rows[0][1], "Teh 0");
+    app.handle(Intent::OfficeEnter("teh 2".into()));
+    assert_eq!(office(&app).rows.len(), 1);
+    app.handle(Intent::OfficeEnter(String::new()));
+    assert_eq!(office(&app).rows.len(), 3);
+    let effects = press(&mut app, "u");
+    assert!(matches!(effects[..], [Effect::FetchCatalog { .. }]));
+    assert!(office(&app).note.contains("Sedang memeriksa"));
+    app.catalog_fetched(Ok(None));
+    assert_eq!(app.view().notice, "Katalog sudah yang terbaru.");
+    press(&mut app, "u");
+    app.catalog_fetched(Ok(Some(catalog::next(4))));
+    let Dialog::Confirm { title, .. } = app.view().dialog else {
+        panic!("{}", app.view().error)
+    };
+    assert!(
+        title.contains("2026.12.2") && title.contains("1 barang baru"),
+        "{title}"
+    );
+    app.handle(Intent::Accept);
+    assert_eq!(office(&app).period, "versi 2026.12.2, 4 barang");
+    press(&mut app, "b");
+    app.handle(Intent::Accept);
+    assert_eq!(office(&app).period, "versi 2026.12.1, 3 barang");
+    // The one turned away does not come back by itself.
+    press(&mut app, "i");
+    assert!(app.catalog_due().is_none(), "someone looked just now");
+    clock.next_day();
+    let Some(Effect::FetchCatalog { skip, .. }) = app.catalog_due() else {
+        panic!("should look")
+    };
+    assert_eq!(skip.as_deref(), Some("2026.12.2"));
+}
+
+#[test]
+fn a_package_from_a_file_is_checked_before_it_is_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = with_catalog(dir.path());
+    let path = dir.path().join("baru.katalog");
+    std::fs::write(&path, catalog::next(4)).unwrap();
+    app.handle(Intent::CatalogFile(path.clone()));
+    assert_eq!(app.view().dialog, Dialog::None, "only on its page");
+    open_page(&mut app, "Katalog barcode");
+    assert!(matches!(
+        press(&mut app, "n")[..],
+        [Effect::PickCatalogFile]
+    ));
+    let mut forged = catalog::next(4);
+    let last = forged.len() - 1;
+    forged[last] ^= 1;
+    let bad = dir.path().join("palsu.katalog");
+    std::fs::write(&bad, forged).unwrap();
+    app.handle(Intent::CatalogFile(bad));
+    // Damage behind the signature shows when it is unpacked.
+    if matches!(app.view().dialog, Dialog::Confirm { .. }) {
+        app.handle(Intent::Accept);
+    }
+    assert!(!app.view().error.is_empty());
+    assert_eq!(office(&app).period, "versi 2026.12.1, 3 barang");
+    app.handle(Intent::CatalogFile(path));
+    app.handle(Intent::Accept);
+    assert_eq!(office(&app).period, "versi 2026.12.2, 4 barang");
+}
+
+#[test]
+fn many_prices_change_after_a_preview_and_come_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::SaveProduct {
+        id: None,
+        name: "Aqua".into(),
+        price: "4000".into(),
+        barcode: "555".into(),
+        extras: ProductExtras {
+            quick: true,
+            ..Default::default()
+        },
+    });
+    app.handle(Intent::Back);
+    scan(&mut app, INDOMIE);
+    open_page(&mut app, "Ubah massal");
+    press(&mut app, "n");
+    let mut form = ["Satu kategori", "", "Naikkan harga", "10%", "Kelipatan 500"];
+    submit(&mut app, &form);
+    assert!(
+        app.view().error.contains("Belum ada kategori"),
+        "{}",
+        app.view().error
+    );
+    form[0] = "Semua barang";
+    for wrong in ["", "0", "0%", "banyak", "5000%"] {
+        form[3] = wrong;
+        submit(&mut app, &form);
+        assert!(
+            app.view().error.contains("contoh 5%"),
+            "{wrong} {}",
+            app.view().error
+        );
+    }
+    form[3] = "10%";
+    submit(&mut app, &form);
+    let view = office(&app);
+    assert_eq!(view.title, "Naik 10%, semua barang");
+    assert_eq!(view.rows[0][..4], ["Aqua", "pcs", "4.000", "4.500"]);
+    assert_eq!(view.rows[1][..4], ["Indomie", "pcs", "3.500", "4.000"]);
+    press(&mut app, "s");
+    app.handle(Intent::Accept);
+    assert_eq!(office(&app).title, "Ubah massal");
+    assert_eq!(office(&app).rows[0][3], "2");
+    assert!(
+        app.view().notice.contains("2 barang diubah"),
+        "{}",
+        app.view().notice
+    );
+    // The open note and the quick keys follow.
+    assert_eq!(app.view().total, "4.000");
+    app.handle(Intent::Escape);
+    app.handle(Intent::Escape);
+    app.handle(Intent::Quick(0));
+    assert_eq!(app.view().total, "8.500");
+    open_page(&mut app, "Ubah massal");
+    press(&mut app, "b");
+    app.handle(Intent::Accept);
+    assert_eq!(app.view().total, "7.500");
+    assert_eq!(office(&app).rows[0][4], "Dibatalkan");
+    press(&mut app, "b");
+    assert!(app.view().error.contains("sudah dibatalkan"));
+}
+
+#[test]
+fn leaving_a_preview_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    open_page(&mut app, "Ubah massal");
+    press(&mut app, "n");
+    submit(
+        &mut app,
+        &["Semua barang", "", "Pindah rak", "A1", "Tidak dibulatkan"],
+    );
+    assert_eq!(office(&app).rows[0], ["Indomie", "pcs", "", "A1"]);
+    press(&mut app, "d");
+    assert!(office(&app).rows.is_empty());
+    press(&mut app, "s");
+    assert!(app.view().error.contains("Tidak ada"));
+    app.handle(Intent::Escape);
+    assert_eq!(office(&app).title, "Ubah massal");
+    assert!(office(&app).rows.is_empty());
+}
+
+#[test]
+fn labels_are_gathered_and_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = dated(dir.path());
+    app.handle(Intent::OpenProducts);
+    app.handle(Intent::SaveProduct {
+        id: None,
+        name: "Es batu".into(),
+        price: "2000".into(),
+        barcode: "".into(),
+        extras: Default::default(),
+    });
+    app.handle(Intent::Back);
+    open_page(&mut app, "Label dan barcode");
+    app.handle(Intent::OfficeEnter(INDOMIE.into()));
+    app.handle(Intent::OfficeEnter(INDOMIE.into()));
+    assert_eq!(
+        office(&app).rows,
+        [["Indomie", "pcs", "3.500", "0089686010947", "", "2"]]
+    );
+    press(&mut app, "t");
+    submit(&mut app, &["Semua barang", "", ""]);
+    assert_eq!(app.view().notice, "1 barang ditambahkan.");
+    assert_eq!(office(&app).rows[1][3], "belum ada");
+    press(&mut app, "k");
+    app.handle(Intent::Accept);
+    let code = office(&app).rows[1][3].clone();
+    assert!(tokari_domain::is_shop_barcode(&code), "{code}");
+    app.handle(Intent::OfficeSelect(1));
+    app.handle(Intent::OfficeEnter(String::new()));
+    submit(&mut app, &["0"]);
+    assert!(app.view().error.contains("1 sampai 500"));
+    submit(&mut app, &["30"]);
+    assert_eq!(office(&app).period, "32 label");
+    press(&mut app, "s");
+    let sheet = app.view().form.unwrap().fields[0].options[1].clone();
+    submit(&mut app, &[&sheet, "66", "Tidak, kertas stiker"]);
+    assert!(
+        app.view().error.contains("65 label"),
+        "{}",
+        app.view().error
+    );
+    submit(&mut app, &[&sheet, "3", "Tidak, kertas stiker"]);
+    let path = dir.path().join("label").join("label-2026-12-27.pdf");
+    assert!(path.exists(), "{} {}", app.view().error, app.view().notice);
+    // The list is still there after a look elsewhere, with today's prices.
+    app.handle(Intent::Escape);
+    app.handle(Intent::Escape);
+    open_page(&mut app, "Label dan barcode");
+    assert_eq!(office(&app).rows.len(), 2);
+    press(&mut app, "b");
+    app.handle(Intent::Accept);
+    assert!(office(&app).rows.is_empty());
+}
+
+#[test]
+fn a_cashier_sees_none_of_these_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _) = with_catalog(dir.path());
+    let s = app.session.clone().unwrap();
+    app.core
+        .save_user(&s, None, "Gudi", tokari_core::Role::Stock, "123456")
+        .unwrap();
+    app.handle(Intent::Logout);
+    let users = app.view().users;
+    let id = users.iter().find(|u| u.1 == "Gudi").unwrap().0.clone();
+    app.handle(Intent::Login {
+        user_id: id,
+        pin: "123456".into(),
+    });
+    app.handle(Intent::OpenOffice);
+    let names: Vec<String> = office(&app).rows.iter().map(|r| r[0].clone()).collect();
+    assert_eq!(names, ["Opname stok", "Label dan barcode"]);
+    app.handle(Intent::OfficeSelect(1));
+    app.handle(Intent::OfficeEnter(String::new()));
+    app.handle(Intent::OfficeEnter("Indomie".into()));
+    assert_eq!(office(&app).rows.len(), 1);
+    app.handle(Intent::Escape);
+    app.handle(Intent::Escape);
+    app.handle(Intent::ExportProducts);
+    assert!(
+        app.view().error.contains("admin atau pemilik"),
+        "{}",
+        app.view().error
+    );
 }

@@ -195,6 +195,7 @@ pub fn parse(name: &str, args: &[String]) -> Option<Intent> {
         "confirm-import" => Intent::ConfirmImport,
         "save-failures" => Intent::SaveImportFailures,
         "save-template" => Intent::SaveTemplate,
+        "export-products" => Intent::ExportProducts,
         "backup-now" => Intent::BackupNow,
         "backup-off" => Intent::SetBackupFolder(None),
         "confirm-restore" => Intent::ConfirmRestore,

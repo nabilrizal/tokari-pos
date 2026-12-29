@@ -156,6 +156,17 @@ pub fn connect(ui: &MainWindow, tx: &Sender<Msg>) {
         }
     });
 
+    let (sender, weak) = (tx.clone(), ui.as_weak());
+    ui.on_pick_catalog_file(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let picked = dialog(&ui, "Pilih paket katalog")
+            .add_filter("Paket katalog Tokari", &["katalog"])
+            .pick_file();
+        if let Some(file) = picked {
+            send(&sender, Intent::CatalogFile(file));
+        }
+    });
+
     let weak = ui.as_weak();
     ui.on_open_backup_folder(move || {
         let Some(ui) = weak.upgrade() else { return };

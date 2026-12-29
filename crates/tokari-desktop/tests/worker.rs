@@ -60,6 +60,7 @@ fn closing_waits_for_the_receipt_and_records_the_result() {
         Default::default(),
         worker::Options {
             check_every: Duration::from_secs(600),
+            catalog_home: String::new(),
             on_closed: Box::new(|_| {}),
         },
     );
@@ -151,6 +152,7 @@ fn timed_backups_run_while_messages_keep_coming_and_closing_reports() {
         Default::default(),
         worker::Options {
             check_every: Duration::from_millis(100),
+            catalog_home: String::new(),
             on_closed: Box::new(move |warning| closed_tx.send(warning).unwrap()),
         },
     );
@@ -191,6 +193,7 @@ fn a_backup_put_off_by_an_open_note_runs_as_soon_as_it_is_finished() {
         Default::default(),
         worker::Options {
             check_every: Duration::from_secs(4),
+            catalog_home: String::new(),
             on_closed: Box::new(|_| {}),
         },
     );

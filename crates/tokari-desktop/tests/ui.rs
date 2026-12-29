@@ -43,11 +43,20 @@ struct Ui {
     clock: Rc<Cell<Duration>>,
     /// The printers Windows would report.
     printers: Vec<String>,
+    /// Holds the catalog and what is saved.
+    _dir: tempfile::TempDir,
 }
 
 impl Ui {
     /// A new install, showing the setup screen.
     fn new() -> Ui {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = Core::new(Db::open_in_memory().unwrap(), Box::new(SystemClock));
+        core.open_catalog(dir.path()).unwrap();
+        Ui::with(core, dir)
+    }
+
+    fn with(core: Core, dir: tempfile::TempDir) -> Ui {
         let window = MinimalSoftwareWindow::new(RepaintBufferType::NewBuffer);
         let clock = Rc::new(Cell::new(Duration::ZERO));
         slint::platform::set_platform(Box::new(Headless {
@@ -59,8 +68,7 @@ impl Ui {
         let ui = MainWindow::new().unwrap();
         let (tx, rx) = channel();
         connect(&ui, &tx);
-        let core = Core::new(Db::open_in_memory().unwrap(), Box::new(SystemClock));
-        let app = App::new(core, std::env::temp_dir().join("tokari-ui-test")).unwrap();
+        let app = App::new(core, dir.path().join("struk")).unwrap();
         worker::apply(&ui, worker::frame(&app, &[]));
         ui.show().unwrap();
         let mut this = Ui {
@@ -70,6 +78,7 @@ impl Ui {
             window,
             clock,
             printers: Vec::new(),
+            _dir: dir,
         };
         this.settle();
         this
@@ -77,7 +86,11 @@ impl Ui {
 
     /// Logged in on the sale screen, with Aqua and Indomie in the catalogue.
     fn selling(printer: PrinterConfig) -> Ui {
-        let mut ui = Ui::new();
+        Ui::new().ready(printer)
+    }
+
+    fn ready(self, printer: PrinterConfig) -> Ui {
+        let mut ui = self;
         for intent in [
             Intent::Setup(SetupInput {
                 store: StoreProfile {
@@ -2101,7 +2114,8 @@ fn stockroom_staff_adjust_with_a_seniors_pin_and_see_no_cost() {
     assert_eq!(ui.ui.get_office_period(), "stok 8 pcs");
     ui.command(Key::Escape);
     ui.ctrl("o");
-    assert_eq!(ui.ui.get_office_rows().row_count(), 1);
+    // Counting the stock, and labels for the shelves.
+    assert_eq!(ui.ui.get_office_rows().row_count(), 2);
 }
 
 #[test]
@@ -2189,4 +2203,228 @@ fn the_back_office_fits_a_small_laptop() {
     ui.ctrl("s"); // refused, so with an error below
     assert_ne!(ui.ui.get_error(), "");
     assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+}
+
+/// Sold in a paper bag; from the list that comes with Tokari.
+const COFFEE: &str = "8991002105423";
+
+#[test]
+fn a_barcode_the_catalog_knows_needs_only_a_price() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.scan(COFFEE);
+    assert_eq!(ui.ui.get_dialog(), "quick");
+    let name = ui.ui.get_quick_name();
+    assert!(name.contains("Kapal Api"), "{name}");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    // Nothing typed yet: asked whether it is free, then back to the price.
+    ui.typed("0");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "zero");
+    ui.command(Key::Escape);
+    assert_eq!(
+        (ui.ui.get_dialog().as_str(), ui.ui.get_quick_name()),
+        ("quick", name.clone())
+    );
+    ui.command(Key::Escape);
+    ui.scan(COFFEE);
+    assert_eq!(ui.ui.get_quick_price(), "");
+    ui.typed("15000");
+    ui.enter();
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(total(&ui), "15.000");
+    // One it does not know starts empty, with the name first.
+    ui.scan("901");
+    assert_eq!(ui.ui.get_quick_name(), "");
+    ui.typed("Gula");
+    assert_eq!(ui.ui.get_quick_name(), "Gula");
+}
+
+#[test]
+fn labels_are_made_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.add_product("Es batu", "2000", "");
+    ui.ctrl("o");
+    open_row(&mut ui, "Label dan barcode");
+    fill(&mut ui, &[AQUA, AQUA]);
+    assert_eq!(
+        office_cells(&ui, 0),
+        ["Aqua", "pcs", "4.000", AQUA, "", "2"]
+    );
+    ui.ctrl("t");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    for _ in 0..4 {
+        ui.key(Key::RightArrow);
+    }
+    fill(&mut ui, &["", "", ""]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(ui.ui.get_office_rows().row_count(), 3);
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.ctrl("k");
+    ui.advance(600);
+    ui.enter();
+    assert!(
+        ui.ui.get_notice().contains("1 barang"),
+        "{}",
+        ui.ui.get_error()
+    );
+    // Enter with nothing typed asks for the number of labels.
+    ui.command(Key::UpArrow);
+    ui.command(Key::UpArrow);
+    ui.enter();
+    assert_eq!(ui.ui.get_form_title(), "Label Aqua");
+    ui.typed("12");
+    ui.enter();
+    assert_eq!(office_cells(&ui, 0)[5], "12", "{}", ui.ui.get_error());
+    ui.ctrl("s");
+    assert!(ui.ui.get_form_title().contains("14 label"));
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    fill(&mut ui, &["", "", ""]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert!(ui.ui.get_notice().contains(".pdf"));
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+}
+
+#[test]
+fn many_prices_are_changed_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.ctrl("o");
+    open_row(&mut ui, "Ubah massal");
+    ui.ctrl("n");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.key(Key::LeftArrow);
+    fill(&mut ui, &["", "", "", "10%", ""]);
+    assert_eq!(ui.ui.get_dialog(), "", "{}", ui.ui.get_error());
+    assert_eq!(office_cells(&ui, 0)[..4], ["Aqua", "pcs", "4.000", "4.400"]);
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.command(Key::DownArrow);
+    ui.ctrl("d");
+    ui.ctrl("s");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(
+        ui.ui.get_office_title(),
+        "Ubah massal",
+        "{}",
+        ui.ui.get_error()
+    );
+    assert_eq!(office_cells(&ui, 0)[3], "1");
+    ui.ctrl("b");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(
+        office_cells(&ui, 0)[4],
+        "Dibatalkan",
+        "{}",
+        ui.ui.get_error()
+    );
+}
+
+#[test]
+fn the_catalog_page_searches_and_fits_a_small_laptop() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.ctrl("o");
+    open_row(&mut ui, "Katalog barcode");
+    let all = ui.ui.get_office_rows().row_count();
+    ui.ctrl("i");
+    assert!(ui.ui.get_notice().contains("sekali sehari"));
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.typed("indomie");
+    ui.enter();
+    assert!((1..all).contains(&ui.ui.get_office_rows().row_count()));
+    let effects = {
+        ui.key("");
+        ui.app.handle(Intent::OfficeKey("n".into()))
+    };
+    assert!(matches!(effects[..], [Effect::PickCatalogFile]));
+}
+
+#[test]
+fn columns_are_chosen_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir
+        .path()
+        .join("Daftar barang dari program kasir yang lama.csv");
+    std::fs::write(&path, "No;Item;Jual\n1;Teh;6000\n").unwrap();
+    ui.ctrl("p");
+    ui.app.handle(Intent::ImportFile(path));
+    ui.pump();
+    assert_eq!(ui.ui.get_dialog(), "form", "{}", ui.ui.get_error());
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.enter();
+    ui.key(Key::RightArrow);
+    for _ in 0..6 {
+        ui.enter();
+    }
+    ui.enter();
+    assert_ne!(ui.ui.get_error(), "");
+    assert!(bottom_margin_is_clear(&ui), "with an error");
+    // The keys are on the first field again after what was refused.
+    assert_eq!(ui.ui.get_dialog(), "form");
+}
+
+#[test]
+fn the_window_waits_for_its_own_answer() {
+    let ui = Ui::selling(PrinterConfig::None);
+    ui.ui.set_busy(true);
+    let mut other = worker::frame(&ui.app, &[]);
+    other.done = false;
+    worker::apply(&ui.ui, other);
+    assert!(ui.ui.get_busy(), "a receipt that was printed meanwhile");
+    worker::apply(&ui.ui, worker::frame(&ui.app, &[]));
+    assert!(!ui.ui.get_busy());
+}
+
+#[test]
+fn the_product_list_is_exported_from_the_keyboard() {
+    let mut ui = Ui::selling(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.ctrl("p");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.ctrl("e");
+    assert!(
+        ui.ui.get_notice().contains("daftar-barang-"),
+        "{}",
+        ui.ui.get_error()
+    );
+}
+#[test]
+fn a_catalog_that_can_be_taken_back_fits_a_small_laptop() {
+    use tokari_catalog::{Entry, Store, full, unpack, update};
+    let key = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+    let entries = |name: &str| {
+        [Entry {
+            gtin: COFFEE.into(),
+            name: name.into(),
+            category: "Kopi".into(),
+            unit: "pcs".into(),
+            updated: "2026-12-29".into(),
+            source: "buatan sendiri".into(),
+            ..Entry::default()
+        }]
+    };
+    let first = full(&entries("Kopi"), "2026.12.1", "0.10.0", &key).unwrap();
+    let earlier = unpack(&first, &key.verifying_key()).unwrap();
+    let next = update(&earlier, &entries("Kopi Baru"), "2026.12.2", "0.10.0", &key).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path(), &first, key.verifying_key(), "0.10.0").unwrap();
+    store.install(&next).unwrap();
+    let mut core = Core::new(Db::open_in_memory().unwrap(), Box::new(SystemClock));
+    core.set_catalog(store);
+    let mut ui = Ui::with(core, dir).ready(PrinterConfig::None);
+    ui.window.set_size(PhysicalSize::new(1000, 600));
+    ui.ctrl("o");
+    open_row(&mut ui, "Katalog barcode");
+    assert_eq!(office_cells(&ui, 0)[1], "Kopi Baru");
+    ui.ctrl("i");
+    assert!(right_margin_is_clear(&ui) && bottom_margin_is_clear(&ui));
+    ui.ctrl("b");
+    ui.advance(600);
+    ui.enter();
+    assert_eq!(office_cells(&ui, 0)[1], "Kopi", "{}", ui.ui.get_error());
 }

@@ -110,6 +110,8 @@ export component MainWindow inherits Window {
         ? "" : self.change-for(self.pay-rest, self.pay-amount);
     in-out property <string> quick-name;
     in-out property <string> quick-price;
+    /// The name came from the catalog.
+    in property <bool> quick-known;
     in-out property <int> highlight;
     in-out property <int> picked;
     in property <string> print-warning;
@@ -285,6 +287,7 @@ export component MainWindow inherits Window {
     callback pick-restore-file();
     callback open-backup-folder();
     callback pick-import-file();
+    callback pick-catalog-file();
     pure callback change-for(string, string) -> string;
     callback sum-counts([string]) -> string;
     pure callback is-printable(string) -> bool;
@@ -485,6 +488,7 @@ export component MainWindow inherits Window {
                 self.pick-import-file();
                 return accept;
             }
+            if (event.modifiers.control && event.text.to-lowercase() == "e") { self.act("export-products", []); return accept; }
             return reject;
         }
         if (self.screen == "settings") {
@@ -904,6 +908,7 @@ export component MainWindow inherits Window {
             error: root.error;
             name <=> root.quick-name;
             price <=> root.quick-price;
+            known: root.quick-known;
             save => { root.act("quick-add", [root.quick-name, root.quick-price]); }
             cancel => { root.act("escape", []); }
         }

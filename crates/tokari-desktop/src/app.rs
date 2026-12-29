@@ -43,6 +43,8 @@ pub enum Dialog {
     Search,
     QuickAdd {
         barcode: String,
+        /// From the catalog, if it knows the barcode.
+        name: String,
     },
     Qty,
     /// Off the selected line, or off the whole note.
@@ -347,6 +349,9 @@ pub enum Intent {
     ConfirmImport,
     SaveImportFailures,
     SaveTemplate,
+    ExportProducts,
+    /// A package for the catalog was picked.
+    CatalogFile(PathBuf),
     /// These name the product on the form, so a stale one is never changed.
     OpenStockIn(String),
     OpenStockCount(String),
@@ -431,6 +436,14 @@ pub enum BeepKind {
 pub enum Effect {
     Print(PrintJob),
     Beep(BeepKind),
+    /// Asks for a file; answered with [`Intent::CatalogFile`].
+    PickCatalogFile,
+    /// Looks for a newer catalog; answered with [`App::catalog_fetched`].
+    FetchCatalog {
+        current: String,
+        /// Not wanted, even if it is newer.
+        skip: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -662,6 +675,7 @@ pub struct App {
     office_opens: u32,
     form: form::Form,
     form_loads: u32,
+    updates: goods::Updates,
 }
 
 fn refusal(right: Right) -> &'static str {
@@ -809,6 +823,7 @@ impl App {
             office_opens: 0,
             form: Default::default(),
             form_loads: 0,
+            updates: Default::default(),
         };
         app.reopen_note()?;
         Ok(app)
@@ -872,7 +887,8 @@ impl App {
         self.backup_dir = Some(dir);
     }
 
-    /// Backs up if it is time. Call now and then. `false` means a note is open
+    /// Backs up if it is time, and installs a catalog that was found. Call now
+    /// and then. `false` means a note is open
     /// and the call should be repeated soon.
     pub fn tick(&mut self) -> bool {
         // Reads everything, so not while a customer waits.
@@ -882,7 +898,8 @@ impl App {
                 Err(e) => format!("Pemeriksaan harian gagal. {}", message(&e)),
             };
         }
-        match self.core.backup_due() {
+        let settled = self.install_found();
+        let backed_up = match self.core.backup_due() {
             Ok(false) => true,
             Ok(true) if !self.cart.lines().is_empty() => false,
             Ok(true) => {
@@ -893,7 +910,8 @@ impl App {
                 self.backup_failure = format!("Backup gagal. {}", message(&e));
                 true
             }
-        }
+        };
+        settled && backed_up
     }
 
     /// Returns what the cashier should be told before the program ends.
@@ -1424,7 +1442,7 @@ impl App {
                 self.core.log(s, "sale.cleared", &detail)?;
             }
             Intent::QuickAdd { name, price } => {
-                if let Dialog::QuickAdd { barcode } = self.dialog.clone() {
+                if let Dialog::QuickAdd { barcode, .. } = self.dialog.clone() {
                     return self.save_product(
                         s,
                         None,
@@ -1600,6 +1618,10 @@ impl App {
                 let path = self.core.save_template(&self.output_dir())?;
                 self.notice = format!("Templat disimpan: {}", path.display());
             }
+            Intent::ExportProducts => {
+                let path = self.core.export_products(s, &self.output_dir())?;
+                self.notice = format!("Disimpan: {}", path.display());
+            }
             Intent::Search(query) => {
                 if !query.trim().is_empty() {
                     self.only_low = false;
@@ -1708,7 +1730,11 @@ impl App {
             Scan::Found(unit) => Ok(vec![self.add(unit)]),
             Scan::Unknown(code) => {
                 if code.bytes().all(|b| b.is_ascii_digit()) {
-                    self.dialog = Dialog::QuickAdd { barcode: code };
+                    let known = self.core.catalog_entry(&code);
+                    self.dialog = Dialog::QuickAdd {
+                        barcode: code,
+                        name: known.map(|e| e.name).unwrap_or_default(),
+                    };
                 } else {
                     self.open_search(code)?;
                 }
@@ -1744,7 +1770,11 @@ impl App {
     fn escape(&mut self) {
         self.dialog = match std::mem::take(&mut self.dialog) {
             Dialog::ConfirmZeroPrice => match self.unconfirmed.take().and_then(|u| u.quick_add) {
-                Some(barcode) => Dialog::QuickAdd { barcode },
+                // The window still has the name that was typed.
+                Some(barcode) => Dialog::QuickAdd {
+                    barcode,
+                    name: String::new(),
+                },
                 None => Dialog::None,
             },
             Dialog::None if !self.cart.lines().is_empty() => Dialog::ConfirmClear,
@@ -1805,6 +1835,7 @@ impl App {
         self.dialog = match &product.quick_add {
             Some(barcode) => Dialog::QuickAdd {
                 barcode: barcode.clone(),
+                name: product.name.clone(),
             },
             None => Dialog::None,
         };
@@ -1846,12 +1877,10 @@ impl App {
     }
 
     fn refresh_products(&mut self) -> Result<(), CoreError> {
-        let low = self.core.low_stock()?;
-        self.low_count = low.len();
-        self.products = if self.only_low {
-            low
-        } else {
-            self.core.search(&self.product_query)?
+        self.low_count = self.core.low_count()?;
+        self.products = match self.only_low {
+            true => self.core.low_stock()?,
+            false => self.core.search(&self.product_query)?,
         };
         Ok(())
     }
@@ -1862,6 +1891,7 @@ mod cash;
 mod corrections;
 mod customers;
 mod form;
+mod goods;
 mod import;
 mod notes;
 mod office;
