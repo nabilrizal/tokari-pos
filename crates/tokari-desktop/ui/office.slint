@@ -201,10 +201,13 @@ component Slot inherits VerticalLayout {
     }
     if root.field.options.length > 0: Choice {
         property <bool> want: root.want-focus;
+        property <int> again: root.again;
         options: root.field.options;
         start: root.field.chosen;
         label: root.field.label;
         changed want => { if (self.want) { self.take-focus(); } }
+        // A screen reader that presses the button takes the focus with it.
+        changed again => { if (self.want) { self.take-focus(); } }
         chosen(text) => { root.edited(text); }
         accepted => { root.accepted(); }
         entered => { root.entered(); }

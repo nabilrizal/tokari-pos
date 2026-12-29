@@ -2364,8 +2364,16 @@ fn columns_are_chosen_from_the_keyboard() {
     ui.enter();
     assert_ne!(ui.ui.get_error(), "");
     assert!(bottom_margin_is_clear(&ui), "with an error");
-    // The keys are on the first field again after what was refused.
-    assert_eq!(ui.ui.get_dialog(), "form");
+    // The keys are still on the last field after what was refused.
+    let chosen = |ui: &Ui, field: usize| ui.ui.get_form_values().row_data(field).unwrap();
+    ui.key(Key::RightArrow);
+    assert_eq!(chosen(&ui, 7), "A: No");
+    ui.key(Key::LeftArrow);
+    let refusals = ui.ui.get_refusals();
+    ui.click(792.0, 490.0);
+    assert_eq!(ui.ui.get_refusals(), refusals + 1, "the button was hit");
+    ui.key(Key::RightArrow);
+    assert_eq!(chosen(&ui, 7), "A: No", "after a click on the button");
 }
 
 #[test]

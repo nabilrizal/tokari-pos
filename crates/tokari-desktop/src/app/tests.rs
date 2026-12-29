@@ -2667,7 +2667,7 @@ fn many_prices_change_after_a_preview_and_come_back() {
     assert_eq!(office(&app).title, "Ubah massal");
     assert_eq!(office(&app).rows[0][3], "2");
     assert!(
-        app.view().notice.contains("2 barang diubah"),
+        app.view().notice.contains("2 harga diubah"),
         "{}",
         app.view().notice
     );

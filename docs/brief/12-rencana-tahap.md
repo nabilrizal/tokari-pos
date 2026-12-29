@@ -100,9 +100,9 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 
 ## M5 - Produk, pembelian, stok, laporan
 
-- [ ] Kelola produk, ubah massal, riwayat harga (kategori dan riwayat harga selesai di 0.9.0)
-- [ ] Impor dan ekspor Excel dengan laporan baris gagal (impor selesai di 0.3.0)
-- [ ] Label rak dan barcode sebagai PDF
+- [x] Kelola produk, ubah massal, riwayat harga (0.9.0, ubah massal di 0.10.0, gambar produk ditunda)
+- [x] Impor dan ekspor Excel dengan laporan baris gagal (0.3.0, pilihan kolom dan ekspor di 0.10.0)
+- [x] Label rak dan barcode sebagai PDF (0.10.0, belum dicoba dengan scanner fisik)
 - [x] Barang masuk, diskon bertingkat, bonus, utang supplier (0.4.0 dan 0.9.0)
 - [x] Opname, penyesuaian, kartu stok, stok minimum (0.4.0, opname penuh di 0.9.0)
 - [x] Laporan P0 (LAP-01 s.d. 06, 11) dan biaya operasional (0.9.0)
@@ -112,11 +112,11 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 ## M6 - Katalog produk
 
 - [ ] Tetapkan sumber data dan dapatkan izin tertulis
-- [ ] Skema katalog, terpisah dari data toko
-- [ ] Alat input untuk kurator dengan validasi digit cek
-- [ ] CatalogBuilder: paket penuh, delta, hash, tanda tangan
-- [ ] Pemasangan atomik, rollback, dan update lewat flashdisk
-- [ ] Alur barcode asing: isi nama + harga
+- [x] Skema katalog, terpisah dari data toko (0.10.0)
+- [x] Alat input untuk kurator dengan validasi digit cek (0.10.0, lewat CSV)
+- [x] CatalogBuilder: paket penuh, delta, hash, tanda tangan (0.10.0)
+- [x] Pemasangan atomik, rollback, dan update lewat flashdisk (0.10.0)
+- [x] Alur barcode asing: isi nama + harga (0.10.0)
 - [ ] Isi awal dari barang yang benar-benar dijual toko pilot
 
 **Syarat lanjut**

@@ -32,19 +32,23 @@ perlu server, browser, atau runtime tambahan.
 |---|---|
 | ![Faktur supplier](docs/screenshots/pembelian.png) | ![Laba rugi](docs/screenshots/laba-rugi.png) |
 
+| Label rak | Ubah harga massal |
+|---|---|
+| ![Daftar label](docs/screenshots/label.png) | ![Pratinjau ubah harga](docs/screenshots/ubah-massal.png) |
+
 ![Kelola produk](docs/screenshots/produk.png)
 
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.9.0-setup.exe`.
+   unduh `tokari-pos-0.10.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.9.0-setup.exe
+   Get-FileHash .\tokari-pos-0.10.0-setup.exe
    ```
 
 4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
@@ -81,11 +85,14 @@ Butuh Windows 10 atau 11 64-bit.
 - Log audit berantai (SHA-256)
 - Laporan harian dan 15 laporan lain, bisa dibuka sampai ke notanya, dengan ekspor Excel, PDF, dan CSV
 - Pemeriksaan harian stok, utang, dan kas terhadap catatannya
-- Impor barang dari Excel atau CSV
+- Impor barang dari Excel atau CSV dengan pilihan kolom, dan ekspor semua barang ke Excel
+- Label rak, stiker barcode, dan label promo sebagai PDF A4, serta barcode toko untuk barang tanpa barcode
+- Ubah harga, kategori, merek, atau rak banyak barang sekaligus, dengan pratinjau dan pembatalan
+- Katalog barcode: nama barang baru terisi sendiri saat discan. Isinya baru empat barang
 - Backup otomatis, folder tambahan di flashdisk atau disk lain, dan pemulihan
 - Penyimpanan nota dalam satu transaksi: tersimpan utuh atau tidak sama sekali
 
-Belum ada: pesanan ke supplier (PO), konsinyasi, kedaluwarsa, promo berjadwal, barcode timbangan, dan katalog barang. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
+Belum ada: pesanan ke supplier (PO), konsinyasi, kedaluwarsa, promo berjadwal, barcode timbangan, dan gambar produk. Lihat [rencana sampai 1.0](docs/rencana-1.0.md).
 
 ## Tombol
 
@@ -112,7 +119,7 @@ Belum ada: pesanan ke supplier (PO), konsinyasi, kedaluwarsa, promo berjadwal, b
 | Esc | Tutup dialog, atau kosongkan nota |
 | Ctrl+S | Simpan struk sebagai PDF |
 | Ctrl+K | Kas (di layar jual) |
-| Ctrl+O | Toko: pembelian, supplier, biaya, opname, dan laporan (di layar jual) |
+| Ctrl+O | Toko: pembelian, supplier, biaya, opname, label, ubah massal, katalog, dan laporan (di layar jual) |
 | Ctrl+P | Produk (Ctrl+N: produk baru) |
 | Ctrl+D | Rincian barang: kategori, penyesuaian, modal, dan riwayat harga, untuk produk yang sedang dibuka |
 | Ctrl+M | Barang masuk, untuk produk yang sedang dibuka |
@@ -122,6 +129,7 @@ Belum ada: pesanan ke supplier (PO), konsinyasi, kedaluwarsa, promo berjadwal, b
 | Ctrl+G | Harga khusus, untuk produk yang sedang dibuka |
 | Ctrl+T | Daftar stok menipis (di layar Produk) |
 | Ctrl+I | Impor barang (di layar Produk) |
+| Ctrl+E | Ekspor semua barang ke Excel (di layar Produk) |
 | Ctrl+R | Laporan harian (panah kiri dan kanan: ganti hari, Ctrl+F: cari nota, Ctrl+E: ekspor) |
 | Ctrl+, | Pengaturan |
 | Ctrl+L | Keluar ke layar login |
@@ -134,19 +142,27 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 | Isi | Lokasi |
 |---|---|
 | Database toko | `%LOCALAPPDATA%\TokariPOS\tokari.db` |
+| Katalog barcode | `%LOCALAPPDATA%\TokariPOS\katalog.db` |
 | Backup otomatis | `%LOCALAPPDATA%\TokariPOS\backup\` |
 | Catatan galat | `%LOCALAPPDATA%\TokariPOS\log\` |
 | Struk PDF | `Documents\Tokari\struk\` |
 | Laporan (Excel, PDF, CSV) | `Documents\Tokari\laporan\` |
-| Templat dan daftar gagal impor | `Documents\Tokari\` |
+| Label (PDF) | `Documents\Tokari\label\` |
+| Ekspor barang, templat, dan daftar gagal impor | `Documents\Tokari\` |
 
-Aplikasi tidak mengirim data ke mana pun. Bila folder `Documents` Anda
+Aplikasi tidak mengirim data toko ke mana pun. Satu-satunya sambungan internet
+adalah mengunduh pembaruan katalog dari GitHub, dan itu hanya bila Anda menekan
+tombolnya atau mengizinkannya. Bila folder `Documents` Anda
 disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
 Uninstall tidak menghapus database.
 
 ## Impor barang
 
-Di layar Produk, pilih **Unduh templat Excel**, isi, lalu tekan **Ctrl+I**.
+Di layar Produk, pilih **Templat Excel**, isi, lalu tekan **Ctrl+I**. Berkas dari
+program lain juga bisa: bila judul kolomnya tidak dikenal, Tokari menanyakan
+kolom mana yang berisi nama, harga, dan seterusnya.
+
+![Pilihan kolom](docs/screenshots/impor-kolom.png)
 
 | Kolom | Isi |
 |---|---|
@@ -155,10 +171,63 @@ Di layar Produk, pilih **Unduh templat Excel**, isi, lalu tekan **Ctrl+I**.
 | `barcode` | Boleh kosong. Format kolomnya sebagai teks supaya Excel tidak memotong angkanya |
 | `stok` | Boleh kosong. Jumlah pcs yang ada sekarang, hanya untuk barang baru |
 | `modal` | Boleh kosong. Harga beli per pcs, hanya untuk barang baru |
+| `satuan besar`, `isi`, `harga satuan besar`, `barcode satuan besar` | Boleh kosong, contoh `dus`, `40`, `130000` |
+| `kategori`, `merek`, `rak`, `stok minimum`, `alias` | Boleh kosong |
 
 Sebelum disimpan, layar menampilkan berapa barang yang baru, dilewati, dan
-gagal, beserta harga yang berubah. Barang yang sudah ada dilewati, kecuali Anda menekan Ctrl+U untuk memperbarui
-nama, harga, dan barcodenya. Satuan besar belum bisa diimpor.
+gagal, beserta harga yang berubah. Barang yang sudah ada dilewati, kecuali Anda
+menekan Ctrl+U untuk memperbaruinya. Stok dan modal barang lama tidak pernah
+diubah oleh impor.
+
+**Ctrl+E** menulis semua barang ke Excel dengan kolom yang sama, jadi berkasnya
+bisa diubah lalu diimpor lagi.
+
+## Label dan barcode
+
+Tekan **Ctrl+O**, pilih **Label dan barcode**. Scan barangnya satu per satu, atau
+tekan **Ctrl+T** untuk mengambil semua barang, satu kategori, merek, atau rak, atau
+yang baru dan harganya berubah. Enter mengubah jumlah labelnya.
+
+**Ctrl+S** menyimpan PDF A4 dalam salah satu ukuran:
+
+| Ukuran | Per lembar | Isi |
+|---|---|---|
+| Rak, 70 x 37 mm | 24 | Nama, harga, barcode, dan rak |
+| Barcode, 38 x 21 mm | 65 | Nama, barcode, dan harga kecil |
+| Promo, 105 x 74 mm | 8 | Nama dan harga besar, barcode, dan rak |
+
+Lembar stiker yang sudah terpakai sebagian bisa dilanjutkan dengan **Mulai dari
+label ke-**. Saat mencetak, pilih ukuran asli atau 100%.
+
+Barang tanpa barcode bisa diberi barcode toko dengan **Ctrl+K**. Nomornya berawalan
+29 dan hanya berlaku di toko Anda.
+
+## Ubah massal
+
+Di menu Toko, pilih **Ubah massal**, lalu **Ctrl+N**. Tentukan barangnya, lalu
+perubahannya: naik atau turun `5%` atau `500`, atau pindah kategori, merek, atau
+rak. Harga baru bisa dibulatkan ke kelipatan 100, 500, atau 1.000. Saat naik
+dibulatkan ke atas, saat turun ke bawah.
+
+Tidak ada yang tersimpan sebelum Anda melihat pratinjaunya. Persen berlaku untuk
+semua satuan, rupiah hanya untuk satuan dasar. Harga grosir dan harga khusus tidak
+ikut berubah. **Ctrl+B** membatalkan perubahan; barang yang sudah diubah lagi
+sesudahnya dibiarkan.
+
+## Katalog barcode
+
+Saat barcode yang belum terdaftar discan, namanya terisi dari katalog bila ada, dan
+Anda tinggal mengetik harga. Cocokkan namanya dengan barangnya.
+
+**Katalog bawaannya baru berisi empat barang.** Barcode hanya dimasukkan bila
+sumbernya bisa ditunjukkan, dan daftar berizin untuk barang Indonesia belum ada.
+Cara menambah isinya ada di [panduan kurator](katalog/README.md).
+
+Halaman **Katalog barcode** di menu Toko memeriksa pembaruan (**Ctrl+U**), memasang
+paket dari flashdisk (**Ctrl+N**), atau kembali ke versi sebelumnya (**Ctrl+B**).
+Pemeriksaan otomatis sekali sehari mati sampai Anda menyalakannya dengan **Ctrl+I**.
+Paket yang tanda tangannya tidak cocok ditolak, dan pembaruan tidak pernah mengubah
+harga atau stok toko.
 
 ## Pengguna dan izin
 
@@ -340,7 +409,8 @@ Daftar masalah yang sudah diketahui ada di
   tiruan). Printer biasa sudah diuji dengan Epson L3210
 - Laci uang fisik. Perintah bukanya mengikuti ESC/POS, tetapi belum pernah
   dikirim ke laci sungguhan
-- Scanner barcode fisik dan layar sentuh
+- Scanner barcode fisik dan layar sentuh. Label Tokari terbaca oleh pembaca
+  barcode perangkat lunak, belum dicoba dicetak lalu discan
 - Pemasangan di Windows bersih (di PC pengembang: pasang, jual, dan copot sudah lulus)
 - PC dengan RAM 4 GB
 - Cabut listrik saat menyimpan (yang sudah diuji: proses dimatikan paksa)
@@ -348,7 +418,7 @@ Daftar masalah yang sudah diketahui ada di
 ## Teknologi
 
 Rust, [Slint](https://slint.dev) untuk tampilan native, SQLite (mode WAL),
-Argon2id untuk PIN, `krilla` untuk PDF, dan Inno Setup untuk installer.
+Argon2id untuk PIN, Ed25519 untuk paket katalog, `krilla` untuk PDF, dan Inno Setup untuk installer.
 
 | Crate | Tugas |
 |---|---|
@@ -357,6 +427,7 @@ Argon2id untuk PIN, `krilla` untuk PDF, dan Inno Setup untuk installer.
 | `tokari-print` | Susun struk, ESC/POS, PDF |
 | `tokari-devices` | Printer Windows dan LAN |
 | `tokari-sheet` | Baca dan tulis Excel dan CSV |
+| `tokari-catalog` | Katalog barcode, paket bertanda tangan, dan alat kuratornya |
 | `tokari-core` | Alur: login, produk, jual, cetak |
 | `tokari-desktop` | Layar dan aplikasi |
 
@@ -395,6 +466,8 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.7.0](docs/superpowers/specs/2026-12-29-tokari-0.7.0-design.md)
 - [Rancangan 0.8.0](docs/superpowers/specs/2026-12-29-tokari-0.8.0-design.md)
 - [Rancangan 0.9.0](docs/superpowers/specs/2026-12-29-tokari-0.9.0-design.md)
+- [Rancangan 0.10.0](docs/superpowers/specs/2026-12-29-tokari-0.10.0-design.md)
+- [Panduan kurator katalog](katalog/README.md)
 - [Rencana sampai 1.0](docs/rencana-1.0.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)
 - [Keputusan teknis](docs/decisions/)

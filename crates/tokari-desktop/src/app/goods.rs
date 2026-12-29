@@ -63,6 +63,18 @@ pub(super) struct Updates {
     failure: String,
 }
 
+fn counted(n: usize) -> String {
+    format_rupiah(Money(n as i64))
+}
+
+/// What a bulk change changes; a box and a piece have a price each.
+fn kind(plan: &BulkPlan) -> &'static str {
+    match plan.field {
+        bulk::Field::Price => "harga",
+        _ => "barang",
+    }
+}
+
 fn names(options: &[(&str, Label)]) -> impl Iterator<Item = String> {
     options.iter().map(|(name, _)| name.to_string())
 }
@@ -106,7 +118,7 @@ impl Form {
             text("Mulai dari label ke-", (paper.used + 1).to_string()),
             pick("Garis potong", cut, usize::from(paper.guides)),
         ];
-        let title = format!("Simpan {count} label ke PDF");
+        let title = format!("Simpan {} label ke PDF", counted(count));
         Form::new(FormKind::LabelSheet, title, fields, "Simpan PDF")
             .hint("Saat mencetak pilih ukuran asli atau 100%, bukan Sesuaikan halaman.")
             .focus_first()
@@ -157,7 +169,7 @@ impl App {
         let count = self.label_total();
         report.table.period = match count {
             0 => String::new(),
-            n => format!("{} label", format_rupiah(Money(n as i64))),
+            n => format!("{} label", counted(n)),
         };
         report.table.note = match (count, bare) {
             (0, _) => "Scan barang satu per satu, atau tekan Ctrl+T untuk mengambil banyak \
@@ -165,7 +177,8 @@ impl App {
                 .into(),
             (_, 0) => "Enter mengubah jumlah label sebuah barang.".into(),
             (_, n) => format!(
-                "{n} barang belum punya barcode, jadi labelnya hanya berisi nama dan harga."
+                "{} barang belum punya barcode, jadi labelnya hanya berisi nama dan harga.",
+                counted(n)
             ),
         };
         report
@@ -213,7 +226,7 @@ impl App {
     }
 
     pub(super) fn bulk_page(&self) -> Result<Report, CoreError> {
-        let columns = ["Waktu", "Perubahan", "Oleh", "Barang", "Keadaan"];
+        let columns = ["Waktu", "Perubahan", "Oleh", "Jumlah", "Keadaan"];
         let mut report = table("Ubah massal", &columns);
         for change in self.core.bulk_changes()? {
             let cells = vec![
@@ -241,7 +254,7 @@ impl App {
             columns.push("Catatan");
         }
         let mut report = table(&plan.title, &columns);
-        report.table.period = format!("{} akan berubah", plan.items.len());
+        report.table.period = format!("{} {} akan berubah", counted(plan.items.len()), kind(plan));
         let value = |text: &str| match parse_amount(text) {
             Some(n) if prices => Cell::Money(Money(n)),
             _ => Cell::text(text),
@@ -262,7 +275,7 @@ impl App {
         let mut note = vec!["Belum disimpan.".to_string()];
         let mut say = |n: usize, what: &str| {
             if n > 0 {
-                note.push(format!("{n} {what}"));
+                note.push(format!("{} {what}", counted(n)));
             }
         };
         say(losses, "harga jatuh di bawah modal.");
@@ -389,8 +402,9 @@ impl App {
                 let rows = &self.office.labels.rows;
                 let bare = rows.iter().filter(|(r, _)| r.barcode.is_none()).count();
                 let title = format!(
-                    "Beri barcode toko untuk {bare} barang yang belum punya? Barcode ini hanya \
-                     berlaku di toko Anda."
+                    "Beri barcode toko untuk {} barang yang belum punya? Barcode ini hanya \
+                     berlaku di toko Anda.",
+                    counted(bare)
                 );
                 self.confirm(Doubt::GiveBarcodes, title, "Beri barcode");
             }
@@ -414,8 +428,9 @@ impl App {
                         return Err(CoreError::InvalidInput("Perubahan ini sudah dibatalkan."));
                     }
                     let title = format!(
-                        "Batalkan \"{}\"? {} barang kembali seperti sebelumnya.",
-                        change.title, change.items
+                        "Batalkan \"{}\"? Isinya {} perubahan.",
+                        change.title,
+                        counted(change.items)
                     );
                     let id = change.id.clone();
                     self.confirm(Doubt::UndoBulk(id), title, "Batalkan perubahan");
@@ -436,9 +451,14 @@ impl App {
                 let losses = plan.items.iter().filter(|i| i.loss).count();
                 let warning = match losses {
                     0 => String::new(),
-                    n => format!(" {n} di antaranya jadi di bawah modal."),
+                    n => format!(" {} di antaranya jadi di bawah modal.", counted(n)),
                 };
-                let title = format!("{}: ubah {}?{warning}", plan.title, plan.items.len());
+                let title = format!(
+                    "{}: ubah {} {}?{warning}",
+                    plan.title,
+                    counted(plan.items.len()),
+                    kind(plan)
+                );
                 self.confirm(Doubt::RunBulk, title, "Simpan");
             }
             (Page::Catalog(_), "u") => {
@@ -484,7 +504,7 @@ impl App {
                 let given = self.core.give_barcodes(s, &units)?;
                 self.refresh_labels()?;
                 self.rebuild(s)?;
-                self.notice = format!("{given} barang sekarang punya barcode toko.");
+                self.notice = format!("{} barang sekarang punya barcode toko.", counted(given));
             }
             Doubt::DropLabels => {
                 self.office.labels.rows.clear();
@@ -504,7 +524,11 @@ impl App {
                 // To the changes made before, now with this one on top.
                 self.back(s)?;
                 self.office_select(0);
-                self.notice = format!("{} barang diubah.", plan.items.len() - missed);
+                self.notice = format!(
+                    "{} {} diubah.",
+                    counted(plan.items.len() - missed),
+                    kind(&plan)
+                );
                 if missed > 0 {
                     self.notice.push_str(&format!(
                         " {missed} dilewati karena sudah diubah sejak pratinjau."
@@ -515,7 +539,7 @@ impl App {
             Doubt::UndoBulk(id) => {
                 let undone = self.core.undo_bulk(s, &id)?;
                 self.rebuild(s)?;
-                self.notice = format!("{} barang kembali seperti semula.", undone.back);
+                self.notice = format!("{} perubahan dikembalikan.", counted(undone.back));
                 if undone.left > 0 {
                     self.notice.push_str(&format!(
                         " {} dibiarkan karena sudah diubah lagi.",
@@ -653,7 +677,7 @@ impl App {
                 let new = rows.into_iter().filter(|r| !known.contains(&r.unit_id));
                 list.extend(new.map(|r| (r, 1)));
                 let added = list.len() - before;
-                self.form_done(s, format!("{added} barang ditambahkan."))?;
+                self.form_done(s, format!("{} barang ditambahkan.", counted(added)))?;
             }
             FormKind::LabelCount(unit) => {
                 const COUNT: &str = "Isi jumlah label 1 sampai 500.";

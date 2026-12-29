@@ -1,5 +1,28 @@
 # Catatan perubahan
 
+## 0.10.0 - 2026-12-29
+
+- Label rak, stiker barcode, dan label promo sebagai PDF A4. Barangnya discan
+  satu per satu, diambil per kategori, merek, atau rak, atau yang harganya baru
+  berubah. Lembar stiker yang terpakai sebagian bisa dilanjutkan
+- Barcode toko untuk barang yang tidak punya barcode
+- Ubah massal: naikkan atau turunkan harga, atau pindahkan kategori, merek, dan
+  rak banyak barang sekaligus. Hasilnya dilihat dulu, dan bisa dibatalkan
+- Katalog barcode: nama, kategori, merek, dan satuan barang yang belum terdaftar
+  terisi sendiri saat discan. Isi awalnya baru empat barang
+- Paket katalog bertanda tangan, dipasang lewat unduhan atau berkas, dan bisa
+  dikembalikan ke versi sebelumnya. Harga dan stok toko tidak tersentuh
+- Impor menanyakan kolomnya bila judulnya tidak dikenal, dan sekarang memuat
+  satuan besar, kategori, merek, rak, stok minimum, dan nama lain
+- Ekspor semua barang ke Excel (Ctrl+E di Produk)
+- Barcode 11 angka yang ditulis sebagai teks di Excel tidak lagi diberi angka 0
+- Impor mengenali barang yang dulu dimasukkan tanpa barcode, jadi tidak ditambahkan
+  dua kali
+- Tulisan "Mengimpor" tidak lagi hilang sebelum impornya selesai
+- Jumlah di tombol Stok menipis tidak lagi berhenti di 200
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.9.0 tidak bisa membuka data 0.10.0
+
 ## 0.9.0 - 2026-12-29
 
 - Menu Toko (Ctrl+O): pembelian, supplier, biaya, opname, dan semua laporan
