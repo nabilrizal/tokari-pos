@@ -1,9 +1,10 @@
 //! Draws everything larger, for those who cannot read small letters.
 
 use std::cell::Cell;
+use std::time::Duration;
 
 use slint::platform::WindowEvent;
-use slint::{ComponentHandle, Window};
+use slint::{ComponentHandle, Timer, Window};
 use tokari_core::{Display, ZOOMS};
 
 use crate::ui::{MainWindow, Theme};
@@ -63,16 +64,30 @@ pub fn apply(ui: &MainWindow, display: Display, screen: Option<(u32, u32)>) -> b
         true => format!("Di layar ini paling besar {zoom}%.").into(),
         false => Default::default(),
     });
-    let size = window.size();
-    let cut = (size.width as f32) < LEAST.0 * next || (size.height as f32) < LEAST.1 * next;
-    if changed && cut && !all {
-        window.set_maximized(true);
+    if changed && !all {
+        // The window settles into the new scale first; Slint would undo this.
+        let weak = ui.as_weak();
+        Timer::single_shot(Duration::from_millis(150), move || {
+            if let Some(ui) = weak.upgrade() {
+                make_room(ui.window());
+            }
+        });
     }
     let taken = all && (changed || set == 0.0) && !window.is_fullscreen();
     if taken {
         window.set_fullscreen(true);
     }
     taken
+}
+
+/// Takes the whole screen if something would be cut off.
+fn make_room(window: &Window) {
+    let size = window.size().to_logical(window.scale_factor());
+    if size.width + 0.5 < LEAST.0 || size.height + 0.5 < LEAST.1 {
+        // Said again even if Slint believes it is so already.
+        window.set_maximized(false);
+        window.set_maximized(true);
+    }
 }
 
 fn rescale(window: &Window, scale_factor: f32) {

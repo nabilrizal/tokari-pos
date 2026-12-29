@@ -36,6 +36,10 @@ perlu server, browser, atau runtime tambahan.
 |---|---|
 | ![Daftar label](docs/screenshots/label.png) | ![Pratinjau ubah harga](docs/screenshots/ubah-massal.png) |
 
+| Latihan jualan | Panduan (F1) |
+|---|---|
+| ![Latihan jualan](docs/screenshots/latihan.png) | ![Panduan di aplikasi](docs/screenshots/panduan.png) |
+
 ![Kelola produk](docs/screenshots/produk.png)
 
 ## Unduh dan pasang
