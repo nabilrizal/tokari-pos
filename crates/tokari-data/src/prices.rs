@@ -224,6 +224,50 @@ pub fn set_tax(conn: &Connection, new: &TaxRate) -> Result<(), DataError> {
     Ok(())
 }
 
+fn record(
+    conn: &Connection,
+    unit_id: &str,
+    old: Money,
+    new: Money,
+    by: By,
+) -> Result<(), DataError> {
+    conn.prepare_cached(
+        "INSERT INTO price_change (id, product_unit_id, at, user_id, old, new)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )?
+    .execute((
+        Uuid::now_v7().to_string(),
+        unit_id,
+        stamp(by.now),
+        by.user_id,
+        old.0,
+        new.0,
+    ))?;
+    Ok(())
+}
+
+/// Changes the price of a unit in use that still costs `old`. `false` if it
+/// does not.
+pub fn change(
+    conn: &Connection,
+    unit_id: &str,
+    old: Money,
+    new: Money,
+    by: By,
+) -> Result<bool, DataError> {
+    let changed = conn
+        .prepare_cached(
+            "UPDATE product_unit SET sell_price = ?3
+             WHERE id = ?1 AND sell_price = ?2 AND archived = 0
+               AND product_id IN (SELECT id FROM product WHERE archived = 0)",
+        )?
+        .execute((unit_id, old.0, new.0))?;
+    if changed > 0 {
+        record(conn, unit_id, old, new, by)?;
+    }
+    Ok(changed > 0)
+}
+
 /// Runs `change` on a product and keeps the old price of each unit it alters.
 pub fn tracked<T>(
     conn: &Connection,
@@ -238,18 +282,7 @@ pub fn tracked<T>(
             continue;
         };
         if old.price != unit.price {
-            conn.execute(
-                "INSERT INTO price_change (id, product_unit_id, at, user_id, old, new)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                (
-                    Uuid::now_v7().to_string(),
-                    &unit.id,
-                    stamp(by.now),
-                    by.user_id,
-                    old.price.0,
-                    unit.price.0,
-                ),
-            )?;
+            record(conn, &unit.id, old.price, unit.price, by)?;
         }
     }
     Ok(done)

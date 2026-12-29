@@ -1,9 +1,9 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Row, ToSql, params_from_iter};
-use tokari_domain::{Money, Qty, Typed, UnitCost};
+use tokari_domain::{Money, Qty, Typed, UnitCost, shop_barcode};
 use uuid::Uuid;
 
-use crate::DataError;
+use crate::{DataError, settings};
 
 /// `barcode` must already be normalized.
 #[derive(Debug, Clone)]
@@ -384,13 +384,130 @@ pub enum Label {
     Shelf,
 }
 
+impl Label {
+    pub(crate) fn column(self) -> &'static str {
+        match self {
+            Label::Category => "category",
+            Label::Brand => "brand",
+            Label::Shelf => "shelf",
+        }
+    }
+}
+
+/// Moves a product that is still at `old`. `false` if it is not.
+pub fn set_label(
+    conn: &Connection,
+    product_id: &str,
+    label: Label,
+    old: &str,
+    new: &str,
+) -> Result<bool, DataError> {
+    let column = label.column();
+    let changed = conn
+        .prepare_cached(&format!(
+            "UPDATE product SET {column} = ?3 WHERE id = ?1 AND {column} = ?2 AND archived = 0"
+        ))?
+        .execute((product_id, old, new))?;
+    Ok(changed > 0)
+}
+
+/// Which goods are meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Goods {
+    All,
+    In(Label, String),
+    /// New, or with a new price, since then.
+    ChangedSince(DateTime<Utc>),
+    Unit(String),
+}
+
+/// One unit of a product, for work on many at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoodsRow {
+    pub product_id: String,
+    pub unit_id: String,
+    pub name: String,
+    pub unit_name: String,
+    pub is_base: bool,
+    /// Base units in it.
+    pub size: u32,
+    pub price: Money,
+    /// Of a base unit.
+    pub average: Option<UnitCost>,
+    pub category: String,
+    pub brand: String,
+    pub shelf: String,
+    pub barcode: Option<String>,
+    /// Has other prices, by quantity or customer.
+    pub offers: bool,
+}
+
+/// Every unit in use of the goods, by name.
+pub fn goods(conn: &Connection, wanted: &Goods) -> Result<Vec<GoodsRow>, DataError> {
+    let (filter, value) = match wanted {
+        Goods::All => ("?1 = ?1".into(), String::new()),
+        Goods::In(label, text) => (format!("p.{} = ?1", label.column()), text.clone()),
+        Goods::ChangedSince(at) => (
+            "(p.created_at >= ?1 OR u.id IN
+              (SELECT product_unit_id FROM price_change WHERE at >= ?1))"
+                .into(),
+            stamp(*at),
+        ),
+        Goods::Unit(id) => ("u.id = ?1".into(), id.clone()),
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.id, u.id, p.name, u.name, u.is_base, u.factor_milli, u.sell_price,
+                p.avg_cost_e4, p.category, p.brand, p.shelf,
+                (SELECT barcode FROM product_barcode WHERE product_unit_id = u.id
+                 ORDER BY extra, rowid LIMIT 1),
+                EXISTS (SELECT 1 FROM unit_price WHERE product_unit_id = u.id)
+         FROM product_unit u JOIN product p ON p.id = u.product_id
+         WHERE p.archived = 0 AND u.archived = 0 AND {filter}
+         ORDER BY p.name COLLATE NOCASE, p.id, u.is_base DESC, u.factor_milli, u.rowid"
+    ))?;
+    let rows = stmt.query_map([value], |r| {
+        Ok(GoodsRow {
+            product_id: r.get(0)?,
+            unit_id: r.get(1)?,
+            name: r.get(2)?,
+            unit_name: r.get(3)?,
+            is_base: r.get(4)?,
+            size: (r.get::<_, i64>(5)? / 1000) as u32,
+            price: Money(r.get(6)?),
+            average: r.get::<_, Option<i64>>(7)?.map(UnitCost),
+            category: r.get(8)?,
+            brand: r.get(9)?,
+            shelf: r.get(10)?,
+            barcode: r.get(11)?,
+            offers: r.get(12)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Gives a unit without a barcode a number of the shop's own.
+pub fn give_shop_barcode(conn: &Connection, unit_id: &str) -> Result<String, DataError> {
+    // Counted here and not by what is in use: the number of something that is
+    // gone may still be on a shelf.
+    const LAST: &str = "shop_barcode";
+    let mut n: u32 = settings::get(conn, LAST)?
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
+    let code = loop {
+        n = n.checked_add(1).ok_or(DataError::NotFound)?;
+        let code = shop_barcode(n);
+        if owner(conn, &code)?.is_none() {
+            break code;
+        }
+    };
+    settings::set(conn, LAST, &n.to_string())?;
+    set_barcode(conn, unit_id, Some(&code))?;
+    Ok(code)
+}
+
 /// Those in use, by name.
 pub fn labels(conn: &Connection, label: Label) -> Result<Vec<String>, DataError> {
-    let column = match label {
-        Label::Category => "category",
-        Label::Brand => "brand",
-        Label::Shelf => "shelf",
-    };
+    let column = label.column();
     let mut stmt = conn.prepare(&format!(
         "SELECT DISTINCT {column} FROM product WHERE archived = 0 AND {column} <> ''
          ORDER BY {column} COLLATE NOCASE"

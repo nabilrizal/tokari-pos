@@ -86,3 +86,40 @@ fn new_database_needs_no_backup() {
     Db::open(&dir.path().join("tokari.db")).unwrap();
     assert!(!dir.path().join("tokari.db.bak-v0").exists());
 }
+
+#[test]
+fn a_shop_of_any_earlier_version_ends_up_like_a_new_one() {
+    let steps = [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/schema_v2.sql"),
+        include_str!("../src/schema_v3.sql"),
+        include_str!("../src/schema_v4.sql"),
+        include_str!("../src/schema_v5.sql"),
+        include_str!("../src/schema_v6.sql"),
+        include_str!("../src/schema_v7.sql"),
+    ];
+    assert_eq!(steps.len() as i64, SCHEMA_VERSION - 1);
+    let shape = |db: &Db| -> Vec<String> {
+        let mut stmt = db
+            .read()
+            .prepare("SELECT coalesce(sql, name) FROM sqlite_master ORDER BY name")
+            .unwrap();
+        stmt.query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let new = shape(&Db::open_in_memory().unwrap());
+    let dir = tempfile::tempdir().unwrap();
+    for version in 1..=steps.len() {
+        let path = dir.path().join(format!("v{version}.db"));
+        let old = rusqlite::Connection::open(&path).unwrap();
+        for step in &steps[..version] {
+            old.execute_batch(step).unwrap();
+        }
+        old.pragma_update(None, "user_version", version as i64)
+            .unwrap();
+        drop(old);
+        assert_eq!(shape(&Db::open(&path).unwrap()), new, "from {version}");
+    }
+}
