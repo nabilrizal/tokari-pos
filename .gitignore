@@ -5,3 +5,6 @@
 *.db-shm
 *.log
 /installer/output/
+
+# Signing keys never belong here.
+*.key

@@ -227,11 +227,7 @@ mod tests {
             })
             .collect();
         let (check, data) = values.split_last().unwrap();
-        let sum: u32 = data[0]
-            + (1..)
-                .zip(&data[1..])
-                .map(|(i, v)| i * v)
-                .sum::<u32>();
+        let sum: u32 = data[0] + (1..).zip(&data[1..]).map(|(i, v)| i * v).sum::<u32>();
         assert_eq!(sum % 103, *check);
         let mut pairs = data[0] == START_C;
         let mut text = String::new();
@@ -248,7 +244,14 @@ mod tests {
     #[test]
     fn anything_else_is_a_code_128_that_reads_back() {
         for code in [
-            "TK-01", "a b~", "7", "123", "1234", "12345", "18886008101050", "8886008101054",
+            "TK-01",
+            "a b~",
+            "7",
+            "123",
+            "1234",
+            "12345",
+            "18886008101050",
+            "8886008101054",
         ] {
             assert_eq!(read128(code), code);
         }

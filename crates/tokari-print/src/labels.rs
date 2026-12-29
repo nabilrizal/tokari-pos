@@ -165,7 +165,13 @@ impl Pen {
             found.push(crate::table::cut(&rest, fits));
         }
         for (i, line) in found.into_iter().enumerate() {
-            self.text(self.left, i as f32 * step + size * 0.8 / POINTS_PER_MM, size, true, line);
+            self.text(
+                self.left,
+                i as f32 * step + size * 0.8 / POINTS_PER_MM,
+                size,
+                true,
+                line,
+            );
         }
         self.y += step * lines as f32;
     }
@@ -221,7 +227,13 @@ impl Pen {
             }
             taken = (at + 2 * bars.quiet) as f32 * width;
             let middle = start + (at as f32 * width - text_width(code, size)) / 2.0;
-            self.text(middle.max(self.left), height + digits, size, false, code.into());
+            self.text(
+                middle.max(self.left),
+                height + digits,
+                size,
+                false,
+                code.into(),
+            );
         } else {
             let fits = (self.room / text_width("x", size)) as usize;
             let text = crate::table::cut(code, fits);
@@ -436,7 +448,12 @@ mod tests {
             for (name, code, price, unit) in [
                 ("Teh", "8886008101053", "500", ""),
                 (long, "8886008101053", "1.000.000.000", "renceng isi 6"),
-                ("Tanpaspasi".repeat(9).as_str(), "18886008101050", "3.500", "dus"),
+                (
+                    "Tanpaspasi".repeat(9).as_str(),
+                    "18886008101050",
+                    "3.500",
+                    "dus",
+                ),
                 (long, "KODE-YANG-SANGAT-PANJANG-SEKALI-0001", "3.500", ""),
                 (long, "", "3.500", ""),
             ] {
@@ -487,7 +504,10 @@ mod tests {
                     Mark::Text { .. } => None,
                 })
                 .fold(f32::MAX, f32::min);
-            assert!((THINNEST..=NORMAL + 0.001).contains(&thinnest), "{thinnest}");
+            assert!(
+                (THINNEST..=NORMAL + 0.001).contains(&thinnest),
+                "{thinnest}"
+            );
         }
         // Too long for its label: written out, not drawn unreadable.
         let long = "KODE-SANGAT-PANJANG-0001";
