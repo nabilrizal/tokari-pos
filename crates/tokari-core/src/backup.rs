@@ -168,7 +168,7 @@ impl Core {
     /// Whether four hours have passed, the clock no longer makes sense, or the
     /// chosen folder has never had a copy.
     pub fn backup_due(&self) -> Result<bool, CoreError> {
-        if self.needs_setup()? {
+        if self.practice || self.needs_setup()? {
             return Ok(false);
         }
         let now = self.clock.now();
@@ -229,6 +229,7 @@ impl Core {
     /// Copies the data into `local`, and into the chosen folder if there is
     /// one. Each copy is attempted whatever happens to the other.
     pub fn backup_now(&mut self, local: &Path) -> Result<BackupReport, CoreError> {
+        self.not_in_practice()?;
         let id = self.backup_id()?;
         let folder = self.backup_folder()?;
         // Counted from the files, so it keeps rising even after a restore.
@@ -303,6 +304,7 @@ impl Core {
         file: &Path,
         local: &Path,
     ) -> Result<Option<String>, CoreError> {
+        self.not_in_practice()?;
         let fresh = self.needs_setup()?;
         match session {
             Some(s) if !fresh => {

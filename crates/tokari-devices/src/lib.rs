@@ -4,13 +4,14 @@ mod failure;
 mod lan;
 mod page;
 mod spooler;
+mod twin;
 mod watch;
 
 use std::fmt;
 
 pub use lan::send_lan;
 pub use page::{send_page, send_page_to};
-pub use spooler::{send_windows, windows_printers};
+pub use spooler::{send_windows, stand_in, windows_printers};
 
 #[derive(Debug)]
 pub enum DeviceError {

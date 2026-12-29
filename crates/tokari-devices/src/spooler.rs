@@ -4,12 +4,14 @@ use std::time::Instant;
 
 use windows_sys::Win32::Graphics::Printing::{
     ClosePrinter, DOC_INFO_1W, EndDocPrinter, EndPagePrinter, EnumPrintersW, GetJobW, JOB_INFO_1W,
-    OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W,
-    StartDocPrinterW, StartPagePrinter, WritePrinter,
+    OpenPrinterW, PRINTER_ATTRIBUTE_WORK_OFFLINE, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL,
+    PRINTER_HANDLE, PRINTER_INFO_2W, PRINTER_INFO_4W, PRINTER_STATUS_OFFLINE, StartDocPrinterW,
+    StartPagePrinter, WritePrinter,
 };
 
 use crate::DeviceError;
 use crate::failure::recorded;
+use crate::twin::{Known, twin};
 use crate::watch::{PATIENCE, watch};
 
 /// Name of the job in the Windows queue.
@@ -123,14 +125,14 @@ pub fn send_windows(name: &str, bytes: &[u8]) -> Result<(), DeviceError> {
     follow(&printer, name, job, started)
 }
 
-/// Names of the printers installed for this user.
-pub fn windows_printers() -> Result<Vec<String>, DeviceError> {
-    let flags = PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS;
+/// Asks Windows for its printers as an array of the struct that `level` stands
+/// for. Returns the buffer, which starts with that many of them.
+fn enumerate(flags: u32, level: u32) -> Result<(Vec<u64>, usize), DeviceError> {
     let (mut needed, mut count) = (0u32, 0u32);
     // SAFETY: a null buffer of size 0 only asks for the size needed.
-    unsafe { EnumPrintersW(flags, null(), 4, null_mut(), 0, &mut needed, &mut count) };
+    unsafe { EnumPrintersW(flags, null(), level, null_mut(), 0, &mut needed, &mut count) };
     if needed == 0 {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), 0));
     }
     // u64 elements keep the buffer aligned for the structs written into it.
     let mut buffer = vec![0u64; (needed as usize).div_ceil(8)];
@@ -139,29 +141,74 @@ pub fn windows_printers() -> Result<Vec<String>, DeviceError> {
         EnumPrintersW(
             flags,
             null(),
-            4,
+            level,
             buffer.as_mut_ptr().cast(),
             needed,
             &mut needed,
             &mut count,
         )
     };
-    if ok == 0 {
-        return Err(failed("EnumPrinters"));
+    match ok {
+        0 => Err(failed("EnumPrinters")),
+        _ => Ok((buffer, count as usize)),
     }
-    // SAFETY: on success the buffer starts with `count` PRINTER_INFO_4W values
-    // whose names point to NUL-terminated strings inside the same buffer.
-    let names = unsafe {
-        std::slice::from_raw_parts(buffer.as_ptr().cast::<PRINTER_INFO_4W>(), count as usize)
+}
+
+/// # Safety
+/// `text` is null or points to a NUL-terminated string.
+unsafe fn text_at(text: *const u16) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    let mut len = 0;
+    // SAFETY: the caller vouches for every unit up to the NUL.
+    unsafe {
+        while *text.add(len) != 0 {
+            len += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, len))
+    }
+}
+
+/// Names of the printers installed for this user.
+pub fn windows_printers() -> Result<Vec<String>, DeviceError> {
+    let (buffer, count) = enumerate(PRINTER_ENUM_LOCAL | PRINTER_ENUM_CONNECTIONS, 4)?;
+    // SAFETY: the buffer starts with `count` PRINTER_INFO_4W values whose names
+    // point to NUL-terminated strings inside the same buffer.
+    Ok(unsafe {
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<PRINTER_INFO_4W>(), count)
             .iter()
-            .map(|info| {
-                let mut len = 0;
-                while *info.pPrinterName.add(len) != 0 {
-                    len += 1;
-                }
-                String::from_utf16_lossy(std::slice::from_raw_parts(info.pPrinterName, len))
+            .map(|info| text_at(info.pPrinterName))
+            .collect()
+    })
+}
+
+/// The printers of this PC itself, without asking any other.
+fn local_printers() -> Result<Vec<Known>, DeviceError> {
+    let (buffer, count) = enumerate(PRINTER_ENUM_LOCAL, 2)?;
+    // SAFETY: as above, with PRINTER_INFO_2W.
+    Ok(unsafe {
+        std::slice::from_raw_parts(buffer.as_ptr().cast::<PRINTER_INFO_2W>(), count)
+            .iter()
+            .map(|info| Known {
+                name: text_at(info.pPrinterName),
+                driver: text_at(info.pDriverName),
+                port: text_at(info.pPortName),
+                offline: info.Attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE != 0
+                    || info.Status & PRINTER_STATUS_OFFLINE != 0,
             })
             .collect()
-    };
-    Ok(names)
+    })
+}
+
+/// The printer to use instead of `name`, if that is one plugged into another
+/// USB port since. Windows then keeps the old one, switched off, and adds a new
+/// one named like it.
+pub fn stand_in(name: &str) -> Option<String> {
+    let known = local_printers().ok()?;
+    // One reached through another PC is not listed there.
+    if name.starts_with(r"\\") {
+        return None;
+    }
+    twin(name, &known).map(str::to_string)
 }

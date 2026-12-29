@@ -17,6 +17,8 @@ mod files;
 mod import;
 mod labels;
 mod notes;
+mod openings;
+mod practice;
 mod pricing;
 mod printing;
 mod purchases;
@@ -24,12 +26,15 @@ mod reference;
 mod report;
 mod reports;
 mod stock;
+mod upkeep;
+
+use std::sync::Arc;
 
 use tokari_data::{DataError, Db};
 use tokari_domain::DomainError;
 
 pub use access::{Access, Right, Role, UserInfo};
-pub use auth::{Session, SetupInput};
+pub use auth::{Session, SetupInput, SetupStep};
 pub use backup::{BackupReport, BackupStatus, RestorePreview};
 pub use bulk::{BulkItem, BulkPlan, BulkWhat, label_name};
 pub use cash::{DENOMINATIONS, DrawerCount, signed_rupiah};
@@ -42,6 +47,7 @@ pub use customers::Account;
 pub use expenses::EXPENSES;
 pub use import::{Extras, ImportAction, ImportFailure, ImportItem, ImportPlan, unlikely_cost};
 pub use labels::{LabelPaper, label_of};
+pub use practice::Progress;
 pub use pricing::{Due, UnitForm};
 pub use printing::PrintJob;
 pub use purchases::{BuyForm, BuyItem, SupplierAccount};
@@ -86,17 +92,20 @@ impl From<DomainError> for CoreError {
 
 pub struct Core {
     db: Db,
-    clock: Box<dyn Clock>,
+    clock: Arc<dyn Clock>,
     /// `None` until it is opened, and when it cannot be.
     catalog: Option<tokari_catalog::Store>,
+    /// A copy to practise on; see [`Core::practice`].
+    practice: bool,
 }
 
 impl Core {
     pub fn new(db: Db, clock: Box<dyn Clock>) -> Core {
         Core {
             db,
-            clock,
+            clock: clock.into(),
             catalog: None,
+            practice: false,
         }
     }
 

@@ -569,6 +569,7 @@ impl Core {
         rows: &[Row],
         update_existing: bool,
     ) -> Result<ImportPlan, CoreError> {
+        self.not_in_practice()?;
         self.allow(s, Right::ChangePrice)?;
         let now = self.clock.now();
         let by = By {

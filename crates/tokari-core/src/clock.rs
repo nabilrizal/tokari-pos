@@ -1,6 +1,6 @@
 use chrono::{DateTime, Local, NaiveDateTime, Utc};
 
-pub trait Clock: Send {
+pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
     fn local(&self, at: DateTime<Utc>) -> NaiveDateTime;
 }

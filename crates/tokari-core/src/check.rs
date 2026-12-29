@@ -11,7 +11,7 @@ const FOUND: &str = "check_found";
 impl Core {
     /// Whether today's check still has to be made.
     pub fn check_due(&self) -> Result<bool, CoreError> {
-        if self.needs_setup()? {
+        if self.practice || self.needs_setup()? {
             return Ok(false);
         }
         let today = self.local_day(self.clock.now()).to_string();

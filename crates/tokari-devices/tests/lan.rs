@@ -45,3 +45,8 @@ fn unknown_printer_is_an_error() {
 fn printer_list_can_be_read() {
     windows_printers().unwrap();
 }
+
+#[test]
+fn a_printer_windows_does_not_know_has_no_stand_in() {
+    assert_eq!(tokari_devices::stand_in("No Such Printer 7f3a"), None);
+}

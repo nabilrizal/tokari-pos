@@ -7,8 +7,8 @@ use tokari_data::returns::{self, ReturnKind};
 use tokari_data::{audit, sales};
 use tokari_domain::{Method, Money, format_decimal};
 use tokari_print::{
-    Line, OPEN_DRAWER, Paper, ReceiptData, ReceiptItem, ReceiptPayment, ReceiptTax, escpos, layout,
-    pdf,
+    Line, OPEN_DRAWER, PRACTICE, Paper, ReceiptData, ReceiptItem, ReceiptPayment, ReceiptTax,
+    escpos, layout, pdf,
 };
 
 use crate::corrections::return_label;
@@ -44,21 +44,40 @@ impl PrintJob {
         out
     }
 
-    pub fn send(&self) -> Result<(), String> {
-        match &self.target {
-            PrinterConfig::None => Err("Printer belum diatur.".into()),
+    /// Returns the name of the printer that stood in for the chosen one, if one
+    /// had to.
+    pub fn send(&self) -> Result<Option<String>, String> {
+        let instead = match &self.target {
+            PrinterConfig::Windows { name, .. } | PrinterConfig::Sheet { name, .. } => {
+                tokari_devices::stand_in(name)
+            }
+            _ => None,
+        };
+        let sent = match &self.target {
+            PrinterConfig::None => return Err("Printer belum diatur.".into()),
             PrinterConfig::Windows { name, .. } => {
-                tokari_devices::send_windows(name, &self.bytes()).map_err(|e| e.to_string())
+                let name = instead.as_ref().unwrap_or(name);
+                tokari_devices::send_windows(name, &self.bytes())
             }
             PrinterConfig::Sheet { name, paper } => {
-                tokari_devices::send_page(name, &self.lines, *paper).map_err(|e| e.to_string())
+                let name = instead.as_ref().unwrap_or(name);
+                tokari_devices::send_page(name, &self.lines, *paper)
             }
             PrinterConfig::Lan { host, port, .. } => {
                 tokari_devices::send_lan(host, *port, &self.bytes(), LAN_TIMEOUT)
-                    .map_err(|e| e.to_string())
             }
-        }
+        };
+        sent.map(|()| instead).map_err(|e| e.to_string())
     }
+}
+
+/// Says first that none of it happened.
+fn marked(lines: Vec<Line>) -> Vec<Line> {
+    let first = Line {
+        text: PRACTICE.into(),
+        bold: true,
+    };
+    std::iter::once(first).chain(lines).collect()
 }
 
 fn paper_of(printer: &PrinterConfig) -> Option<Paper> {
@@ -94,7 +113,10 @@ impl Core {
             sale_id: String::new(),
             target,
             open_drawer: false,
-            lines,
+            lines: match self.practice {
+                true => marked(lines),
+                false => lines,
+            },
         }))
     }
 
@@ -168,6 +190,7 @@ impl Core {
                 .collect(),
             change: sale.change,
             copy,
+            practice: self.practice,
         })
     }
 

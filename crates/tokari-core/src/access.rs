@@ -164,11 +164,15 @@ impl Core {
     }
 
     pub fn may(&self, s: &Session, right: Right) -> bool {
-        matches!((self.role(s), self.access()), (Ok(role), Ok(a)) if a.allows(role, right))
+        !(self.practice && right == Right::Manage)
+            && matches!((self.role(s), self.access()), (Ok(role), Ok(a)) if a.allows(role, right))
     }
 
     /// Refuses what `s` may not do. Returns who allowed it, if someone else had to.
     pub(crate) fn allow(&self, s: &Session, right: Right) -> Result<Option<String>, CoreError> {
+        if right == Right::Manage {
+            self.not_in_practice()?;
+        }
         if self.access()?.allows(self.role(s)?, right) {
             return Ok(None);
         }

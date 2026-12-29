@@ -265,6 +265,7 @@ impl Core {
                 "Laci dibuka lewat printer struk. Atur printernya di Pengaturan dulu.",
             ));
         }
+        self.not_in_practice()?;
         let approver = self.allow(s, Right::OpenDrawer)?;
         let detail = match approver {
             Some(id) => format!("{reason} disetujui={id}"),

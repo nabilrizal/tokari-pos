@@ -4,6 +4,9 @@ use tokari_domain::{Money, Qty, format_qty, format_rupiah};
 
 use crate::Paper;
 
+/// Heads whatever is printed while practising.
+pub const PRACTICE: &str = "LATIHAN, BUKAN BUKTI BAYAR";
+
 #[derive(Debug, Clone, Default)]
 pub struct ReceiptData {
     /// Empty without one.
@@ -28,6 +31,8 @@ pub struct ReceiptData {
     pub change: Money,
     pub copy: bool,
     pub voided: bool,
+    /// Nothing was sold; see [`PRACTICE`].
+    pub practice: bool,
     /// What was paid back later, as label and amount.
     pub returns: Vec<(String, Money)>,
 }
@@ -195,6 +200,9 @@ pub fn layout(data: &ReceiptData, paper: Paper) -> Vec<Line> {
         cols: paper.cols(),
         lines: Vec::new(),
     };
+    if data.practice {
+        sheet.center(PRACTICE, true);
+    }
     sheet.center(&data.store_name, true);
     sheet.center(&data.address, false);
     sheet.rule();

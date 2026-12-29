@@ -79,7 +79,7 @@ fn tax_of(text: &str) -> Result<Discount, CoreError> {
     ))
 }
 
-fn checked_supplier(name: &str) -> Result<&str, CoreError> {
+pub(crate) fn checked_supplier(name: &str) -> Result<&str, CoreError> {
     let name = name.trim();
     if name.is_empty() || name.chars().count() > 60 {
         return Err(CoreError::InvalidInput(

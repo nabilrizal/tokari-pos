@@ -94,7 +94,7 @@ fn print_sends_the_receipt_and_marks_the_job_done() {
     let (mut core, s, id) = sold(lan(port));
     let job = core.prepare_print(&s, &id, false).unwrap().unwrap();
     assert!(!job.job_id.is_empty());
-    let result = job.send();
+    let result = job.send().map(|_| ());
     core.finish_print(&job.job_id, result).unwrap();
     assert!(server.join().unwrap().contains("Indomie"));
     assert_eq!(core.pending_print_jobs().unwrap(), 0);
@@ -104,7 +104,7 @@ fn print_sends_the_receipt_and_marks_the_job_done() {
 fn failed_print_keeps_the_sale_and_allows_a_copy() {
     let (mut core, s, id) = sold(lan(closed_port()));
     let job = core.prepare_print(&s, &id, false).unwrap().unwrap();
-    let result = job.send();
+    let result = job.send().map(|_| ());
     assert!(result.is_err());
     core.finish_print(&job.job_id, result).unwrap();
     assert_eq!(core.last_sale_id().unwrap(), Some(id.clone()));

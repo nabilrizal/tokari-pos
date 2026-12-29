@@ -34,3 +34,21 @@ pub(crate) fn write_new(
     }
     Err(CoreError::File("terlalu banyak berkas bernama sama".into()))
 }
+
+/// A name in `dir` that is free, and one beside it to write to until the file
+/// is whole.
+pub(crate) fn reserve(
+    dir: &Path,
+    name: &str,
+    extension: &str,
+) -> Result<(PathBuf, PathBuf), CoreError> {
+    fs::create_dir_all(dir).map_err(|e| CoreError::File(e.to_string()))?;
+    let mut path = dir.join(format!("{name}.{extension}"));
+    let mut n = 1;
+    while path.exists() {
+        n += 1;
+        path = dir.join(format!("{name}-{n}.{extension}"));
+    }
+    let part = path.with_extension("part");
+    Ok((path, part))
+}

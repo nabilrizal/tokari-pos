@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, MAIN_DB, OpenFlags};
 
-use crate::{DataError, Db, SCHEMA_VERSION, audit};
+use crate::{DataError, Db, SCHEMA_VERSION, audit, export};
 
 /// Start of every backup file name.
 pub const PREFIX: &str = "tokari-backup-";
@@ -171,6 +171,20 @@ fn sale_ids(conn: &Connection) -> Result<HashSet<String>, DataError> {
 pub fn sales_missing_from(db: &Db, path: &Path) -> Result<usize, DataError> {
     let there = sale_ids(&open_read_only(path)?)?;
     Ok(sale_ids(db.read())?.difference(&there).count())
+}
+
+/// These say what the program did, or are not finished yet.
+const NOT_RECORDS: [&str; 5] = ["setting", "audit_log", "print_job", "draft", "draft_line"];
+
+/// Whether `db` holds more or fewer sales, goods, or money moved than the
+/// backup at `path`, which may be of an earlier version.
+pub fn records_differ(db: &Db, path: &Path) -> Result<bool, DataError> {
+    let there: HashMap<String, i64> = export::counts(&open_read_only(path)?)?
+        .into_iter()
+        .collect();
+    Ok(export::counts(db.read())?.into_iter().any(|(table, rows)| {
+        !NOT_RECORDS.contains(&table.as_str()) && there.get(&table).copied().unwrap_or(0) != rows
+    }))
 }
 
 /// Replaces the contents of `db` with the backup. Save the current data before

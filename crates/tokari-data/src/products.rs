@@ -550,6 +550,14 @@ pub fn set_unit_name(conn: &Connection, product_id: &str, name: &str) -> Result<
     Ok(())
 }
 
+/// How many are on offer.
+pub fn count(conn: &Connection) -> Result<usize, DataError> {
+    let n: i64 = conn.query_row("SELECT count(*) FROM product WHERE archived = 0", [], |r| {
+        r.get(0)
+    })?;
+    Ok(n as usize)
+}
+
 pub fn insert(
     conn: &Connection,
     input: &ProductInput,

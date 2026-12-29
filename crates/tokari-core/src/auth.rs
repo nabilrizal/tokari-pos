@@ -11,11 +11,58 @@ const LOCK_SECONDS: i64 = 30;
 /// No 0, 1, I, or O, which are easy to confuse on paper.
 const CODE_ALPHABET: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
+#[derive(Debug, Clone, Default)]
 pub struct SetupInput {
     pub store: StoreProfile,
     pub admin_name: String,
     pub pin: String,
     pub printer: PrinterConfig,
+}
+
+/// The questions a new shop answers, one screen each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetupStep {
+    Trade,
+    Store,
+    Money,
+    Printer,
+    Owner,
+}
+
+impl SetupStep {
+    pub const ALL: [SetupStep; 5] = [
+        SetupStep::Trade,
+        SetupStep::Store,
+        SetupStep::Money,
+        SetupStep::Printer,
+        SetupStep::Owner,
+    ];
+}
+
+impl SetupInput {
+    /// Checks the answers of one screen.
+    pub fn check(&self, step: SetupStep) -> Result<(), CoreError> {
+        match step {
+            SetupStep::Trade => Ok(()),
+            SetupStep::Store => self.store.clone().named().map(|_| ()),
+            SetupStep::Money => self.store.clone().priced().map(|_| ()),
+            SetupStep::Printer => self.printer.validated(),
+            SetupStep::Owner => {
+                owner_name(&self.admin_name)?;
+                check_pin_format(&self.pin)
+            }
+        }
+    }
+}
+
+fn owner_name(name: &str) -> Result<&str, CoreError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 50 {
+        return Err(CoreError::InvalidInput(
+            "Isi nama pengguna, paling banyak 50 huruf.",
+        ));
+    }
+    Ok(name)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,12 +124,7 @@ impl Core {
         }
         let store = input.store.validated()?;
         input.printer.validated()?;
-        let name = input.admin_name.trim().to_string();
-        if name.is_empty() || name.chars().count() > 50 {
-            return Err(CoreError::InvalidInput(
-                "Isi nama pengguna, paling banyak 50 huruf.",
-            ));
-        }
+        let name = owner_name(&input.admin_name)?.to_string();
         check_pin_format(&input.pin)?;
         let code = new_recovery_code()?;
         let user = users::UserRow {
