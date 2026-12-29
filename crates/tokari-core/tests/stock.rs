@@ -158,7 +158,7 @@ fn import_brings_opening_stock_and_cost() {
         },
         stock,
         cost,
-        extra: false,
+        ..Row::default()
     };
     let text = |t: &str| Cell::Text(t.into());
     let rows = [

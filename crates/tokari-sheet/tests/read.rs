@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use rust_xlsxwriter::Workbook;
-use tokari_sheet::{Cell, MAX_ROWS, Row, SheetError, read_products, template_bytes};
+use tokari_sheet::{
+    Cell, Columns, Field, MAX_ROWS, Row, Sheet, SheetError, products_bytes, read_products,
+    template_bytes,
+};
 
 fn file(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
@@ -84,7 +87,7 @@ fn csv_in_windows_1252() {
 #[test]
 fn headers_in_any_order_case_and_spacing_with_extra_columns() {
     assert_eq!(
-        csv("Kategori; BARCODE ;Harga; Nama\nmie;1;2000;Mie\n").unwrap(),
+        csv("Warna; BARCODE ;Harga; Nama\nmerah;1;2000;Mie\n").unwrap(),
         [row(2, "Mie", "2000", text("1"))]
     );
 }
@@ -189,4 +192,74 @@ fn stock_and_cost_are_optional_columns() {
         (&Cell::Empty, &Cell::Empty)
     );
     assert!(!rows[0].extra);
+}
+
+#[test]
+fn other_headings_can_be_matched_by_hand() {
+    let dir = tempfile::tempdir().unwrap();
+    let list = "No;Item;Sell;EAN;Jenis\n1;Teh;3000;8992761002015;Minuman\n2;;;;\n";
+    let sheet = Sheet::read(&file(dir.path(), "a.csv", list.as_bytes())).unwrap();
+    assert_eq!(sheet.headings(), ["No", "Item", "Sell", "EAN", "Jenis"]);
+    assert_eq!(sheet.guess(), Columns::default());
+    assert_eq!(
+        sheet.products(&sheet.guess()),
+        Err(SheetError::MissingColumns(vec!["nama", "harga"]))
+    );
+    let mut columns = Columns::default();
+    columns.set(Field::Name, Some(1));
+    columns.set(Field::Price, Some(2));
+    columns.set(Field::Barcode, Some(3));
+    columns.set(Field::Category, Some(4));
+    let rows = sheet.products(&columns).unwrap();
+    // The second row holds nothing but its number.
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (&rows[0].name, &rows[0].price),
+        (&text("Teh"), &text("3000"))
+    );
+    assert_eq!(rows[0].category, text("Minuman"));
+}
+
+#[test]
+fn usual_headings_need_no_asking() {
+    let rows = csv("Nama Barang,Harga Jual,Harga Beli,Merk\nTeh,3000,2500,Sosro\n").unwrap();
+    assert_eq!(
+        (&rows[0].cost, &rows[0].brand),
+        (&text("2500"), &text("Sosro"))
+    );
+    // Whatever Tokari writes itself wins.
+    let rows = csv("harga jual,harga,nama\n1,2,Teh\n").unwrap();
+    assert_eq!(rows[0].price, text("2"));
+}
+
+#[test]
+fn an_exported_list_reads_back_as_it_was() {
+    use tokari_domain::{Cell as Value, Money, Qty};
+    let empty = || std::array::from_fn(|_| Value::Empty);
+    let mut full: [Value; 14] = empty();
+    full[Field::Name as usize] = Value::text("=Teh; 1/2");
+    full[Field::Price as usize] = Value::Money(Money(3_500));
+    full[Field::Barcode as usize] = Value::text("0089686010947");
+    full[Field::Stock as usize] = Value::Qty(Qty(1_500));
+    full[Field::Pack as usize] = Value::text("dus");
+    full[Field::PackSize as usize] = Value::Count(24);
+    full[Field::Alias as usize] = Value::text("007");
+    let dir = tempfile::tempdir().unwrap();
+    let path = file(dir.path(), "a.xlsx", &products_bytes(&[full]).unwrap());
+    let rows = read_products(&path).unwrap();
+    assert_eq!(
+        rows,
+        [Row {
+            number: 2,
+            name: text("=Teh; 1/2"),
+            price: Cell::Number(3_500.0),
+            barcode: text("0089686010947"),
+            stock: Cell::Number(1.5),
+            pack: text("dus"),
+            pack_size: Cell::Number(24.0),
+            alias: text("007"),
+            typed: true,
+            ..Default::default()
+        }]
+    );
 }

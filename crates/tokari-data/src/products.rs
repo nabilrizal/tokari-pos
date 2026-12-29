@@ -220,6 +220,32 @@ fn put_barcode(conn: &Connection, unit_id: &str, code: &str, extra: bool) -> Res
     Ok(())
 }
 
+/// A barcode in use and what it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub barcode: String,
+    pub product_id: String,
+    /// Of the smallest unit.
+    pub is_base: bool,
+}
+
+/// Every barcode in use.
+pub fn codes(conn: &Connection) -> Result<Vec<Code>, DataError> {
+    let mut stmt = conn.prepare(
+        "SELECT b.barcode, u.product_id, u.is_base FROM product_barcode b
+         JOIN product_unit u ON u.id = b.product_unit_id AND u.archived = 0
+         JOIN product p ON p.id = u.product_id AND p.archived = 0",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(Code {
+            barcode: r.get(0)?,
+            product_id: r.get(1)?,
+            is_base: r.get(2)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Replaces the main barcode and leaves the others.
 fn set_barcode(conn: &Connection, unit_id: &str, barcode: Option<&str>) -> Result<(), DataError> {
     if let Some(code) = barcode

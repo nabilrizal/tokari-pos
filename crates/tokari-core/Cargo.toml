@@ -11,6 +11,7 @@ tokari-data.workspace = true
 tokari-print.workspace = true
 tokari-devices.workspace = true
 tokari-sheet.workspace = true
+tokari-catalog.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 argon2 = "0.6"
 getrandom = "0.3"
@@ -19,6 +20,7 @@ serde_json = "1"
 uuid = { version = "1.30", features = ["v7"] }
 
 [dev-dependencies]
+ed25519-dalek = "3"
 tempfile = "3"
 
 [dev-dependencies.rusqlite]

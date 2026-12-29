@@ -7,5 +7,5 @@ mod write;
 
 pub use book::*;
 pub use read::*;
-pub use template::template_bytes;
+pub use template::{products_bytes, template_bytes};
 pub use write::csv_bytes;

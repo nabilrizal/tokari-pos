@@ -3,6 +3,7 @@
 mod access;
 mod auth;
 mod backup;
+mod bulk;
 mod cash;
 mod catalog;
 mod check;
@@ -14,10 +15,12 @@ mod customers;
 mod expenses;
 mod files;
 mod import;
+mod labels;
 mod notes;
 mod pricing;
 mod printing;
 mod purchases;
+mod reference;
 mod report;
 mod reports;
 mod stock;
@@ -28,6 +31,7 @@ use tokari_domain::DomainError;
 pub use access::{Access, Right, Role, UserInfo};
 pub use auth::{Session, SetupInput};
 pub use backup::{BackupReport, BackupStatus, RestorePreview};
+pub use bulk::{BulkItem, BulkPlan, BulkWhat, label_name};
 pub use cash::{DENOMINATIONS, DrawerCount, signed_rupiah};
 pub use catalog::*;
 pub use checkout::Checkout;
@@ -36,10 +40,12 @@ pub use config::*;
 pub use corrections::{Correctable, Correction, Exchange};
 pub use customers::Account;
 pub use expenses::EXPENSES;
-pub use import::{ImportAction, ImportFailure, ImportItem, ImportPlan, unlikely_cost};
+pub use import::{Extras, ImportAction, ImportFailure, ImportItem, ImportPlan, unlikely_cost};
+pub use labels::{LabelPaper, label_of};
 pub use pricing::{Due, UnitForm};
 pub use printing::PrintJob;
 pub use purchases::{BuyForm, BuyItem, SupplierAccount};
+pub use reference::CatalogInfo;
 pub use report::DayReport;
 pub use reports::{
     Drill, Format, Period, Report, ReportKind, SHOWN, SortBy, day_name, period_name,
@@ -81,11 +87,17 @@ impl From<DomainError> for CoreError {
 pub struct Core {
     db: Db,
     clock: Box<dyn Clock>,
+    /// `None` until it is opened, and when it cannot be.
+    catalog: Option<tokari_catalog::Store>,
 }
 
 impl Core {
     pub fn new(db: Db, clock: Box<dyn Clock>) -> Core {
-        Core { db, clock }
+        Core {
+            db,
+            clock,
+            catalog: None,
+        }
     }
 
     /// Audit entries as `(action, detail)`, oldest first.

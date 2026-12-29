@@ -21,3 +21,4 @@ pub mod stocktakes;
 pub mod users;
 
 pub use db::*;
+pub use rusqlite::Connection;

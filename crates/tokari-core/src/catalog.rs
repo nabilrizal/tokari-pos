@@ -127,7 +127,7 @@ fn pack_input(pack: &PackForm, base: &str) -> Result<PackInput, CoreError> {
 }
 
 /// A scanner fired while a name field had focus.
-fn holds_barcode(name: &str) -> bool {
+pub(crate) fn holds_barcode(name: &str) -> bool {
     name.split(|c: char| !c.is_ascii_digit())
         .any(|digits| digits.len() >= 8)
 }
@@ -222,6 +222,23 @@ impl Core {
         };
         let pack = form.pack.as_ref();
         let pack = pack.map(|p| pack_input(p, &base)).transpose()?;
+        // What else is known about something new, for a barcode in the catalog.
+        let known = match (id, &input.barcode) {
+            (None, Some(code)) => self.catalog_entry(code),
+            _ => None,
+        };
+        let known = known
+            .map(|e| -> Result<_, CoreError> {
+                let details = Details {
+                    category: self.tidy_label(&e.category, Label::Category)?,
+                    brand: self.tidy_label(&e.brand, Label::Brand)?,
+                    ..Details::default()
+                };
+                let taken = |p: &PackInput| p.name.eq_ignore_ascii_case(&e.unit);
+                let free = !pack.as_ref().is_some_and(taken);
+                Ok((details, Some(e.unit).filter(|_| free)))
+            })
+            .transpose()?;
         let now = self.clock.now();
         let by = By {
             user_id: &s.user_id,
@@ -246,6 +263,12 @@ impl Core {
                 None => {
                     let row = products::insert(c, &input, now)?;
                     products::set_pack(c, &row.product_id, pack.as_ref())?;
+                    if let Some((details, unit)) = &known {
+                        products::set_details(c, &row.product_id, details)?;
+                        if let Some(unit) = unit {
+                            products::set_unit_name(c, &row.product_id, unit)?;
+                        }
+                    }
                     ("product.created", row.product_id, String::new())
                 }
             };
@@ -270,16 +293,13 @@ impl Core {
         price: Money,
         barcode: &str,
     ) -> Result<SellableUnit, CoreError> {
-        self.allow(s, Right::ChangePrice)?;
-        let input = product_input(name, price, barcode)?;
-        let now = self.clock.now();
-        let row = self.db.write(|c| {
-            let row = products::insert(c, &input, now)?;
-            let detail = format!("{} {} price={}", row.product_id, row.name, row.price.0);
-            audit::append(c, now, Some(&s.user_id), "product.created", Some(&detail))?;
-            Ok(row)
-        })?;
-        Ok(sellable(row))
+        let form = ProductForm {
+            name: name.into(),
+            price,
+            barcode: barcode.into(),
+            ..ProductForm::default()
+        };
+        Ok(sellable(self.save_product(s, None, &form)?))
     }
 
     pub fn update_product(
@@ -313,6 +333,22 @@ impl Core {
         Ok(products::labels(self.db.read(), label)?)
     }
 
+    /// A label as it is already spelled in the shop.
+    pub(crate) fn tidy_label(&self, text: &str, label: Label) -> Result<String, CoreError> {
+        let text = text.trim();
+        if text.chars().count() > 40 {
+            return Err(CoreError::InvalidInput(
+                "Kategori, merek, dan rak paling banyak 40 huruf.",
+            ));
+        }
+        let same = |known: &String| known.to_lowercase() == text.to_lowercase();
+        Ok(self
+            .labels(label)?
+            .into_iter()
+            .find(same)
+            .unwrap_or(text.into()))
+    }
+
     /// Changes where a product belongs. A label already in use keeps its
     /// spelling.
     pub fn set_details(
@@ -322,24 +358,10 @@ impl Core {
         details: &Details,
     ) -> Result<(), CoreError> {
         self.allow(s, Right::ChangePrice)?;
-        let tidy = |text: &str, label| -> Result<String, CoreError> {
-            let text = text.trim();
-            if text.chars().count() > 40 {
-                return Err(CoreError::InvalidInput(
-                    "Kategori, merek, dan rak paling banyak 40 huruf.",
-                ));
-            }
-            let same = |known: &String| known.to_lowercase() == text.to_lowercase();
-            Ok(self
-                .labels(label)?
-                .into_iter()
-                .find(same)
-                .unwrap_or(text.into()))
-        };
         let details = Details {
-            category: tidy(&details.category, Label::Category)?,
-            brand: tidy(&details.brand, Label::Brand)?,
-            shelf: tidy(&details.shelf, Label::Shelf)?,
+            category: self.tidy_label(&details.category, Label::Category)?,
+            brand: self.tidy_label(&details.brand, Label::Brand)?,
+            shelf: self.tidy_label(&details.shelf, Label::Shelf)?,
             when_short: details.when_short,
         };
         let text = format!(

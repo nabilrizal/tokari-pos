@@ -3,7 +3,8 @@ mod common;
 use common::*;
 use tokari_core::*;
 use tokari_data::Db;
-use tokari_domain::Money;
+use tokari_data::products::Details;
+use tokari_domain::{Money, Qty, UnitCost};
 use tokari_sheet::{Cell, Row};
 
 fn text(s: &str) -> Cell {
@@ -84,7 +85,7 @@ fn an_existing_barcode_is_skipped_unless_updating() {
 }
 
 #[test]
-fn a_known_name_without_barcode_is_skipped_ignoring_case() {
+fn a_known_name_without_barcode_is_the_same_product_ignoring_case() {
     let (core, _) = shop();
     let file = rows(&[
         ("INDOMIE", "1000", ""),
@@ -92,9 +93,14 @@ fn a_known_name_without_barcode_is_skipped_ignoring_case() {
         ("teh", "2000", ""),
     ]);
     assert_eq!(
-        counts(&core.plan_import(&file, true).unwrap()),
+        counts(&core.plan_import(&file, false).unwrap()),
         (1, 0, 1, 1),
         "a name repeated in the file is reported, not dropped"
+    );
+    // Goods without a barcode can only be told by their name.
+    assert_eq!(
+        counts(&core.plan_import(&file, true).unwrap()),
+        (1, 1, 0, 1)
     );
 }
 
@@ -353,4 +359,200 @@ fn line_breaks_in_a_name_become_spaces() {
     let row = cells(text("Teh\n  Botol"), text("1000"), Cell::Empty);
     let plan = core.plan_import(&[row], false).unwrap();
     assert_eq!(plan.items[0].name, "Teh Botol");
+}
+
+/// A row that says everything there is to say.
+fn full_row(barcode: &str, pack_barcode: &str) -> Row {
+    Row {
+        number: 2,
+        name: text("Indomie"),
+        price: text("3600"),
+        barcode: text(barcode),
+        stock: text("500"),
+        cost: text("3000"),
+        pack: text("dus"),
+        pack_size: Cell::Number(40.0),
+        pack_price: text("120.000"),
+        pack_barcode: text(pack_barcode),
+        category: text("  mi   instan "),
+        brand: text("Indofood"),
+        shelf: text("A1"),
+        min_stock: text("80"),
+        alias: text("mi goreng"),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_file_can_say_more_about_goods_that_are_there() {
+    let (mut core, s) = shop();
+    core.add_product(&s, "Kopi", Money(2000), "").unwrap();
+    let other = core.search("Kopi").unwrap().remove(0);
+    let labels = Details {
+        category: "Mi Instan".into(),
+        ..Details::default()
+    };
+    core.set_details(&s, &other.product_id, &labels).unwrap();
+    let file = [full_row("089686010947", "8992761002015")];
+    let plan = core.run_import(&s, "a.xlsx", &file, true).unwrap();
+    assert_eq!(counts(&plan), (0, 1, 0, 0));
+    let row = core.search("Indomie").unwrap().remove(0);
+    let pack = row.pack.clone().unwrap();
+    assert_eq!(
+        (pack.name.as_str(), pack.size, pack.price),
+        ("dus", 40, Money(120_000))
+    );
+    assert_eq!(pack.barcode.as_deref(), Some("8992761002015"));
+    assert_eq!(row.details.category, "Mi Instan", "spelled as before");
+    assert_eq!(
+        (row.details.brand.as_str(), row.details.shelf.as_str()),
+        ("Indofood", "A1")
+    );
+    assert_eq!(row.alias, "mi goreng");
+    assert_eq!(row.min_stock, Qty::units(80));
+    // What is on the shelf and what it cost is not up to a price list.
+    assert_eq!((row.stock, row.average), (Qty(0), None));
+    // The same file again changes nothing, and one that says less neither.
+    let again = core.run_import(&s, "a.xlsx", &file, true).unwrap();
+    assert_eq!(counts(&again), (0, 0, 1, 0));
+    let less = rows(&[("Indomie", "3600", "089686010947")]);
+    let plan = core.run_import(&s, "a.xlsx", &less, true).unwrap();
+    assert_eq!(counts(&plan), (0, 0, 1, 0));
+    assert_eq!(core.search("Indomie").unwrap()[0], row);
+}
+
+#[test]
+fn new_goods_come_with_all_of_it() {
+    let (mut core, s) = shop();
+    let mut row = full_row("8992761002015", "");
+    row.name = text("Teh");
+    core.run_import(&s, "a.xlsx", &[row], false).unwrap();
+    let row = core.search("Teh").unwrap().remove(0);
+    assert_eq!(
+        (row.stock, row.min_stock),
+        (Qty::units(500), Qty::units(80))
+    );
+    assert_eq!(
+        row.average,
+        Some(UnitCost::per_base(Money(3000), 1).unwrap())
+    );
+    assert_eq!(row.pack.unwrap().size, 40);
+    assert_eq!(row.details.category, "mi instan");
+}
+
+#[test]
+fn a_larger_unit_has_to_make_sense() {
+    let (core, _) = shop();
+    let with = |change: &dyn Fn(&mut Row)| {
+        let mut row = full_row("", "");
+        row.name = text("Teh");
+        change(&mut row);
+        failure(&core, row)
+    };
+    assert!(with(&|r| r.pack = Cell::Empty).contains("Nama satuan besar"));
+    assert!(with(&|r| r.pack = text("PCS")).contains("sama dengan satuan dasar"));
+    assert!(with(&|r| r.pack_size = text("1")).contains("Isi satuan besar"));
+    assert!(with(&|r| r.pack_price = Cell::Empty).contains("Harga satuan besar"));
+    // That one belongs to the noodles.
+    assert!(with(&|r| r.pack_barcode = text("089686010947")).contains("sudah dipakai"));
+    let twice = with(&|r| {
+        r.barcode = text("8992761002015");
+        r.pack_barcode = text("8992761002015");
+    });
+    assert!(twice.contains("sama dengan barcode lain"));
+    assert!(with(&|r| r.alias = text("8992761002015")).contains("Alias"));
+    assert!(with(&|r| r.category = text(&"x".repeat(41))).contains("40 huruf"));
+}
+
+#[test]
+fn the_barcode_of_a_box_is_not_a_piece() {
+    let (mut core, s) = shop();
+    let file = [full_row("089686010947", "8992761002015")];
+    core.run_import(&s, "a.xlsx", &file, true).unwrap();
+    let row = rows(&[("Indomie dus", "120000", "8992761002015")]).remove(0);
+    assert!(failure(&core, row).contains("satuan besar"));
+}
+
+#[test]
+fn only_what_could_have_lost_a_zero_gets_one_back() {
+    let (core, _) = shop();
+    let code = |typed| {
+        let mut row = rows(&[("X", "1000", "89686386219")]).remove(0);
+        row.typed = typed;
+        let plan = core.plan_import(&[row], false).unwrap();
+        plan.items[0].barcode.clone().unwrap()
+    };
+    assert_eq!(code(false), "0089686386219", "from a CSV");
+    assert_eq!(code(true), "89686386219", "typed as text in Excel");
+}
+
+#[test]
+fn an_export_can_be_changed_and_imported_again() {
+    let (mut core, s) = shop();
+    core.run_import(
+        &s,
+        "a.xlsx",
+        &[full_row("089686010947", "8992761002015")],
+        true,
+    )
+    .unwrap();
+    let id = core.search("Indomie").unwrap()[0].product_id.clone();
+    core.receive_stock(&s, &id, Qty::units(7), false, Some(Money(3000)))
+        .unwrap();
+    // An odd price, below what a file may bring in.
+    core.add_product(&s, "Permen", Money(50), "").unwrap();
+    let before = (
+        core.search("Indomie").unwrap(),
+        core.search("Permen").unwrap(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let path = core.export_products(&s, dir.path()).unwrap();
+    assert!(
+        path.to_string_lossy()
+            .ends_with("daftar-barang-2026-12-27.xlsx")
+    );
+    let mut file = tokari_sheet::read_products(&path).unwrap();
+    assert_eq!((file.len(), &file[0].stock), (2, &Cell::Number(7.0)));
+    assert_eq!(file[0].cost, Cell::Number(3000.0));
+    let plan = core.run_import(&s, "a.xlsx", &file, true).unwrap();
+    assert_eq!(counts(&plan), (0, 0, 2, 0), "{:?}", plan.failures);
+    assert_eq!(
+        before,
+        (
+            core.search("Indomie").unwrap(),
+            core.search("Permen").unwrap()
+        )
+    );
+    file[0].price = Cell::Number(3700.0);
+    let plan = core.run_import(&s, "a.xlsx", &file, true).unwrap();
+    assert_eq!(counts(&plan), (0, 1, 1, 0));
+    assert_eq!(price(&core, "Indomie"), 3700);
+    // Someone without the right to costs gets the list without them.
+    let access = Access {
+        supervisor_price: true,
+        ..Access::default()
+    };
+    core.save_access(&s, access).unwrap();
+    core.save_user(&s, None, "Sari", Role::Supervisor, "123456")
+        .unwrap();
+    let users = core.users().unwrap();
+    let sari = users.iter().find(|u| u.1 == "Sari").unwrap();
+    let sari = core.login(&sari.0, "123456").unwrap();
+    let path = core.export_products(&sari, dir.path()).unwrap();
+    assert_eq!(
+        tokari_sheet::read_products(&path).unwrap()[0].cost,
+        Cell::Empty
+    );
+}
+
+#[test]
+fn a_name_that_two_products_share_is_not_guessed() {
+    let (mut core, s) = shop();
+    core.add_product(&s, "Indomie", Money(4000), "8992761002015")
+        .unwrap();
+    let row = rows(&[("Indomie", "5000", "")]).remove(0);
+    let plan = core.plan_import(std::slice::from_ref(&row), false).unwrap();
+    assert_eq!(counts(&plan), (0, 0, 1, 0));
+    let plan = core.plan_import(&[row], true).unwrap();
+    assert!(plan.failures[0].reason.contains("Isi barcodenya"));
 }
