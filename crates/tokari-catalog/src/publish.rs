@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
+use tokari_signed::is_newer;
 
-use crate::package::is_newer;
 use crate::{CatalogError, Change, Entry, FORMAT, Manifest, Package, pack};
 
 /// The file that says which packages there are.

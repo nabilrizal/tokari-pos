@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use ed25519_dalek::VerifyingKey;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, params_from_iter};
 use tokari_domain::normalize_barcode;
+use tokari_signed::is_newer;
 
-use crate::package::is_newer;
 use crate::{
     CatalogError, Change, Entry, FORMAT, MOST_BYTES, Manifest, read_manifest, read_public, unpack,
     version_parts,

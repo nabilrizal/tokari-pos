@@ -3,12 +3,11 @@
 
 use std::error::Error;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use tokari_catalog::{
-    CatalogError, Entry, INDEX, Index, Package, UPDATES_KEPT, Update, full, key_text, public_text,
-    read_csv, read_file, read_key, trusted_key, unpack, update, version_parts,
+    CatalogError, Entry, INDEX, Index, Package, UPDATES_KEPT, Update, create_key, full,
+    public_text, read_csv, read_file, read_key, trusted_key, unpack, update, version_parts,
 };
 
 const HELP: &str = "\
@@ -38,17 +37,7 @@ fn entries(path: &str) -> Result<Vec<Entry>, Box<dyn Error>> {
 }
 
 fn make_key(path: &str) -> Done {
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
-    let key = seed.iter().map(|b| format!("{b:02x}")).collect::<String>();
-    let key = read_key(&key).ok_or("kunci tidak bisa dibuat")?;
-    // Never over a key that is already there.
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| format!("{path}: {e}"))?;
-    writeln!(file, "{}", key_text(&key))?;
+    let key = create_key(Path::new(path)).map_err(|e| format!("{path}: {e}"))?;
     println!("Kunci disimpan di {path}. Jangan dibagikan.");
     println!("Kunci publik: {}", public_text(&key.verifying_key()));
     Ok(())

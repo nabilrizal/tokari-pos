@@ -9,18 +9,19 @@
 
 use std::io::{Read, Write};
 
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tokari_signed::{SealError, SigningKey, VerifyingKey, hex, seal, unseal};
+pub use tokari_signed::{create_key, key_text, public_text, read_key, read_public, version_parts};
 
 use crate::{CatalogError, Entry};
 
 /// How a package and the database it becomes are laid out.
 pub const FORMAT: u32 = 1;
-const OPENING: &str = "TOKARI-KATALOG 1\n";
+const OPENING: &str = "TOKARI-KATALOG 1";
 /// A package larger than this is not read.
 pub const MOST_BYTES: u64 = 64 * 1024 * 1024;
 const MOST_UNPACKED: u64 = 512 * 1024 * 1024;
@@ -57,50 +58,6 @@ pub struct Package {
     pub changes: Vec<Change>,
 }
 
-/// `2026.12.29` as numbers, so that it can be compared. `None` if it is not a
-/// version.
-pub fn version_parts(version: &str) -> Option<Vec<u32>> {
-    let parts: Option<Vec<u32>> = version.split('.').map(|p| p.parse().ok()).collect();
-    parts.filter(|p| (2..=4).contains(&p.len()))
-}
-
-pub(crate) fn is_newer(version: &str, than: &str) -> bool {
-    version_parts(version) > version_parts(than)
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
-}
-
-fn unhex<const N: usize>(text: &str) -> Option<[u8; N]> {
-    let text = text.trim();
-    if text.len() != 2 * N || !text.is_ascii() {
-        return None;
-    }
-    let mut bytes = [0; N];
-    for (i, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).ok()?;
-    }
-    Some(bytes)
-}
-
-/// The key as kept in a file.
-pub fn key_text(key: &SigningKey) -> String {
-    hex(&key.to_bytes())
-}
-
-pub fn public_text(key: &VerifyingKey) -> String {
-    hex(key.as_bytes())
-}
-
-pub fn read_key(text: &str) -> Option<SigningKey> {
-    unhex(text).map(|bytes| SigningKey::from_bytes(&bytes))
-}
-
-pub fn read_public(text: &str) -> Option<VerifyingKey> {
-    VerifyingKey::from_bytes(&unhex(text)?).ok()
-}
-
 /// Makes the file. The hash in the manifest is filled in here.
 pub fn pack(
     manifest: &Manifest,
@@ -118,12 +75,8 @@ pub fn pack(
         sha256: hex(&Sha256::digest(&body)),
         ..manifest.clone()
     };
-    let mut file = OPENING.as_bytes().to_vec();
-    serde_json::to_writer(&mut file, &manifest).map_err(written)?;
-    file.push(b'\n');
-    let signature = key.sign(&file);
-    file.extend(hex(&signature.to_bytes()).bytes());
-    file.push(b'\n');
+    let text = serde_json::to_vec(&manifest).map_err(written)?;
+    let mut file = seal(OPENING, &text, key);
     file.extend(body);
     Ok(file)
 }
@@ -131,25 +84,11 @@ pub fn pack(
 /// Checks who signed the file and that it is whole. Nothing inside is looked
 /// at before that.
 fn open<'a>(file: &'a [u8], trusted: &VerifyingKey) -> Result<(Manifest, &'a [u8]), CatalogError> {
-    if !file.starts_with(OPENING.as_bytes()) {
-        return Err(CatalogError::NotPackage);
-    }
-    let line = |from: usize| -> Result<usize, CatalogError> {
-        let length = file[from..].iter().position(|b| *b == b'\n');
-        length.map(|n| from + n + 1).ok_or(CatalogError::NotPackage)
-    };
-    let signed = line(OPENING.len())?;
-    let start = line(signed)?;
-    let signature = std::str::from_utf8(&file[signed..start])
-        .ok()
-        .and_then(unhex)
-        .ok_or(CatalogError::BadSignature)?;
-    trusted
-        .verify_strict(&file[..signed], &Signature::from_bytes(&signature))
-        .map_err(|_| CatalogError::BadSignature)?;
-    let manifest: Manifest = serde_json::from_slice(&file[OPENING.len()..signed])
-        .map_err(|_| CatalogError::NotPackage)?;
-    let body = &file[start..];
+    let (text, body) = unseal(OPENING, file, trusted).map_err(|e| match e {
+        SealError::Unknown => CatalogError::NotPackage,
+        SealError::BadSignature => CatalogError::BadSignature,
+    })?;
+    let manifest: Manifest = serde_json::from_slice(text).map_err(|_| CatalogError::NotPackage)?;
     if hex(&Sha256::digest(body)) != manifest.sha256 {
         return Err(CatalogError::Damaged);
     }

@@ -8,16 +8,15 @@ license.workspace = true
 # Nothing of the shop's own data: an update must have no way to reach it.
 [dependencies]
 tokari-domain.workspace = true
+tokari-signed.workspace = true
 chrono = { version = "0.4", default-features = false }
 csv = "1.4"
 ed25519-dalek = "3"
 flate2 = "1"
-getrandom = "0.3"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
-ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
 
 [dev-dependencies]
 tempfile = "3"
