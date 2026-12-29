@@ -1,5 +1,27 @@
 # Catatan perubahan
 
+## 0.11.0 - 2026-12-30
+
+- Panduan awal lima langkah: jenis usaha, toko, uang dan pajak, printer, lalu
+  nama dan PIN. Setelah itu halaman Langkah awal menunjukkan apa yang belum
+- Latihan jualan di salinan toko. Tidak ada yang masuk laporan, dan struknya
+  bertanda LATIHAN
+- Saldo awal: kasbon pelanggan, utang supplier, dan stok dari sebelum memakai
+  Tokari
+- Pembaruan dari dalam aplikasi (Ctrl+O, Pembaruan). Diperiksa hanya bila
+  diizinkan, ditolak selama kas terbuka atau ada nota, dan membuat backup dulu.
+  Versi lama dikembalikan sendiri bila yang baru tidak mau terbuka
+- Panduan di dalam aplikasi dengan F1, tanpa internet
+- Tampilan 100% sampai 200% (Ctrl dan + atau -), layar penuh (F11), dan kontras
+  tinggi. Jendela paling kecil sekarang 960 x 540
+- Ekspor semua data toko ke satu berkas Excel, dan berkas diagnosa tanpa nama
+  atau isi data toko
+- Printer yang dicabut lalu dipasang di colokan lain langsung dikenali
+- Daftar lisensi pustaka ikut terpasang. Lisensi dan celah pustaka diperiksa di
+  setiap perubahan
+- Data toko diubah ke bentuk baru saat pertama dibuka, setelah disalin dulu.
+  Versi 0.10.0 tidak bisa membuka data 0.11.0
+
 ## 0.10.0 - 2026-12-29
 
 - Label rak, stiker barcode, dan label promo sebagai PDF A4. Barangnya discan

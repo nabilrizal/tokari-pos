@@ -41,6 +41,8 @@ export component SettingsScreen inherits Rectangle {
     in-out property <string> printer-port;
     in-out property <int> printer-paper;
     in property <int> zoom-index;
+    /// Why it is not as large as was chosen.
+    in property <string> zoom-note;
     in property <bool> strong;
     callback display(int, bool);
     callback full-screen();
@@ -127,6 +129,7 @@ export component SettingsScreen inherits Rectangle {
                         clicked => { root.display(index, root.strong); }
                     }
                 }
+                if root.zoom-note != "": Label { text: root.zoom-note; }
                 HorizontalLayout {
                     spacing: 8px;
                     Btn { text: root.strong ? @tr("Matikan kontras tinggi") : @tr("Kontras tinggi"); clicked => { root.display(root.zoom-index, !root.strong); } }

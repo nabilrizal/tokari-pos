@@ -41,23 +41,35 @@ perlu server, browser, atau runtime tambahan.
 ## Unduh dan pasang
 
 1. Buka [halaman rilis](https://github.com/nabilrizal/tokari-pos/releases) dan
-   unduh `tokari-pos-0.10.0-setup.exe`.
+   unduh `tokari-pos-0.11.0-setup.exe`.
 2. Jalankan. Pemasangan hanya untuk pengguna Windows Anda, tanpa hak
    administrator.
 3. Installer belum ditandatangani secara digital, jadi Windows SmartScreen akan
    memberi peringatan. Cocokkan dulu SHA-256 dengan berkas `SHA256SUMS.txt`:
 
    ```powershell
-   Get-FileHash .\tokari-pos-0.10.0-setup.exe
+   Get-FileHash .\tokari-pos-0.11.0-setup.exe
    ```
 
-4. Saat pertama dibuka, isi data toko dan PIN, lalu **catat kode pemulihan**.
-   Kode itu hanya tampil sekali.
+4. Saat pertama dibuka, jawab lima pertanyaan singkat, lalu **catat kode
+   pemulihan**. Kode itu hanya tampil sekali.
+5. Buka **Ctrl+O**, **Langkah awal**, untuk mengisi barang, saldo awal, dan
+   mencoba **latihan jualan** yang tidak masuk laporan.
 
 Butuh Windows 10 atau 11 64-bit.
 
+Setelah itu versi baru bisa dipasang dari dalam aplikasi, di **Ctrl+O**,
+**Pembaruan**. Tokari membuat backup dulu, dan mengembalikan versi lama kalau
+yang baru tidak mau terbuka. Tekan **F1** untuk [panduan](docs/panduan/README.md)
+tanpa internet.
+
 ## Fitur
 
+- Panduan awal menurut jenis usaha, latihan jualan di salinan toko, dan saldo awal kasbon, utang, serta stok
+- Pembaruan dari dalam aplikasi, bertanda tangan, dengan backup dan jalan kembali
+- Panduan lengkap di aplikasi (F1)
+- Tampilan 100% sampai 200%, layar penuh, dan kontras tinggi
+- Ekspor semua data toko ke satu berkas Excel
 - Pengaturan awal toko, login PIN, dan kode pemulihan
 - Pemilik, admin, supervisor, gudang, dan kasir, dengan izin lewat PIN di tempat
 - Tahan nota, dan nota berjalan yang tidak hilang saat aplikasi mati mendadak
@@ -132,6 +144,9 @@ Belum ada: pesanan ke supplier (PO), konsinyasi, kedaluwarsa, promo berjadwal, b
 | Ctrl+E | Ekspor semua barang ke Excel (di layar Produk) |
 | Ctrl+R | Laporan harian (panah kiri dan kanan: ganti hari, Ctrl+F: cari nota, Ctrl+E: ekspor) |
 | Ctrl+, | Pengaturan |
+| F1 | Panduan tentang layar yang sedang dibuka (Ctrl+L di sana: latihan jualan) |
+| F11 | Layar penuh |
+| Ctrl dan + atau - | Memperbesar atau mengecilkan tampilan |
 | Ctrl+L | Keluar ke layar login |
 
 Di kolom uang dan harga, angka yang tampak seperti barcode ditolak. Bila
@@ -151,8 +166,9 @@ angkanya memang sebesar itu, pakai titik, contoh `10.000.000`.
 | Ekspor barang, templat, dan daftar gagal impor | `Documents\Tokari\` |
 
 Aplikasi tidak mengirim data toko ke mana pun. Satu-satunya sambungan internet
-adalah mengunduh pembaruan katalog dari GitHub, dan itu hanya bila Anda menekan
-tombolnya atau mengizinkannya. Bila folder `Documents` Anda
+adalah mengunduh versi baru dan pembaruan katalog dari GitHub, dan itu hanya
+bila Anda menekan tombolnya atau mengizinkannya. Lihat
+[kebijakan privasi](docs/privasi.md). Bila folder `Documents` Anda
 disinkronkan (misalnya OneDrive), struk PDF ikut terunggah oleh layanan itu.
 Uninstall tidak menghapus database.
 
@@ -428,6 +444,8 @@ Argon2id untuk PIN, Ed25519 untuk paket katalog, `krilla` untuk PDF, dan Inno Se
 | `tokari-devices` | Printer Windows dan LAN |
 | `tokari-sheet` | Baca dan tulis Excel dan CSV |
 | `tokari-catalog` | Katalog barcode, paket bertanda tangan, dan alat kuratornya |
+| `tokari-signed` | Tanda tangan dan unduhan, dipakai katalog dan pembaruan |
+| `tokari-update` | Mengganti versi aplikasi, dan alat rilisnya |
 | `tokari-core` | Alur: login, produk, jual, cetak |
 | `tokari-desktop` | Layar dan aplikasi |
 
@@ -451,6 +469,7 @@ Membuat installer (butuh Inno Setup 6):
 
 ```powershell
 cargo build --release -p tokari-desktop
+python tools\lisensi.py installer\output\LICENSE-pustaka.txt
 ISCC.exe installer\tokari.iss
 ```
 
@@ -467,6 +486,11 @@ ISCC.exe installer\tokari.iss
 - [Rancangan 0.8.0](docs/superpowers/specs/2026-12-29-tokari-0.8.0-design.md)
 - [Rancangan 0.9.0](docs/superpowers/specs/2026-12-29-tokari-0.9.0-design.md)
 - [Rancangan 0.10.0](docs/superpowers/specs/2026-12-29-tokari-0.10.0-design.md)
+- [Rancangan 0.11.0](docs/superpowers/specs/2026-12-30-tokari-0.11.0-design.md)
+- [Panduan pemakaian](docs/panduan/README.md)
+- [Kebijakan privasi](docs/privasi.md)
+- [Code signing policy](docs/tanda-tangan.md)
+- [Tinjauan keamanan](docs/tinjauan-keamanan.md)
 - [Panduan kurator katalog](katalog/README.md)
 - [Rencana sampai 1.0](docs/rencana-1.0.md)
 - [Rencana pengerjaan](docs/superpowers/plans/2026-12-27-tokari-0.1.0.md)

@@ -15,7 +15,12 @@ use tokari_data::{Db, audit, users};
 use tokari_domain::{CartLine, Money, Qty, SellableUnit, Tender};
 
 const CHILD: &str = "TOKARI_CRASH_DB";
-const ROUNDS: u64 = 30;
+
+/// Thirty, or `TOKARI_CRASH_ROUNDS`: a release is tried a hundred times.
+fn rounds() -> u64 {
+    let asked = std::env::var("TOKARI_CRASH_ROUNDS").ok();
+    asked.and_then(|n| n.parse().ok()).unwrap_or(30)
+}
 
 /// Saves sales until killed, printing each number after its commit.
 fn child(path: &Path) -> ! {
@@ -108,7 +113,7 @@ fn killed_process_never_loses_acknowledged_sales() {
         .subsec_nanos() as u64;
     let mut acknowledged: Vec<String> = Vec::new();
 
-    for round in 0..ROUNDS {
+    for round in 0..rounds() {
         let mut process = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -167,6 +172,6 @@ fn killed_process_never_loses_acknowledged_sales() {
         assert_eq!(count(&db, incomplete), 0, "round {round}");
         assert_eq!(audit::verify(db.read()), Ok(()), "round {round}");
     }
-    assert!(acknowledged.len() >= ROUNDS as usize);
+    assert!(acknowledged.len() >= rounds() as usize);
     println!("{} acknowledged sales survived", acknowledged.len());
 }

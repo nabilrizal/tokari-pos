@@ -59,6 +59,15 @@ pub fn apply(ui: &MainWindow, display: Display, screen: Option<(u32, u32)>) -> b
     if changed {
         rescale(window, next);
     }
+    ui.set_zoom_note(match zoom < display.zoom {
+        true => format!("Di layar ini paling besar {zoom}%.").into(),
+        false => Default::default(),
+    });
+    let size = window.size();
+    let cut = (size.width as f32) < LEAST.0 * next || (size.height as f32) < LEAST.1 * next;
+    if changed && cut && !all {
+        window.set_maximized(true);
+    }
     let taken = all && (changed || set == 0.0) && !window.is_fullscreen();
     if taken {
         window.set_fullscreen(true);

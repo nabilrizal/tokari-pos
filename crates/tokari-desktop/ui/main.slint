@@ -284,6 +284,7 @@ export component MainWindow inherits Window {
     in property <bool> welcome;
     in property <string> busy-text;
     in property <int> zoom-index;
+    in property <string> zoom-note;
     in property <bool> strong;
 
     in property <[string]> help-titles;
@@ -910,6 +911,7 @@ export component MainWindow inherits Window {
                 restore => { root.pick-restore-file(); }
                 version: root.version;
                 zoom-index: root.zoom-index;
+                zoom-note: root.zoom-note;
                 strong: root.strong;
                 display(zoom, strong) => { root.act("display", ["" + zoom, strong ? "true" : "false"]); }
                 full-screen => { root.toggle-full-screen(); }

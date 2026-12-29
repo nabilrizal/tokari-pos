@@ -128,10 +128,10 @@ Satu alur tipis yang bekerja dari ujung ke ujung.
 ## M7 - Siap dipasang
 
 - [x] Backup otomatis, tujuan kedua, dan uji pulih (versi sederhana di 0.2.0)
-- [ ] Restore ke PC lain
-- [ ] Update aplikasi dengan backup dan rollback
+- [x] Restore ke PC lain (0.11.0, dari langkah pertama panduan awal)
+- [x] Update aplikasi dengan backup dan rollback (0.11.0)
 - [ ] Ajukan tanda tangan digital ke SignPath Foundation
-- [ ] Wizard awal, uji perangkat, dan panduan offline
+- [x] Wizard awal, uji perangkat, dan panduan offline (0.11.0)
 
 **Syarat lanjut:** orang awam memasang sampai transaksi pertama tanpa bantuan, dan uji U1, U3-U7, U11, serta U12 lulus
 

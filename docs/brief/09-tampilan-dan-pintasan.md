@@ -39,7 +39,7 @@ Sketsa ini untuk `0.1.0` dan belum menentukan warna atau gaya visual.
 | F5 | Diskon | F12 | Bayar |
 | F6 | Tahan transaksi | Ctrl+Z | Batalkan item terakhir |
 
-`0.1.0` baru memakai F2, F3, F9, F12, dan Ctrl+Z.
+Tabel ini rancangan awal. Tombol yang berlaku ada di [daftar tombol](../panduan/tombol.md).
 
 ## Mode tampilan
 
